@@ -1,0 +1,10 @@
+# colcon workspace outputs
+build/
+install/
+log/
+
+# package sources are tracked in their own git repositories
+src/
+
+# local Claude Code settings
+.claude/
