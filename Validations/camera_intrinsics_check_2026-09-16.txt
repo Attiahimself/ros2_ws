@@ -1,0 +1,472 @@
+CAMERA INTRINSICS CROSS-CHECK: live /camera_info vs model.sdf
+================================================================
+Project : Cross-Modal Dynamic Point Masking for Robust 2D SLAM (thesis simulation)
+Date    : 2026-09-16 (sim started 15:39:57 local time)
+Run by  : Claude Code (claude-opus-5), at the project owner's request
+Scope   : Check that the live camera intrinsics fx = K[0] and cx = K[2] agree
+          with the camera declared in
+          robotverseny_description/models/roboworks/model.sdf, within ~2 %.
+
+RESULT (details and evidence below)
+-----------------------------------
+PASS.
+  fx: live K[0] = 554.3827128226441, expected from SDF = 554.3827128226441, difference 0.0 %
+  cx: live K[2] = 320.0,             expected width/2  = 320.0,             difference 0.0 %
+
+CAVEAT FOR THE REVIEWER: model.sdf has no <lens>, <intrinsics> or <distortion>
+block. So Gazebo itself computes K from the same <horizontal_fov> and <width>
+used for the expected values here. This check proves that Gazebo applied the
+declared SDF camera exactly and that nothing overrides it. It is NOT an
+independent physical calibration. The two sources share one origin: the SDF
+values.
+
+Shell paths used below:
+  S = /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad
+  Every ROS command ran after:
+    source /opt/ros/humble/setup.bash && source ~/ros2_ws/install/setup.bash
+
+
+================================================================
+STEP 1. Make sure no older sim is running
+================================================================
+$ pgrep -a -f 'gz sim|ros2 launch|parameter_bridge|scan_merger' | grep -v -E 'pgrep|shell-snapshots' || echo "no sim processes running"
+no sim processes running
+
+
+================================================================
+STEP 2. Launch the sim (background)
+================================================================
+$ ros2 launch robotverseny_bringup roboworks.launch.py ego_move:=false > $S/sim_launch2.log 2>&1
+(output went to the log file; see STEP 4 and STEP 11 for its relevant lines)
+
+
+================================================================
+STEP 3. SDF grep: the second source (run while the sim was starting)
+================================================================
+Working directory: ~/ros2_ws/src/robotverseny_gazebo24
+M = robotverseny_description/models/roboworks/model.sdf
+
+$ grep -n -E "<sensor " robotverseny_description/models/roboworks/model.sdf
+322:        <sensor name="my_rgbd_camera" type="rgbd_camera">
+381:        <sensor name='gpu_lidar_front' type='gpu_lidar'>
+423:        <sensor name='gpu_lidar_rear' type='gpu_lidar'>
+465:        <sensor name='gpu_lidar_left' type='gpu_lidar'>
+507:        <sensor name='gpu_lidar_right' type='gpu_lidar'>
+530:        <sensor name="imu_sensor" type="imu">
+
+$ sed -n 300,352p robotverseny_description/models/roboworks/model.sdf
+          </material>
+        </visual>
+      </link>
+
+      <link name="front_right_wheel_steering_link">
+        <pose>0.3187 -0.131 0 0 0 0</pose>
+        <visual name="front_right_wheel_steering_link_visual">
+          <geometry>
+            <cylinder>
+              <length>0.05</length>
+              <radius>0.01</radius>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>1 1 1</ambient>
+            <diffuse>1 1 1</diffuse>
+          </material>
+        </visual>
+      </link>
+
+      <link name="camera_link">
+        <pose>0.57 0 0.07 0 0 0</pose>
+        <sensor name="my_rgbd_camera" type="rgbd_camera">
+          <pose>0 0 0 0 0 0</pose>
+          <update_rate>30</update_rate>
+          <camera>
+            <horizontal_fov>1.047</horizontal_fov>
+            <image>
+              <width>640</width>
+              <height>480</height>
+              <format>R8G8B8</format>
+            </image>
+            <clip>
+              <near>0.1</near>
+              <far>100</far>
+            </clip>
+          </camera>
+          <depth_camera>
+            <clip>
+              <near>0.1</near>
+              <far>10</far>
+            </clip>
+          </depth_camera>
+        </sensor>
+      </link>
+
+
+
+      <!-- Central TF-only frame for the merged 360 deg /scan published by scan_merger -->
+      <link name="laser">
+        <pose>0 0 0 0 0 0</pose>
+      </link>
+
+
+$ grep -n -i -E "horizontal_fov|<width>|<height>|distortion|<lens|intrinsics|<fx>|<fy>|<cx>|<cy>|principal|<k1>|<p1>|<format>|<clip>" robotverseny_description/models/roboworks/model.sdf
+326:            <horizontal_fov>1.047</horizontal_fov>
+328:              <width>640</width>
+329:              <height>480</height>
+330:              <format>R8G8B8</format>
+332:            <clip>
+338:            <clip>
+
+$ grep -n -i -E "distortion|intrinsics|principal|<lens" robotverseny_description/models/roboworks/model.sdf ; echo "exit=$?"
+exit=1
+
+What the SDF declares for the camera:
+  horizontal_fov = 1.047 rad       (line 326)
+  width          = 640             (line 328)
+  height         = 480             (line 329)
+  <distortion> block               : NONE (grep exit=1, no matches)
+  <lens> / <intrinsics> block      : NONE (so no explicit fx, fy, cx or cy)
+  explicit principal-point offset  : NONE
+  vertical FOV                     : not declared
+
+
+================================================================
+STEP 4. Confirm the running sim loads this SDF, then wait for /camera_info
+================================================================
+Working directory: ~/ros2_ws
+
+$ readlink -f install/robotverseny_description/share/robotverseny_description/models/roboworks/model.sdf
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf
+
+$ grep -n -i -E "camera|horizontal_fov|<include|<uri>" src/robotverseny_gazebo24/robotverseny_gazebo/worlds/two_way_road_world.sdf
+180:      <include merge="true">
+181:        <uri>package://robotverseny_description/models/crossing_vehicle</uri>
+189:      <include merge="true">
+190:        <uri>package://robotverseny_description/models/roboworks</uri>
+
+$ grep -n -E "world_path\s*=" src/robotverseny_gazebo24/robotverseny_bringup/launch/roboworks.launch.py
+45:    world_path = os.path.join(pkg_project_gazebo,'worlds/two_way_road_world.sdf')
+
+What this shows: the installed model.sdf is a symlink to the source file
+grepped in STEP 3. The launch loads two_way_road_world.sdf. That world only
+includes the roboworks model and has no camera or FOV settings of its own,
+so nothing overrides the camera.
+
+$ for i in $(seq 1 60); do grep -q 'process has died' $S/sim_launch2.log && grep -v rviz $S/sim_launch2.log | grep -q 'process has died' && { echo "LAUNCH PROBLEM"; break; }; ros2 topic list 2>/dev/null | grep -q '^/camera_info$' && timeout 5 ros2 topic echo /camera_info --once --field header.stamp >/dev/null 2>&1 && { echo "camera_info is publishing"; break; }; sleep 2; done
+$ grep -E 'process started|process has died' $S/sim_launch2.log | cut -c1-110
+camera_info is publishing
+[INFO] [ruby $(which gz) sim-1]: process started with pid [13114]
+[INFO] [parameter_bridge-2]: process started with pid [13116]
+[INFO] [robot_state_publisher-3]: process started with pid [13119]
+[INFO] [static_transform_publisher-4]: process started with pid [13121]
+[INFO] [scan_merger-5]: process started with pid [13124]
+[INFO] [path_and_steering-6]: process started with pid [13326]
+[INFO] [crossing_vehicle_driver-7]: process started with pid [13328]
+[INFO] [rviz2-8]: process started with pid [13353]
+[ERROR] [rviz2-8]: process has died [pid 13353, exit code 127, cmd '/opt/ros/humble/lib/rviz2/rviz2 -d /home/a
+(The last line is cut at 110 characters by the `cut` in the command. The full
+line is in STEP 11.)
+
+
+================================================================
+STEP 5. Raw /camera_info message
+================================================================
+$ ros2 topic echo /camera_info --once
+header:
+  stamp:
+    sec: 19
+    nanosec: 900000000
+  frame_id: roboworks/camera_link/my_rgbd_camera
+height: 480
+width: 640
+distortion_model: plumb_bob
+d:
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+k:
+- 554.3827128226441
+- 0.0
+- 320.0
+- 0.0
+- 554.3827128226441
+- 240.0
+- 0.0
+- 0.0
+- 1.0
+r:
+- 1.0
+- 0.0
+- 0.0
+- 0.0
+- 1.0
+- 0.0
+- 0.0
+- 0.0
+- 1.0
+p:
+- 554.3827128226441
+- 0.0
+- 320.0
+- 0.0
+- 0.0
+- 554.3827128226441
+- 240.0
+- 0.0
+- 0.0
+- 0.0
+- 1.0
+- 0.0
+binning_x: 0
+binning_y: 0
+roi:
+  x_offset: 0
+  y_offset: 0
+  height: 0
+  width: 0
+  do_rectify: false
+---
+
+
+================================================================
+STEP 6. K array, raw, and the extracted values
+================================================================
+Raw K (row-major 3x3, copied from STEP 5):
+  k: [554.3827128226441, 0.0, 320.0, 0.0, 554.3827128226441, 240.0, 0.0, 0.0, 1.0]
+
+  fx = K[0] = 554.3827128226441
+  cx = K[2] = 320.0
+  (also: fy = K[4] = 554.3827128226441, cy = K[5] = 240.0, skew K[1] = 0.0)
+
+
+================================================================
+STEP 7. Arithmetic
+================================================================
+Script source ($S/intrinsics_check.py), verbatim:
+----------------------------------------------------------------
+import math
+width, height, hfov = 640, 480, 1.047          # from model.sdf lines 326, 328, 329
+live_fx, live_cx = 554.3827128226441, 320.0     # K[0], K[2] from /camera_info
+live_fy, live_cy = 554.3827128226441, 240.0     # K[4], K[5]
+
+half = hfov / 2
+t = math.tan(half)
+exp_fx = (width / 2) / t
+print(f"hfov/2            = {hfov} / 2 = {half!r}")
+print(f"tan(hfov/2)       = tan({half!r}) = {t!r}")
+print(f"expected fx       = (width/2) / tan(hfov/2) = {width/2} / {t!r} = {exp_fx!r}")
+print(f"live fx (K[0])    = {live_fx!r}")
+print(f"fx abs diff       = {abs(live_fx-exp_fx)!r} px")
+print(f"fx % diff         = {100*abs(live_fx-exp_fx)/exp_fx!r} %")
+print()
+exp_cx = width / 2
+print(f"expected cx       = width/2 = {width}/2 = {exp_cx!r}")
+print(f"live cx (K[2])    = {live_cx!r}")
+print(f"cx abs diff       = {abs(live_cx-exp_cx)!r} px")
+print(f"cx % diff         = {100*abs(live_cx-exp_cx)/exp_cx!r} %")
+print()
+print("--- supplementary (not requested pass/fail items) ---")
+exp_cy = height / 2
+print(f"expected fy (square pixels, fy = fx) = {exp_fx!r};  live K[4] = {live_fy!r};  % diff = {100*abs(live_fy-exp_fx)/exp_fx!r} %")
+print(f"expected cy = height/2 = {exp_cy!r};  live K[5] = {live_cy!r};  % diff = {100*abs(live_cy-exp_cy)/exp_cy!r} %")
+vfov = 2 * math.atan((height / 2) / exp_fx)
+print(f"implied vertical FOV = 2*atan((height/2)/fx) = 2*atan({height/2}/{exp_fx!r}) = {vfov!r} rad = {math.degrees(vfov)!r} deg")
+print(f"hfov in degrees = {math.degrees(hfov)!r} deg (pi/3 = 1.0471975511965976 rad = 60 deg)")
+fx_pi3 = (width / 2) / math.tan(math.pi / 6)
+print(f"fx if hfov were exactly pi/3 = 320 / tan(pi/6) = {fx_pi3!r};  diff vs live = {abs(live_fx-fx_pi3)!r} px = {100*abs(live_fx-fx_pi3)/fx_pi3!r} %")
+alt_cx = (width - 1) / 2
+print(f"cx under (width-1)/2 pixel-center convention = {alt_cx!r};  diff vs live = {abs(live_cx-alt_cx)!r} px = {100*abs(live_cx-alt_cx)/alt_cx!r} %")
+----------------------------------------------------------------
+
+$ python3 $S/intrinsics_check.py
+hfov/2            = 1.047 / 2 = 0.5235
+tan(hfov/2)       = tan(0.5235) = 0.577218575901686
+expected fx       = (width/2) / tan(hfov/2) = 320.0 / 0.577218575901686 = 554.3827128226441
+live fx (K[0])    = 554.3827128226441
+fx abs diff       = 0.0 px
+fx % diff         = 0.0 %
+
+expected cx       = width/2 = 640/2 = 320.0
+live cx (K[2])    = 320.0
+cx abs diff       = 0.0 px
+cx % diff         = 0.0 %
+
+--- supplementary (not requested pass/fail items) ---
+expected fy (square pixels, fy = fx) = 554.3827128226441;  live K[4] = 554.3827128226441;  % diff = 0.0 %
+expected cy = height/2 = 240.0;  live K[5] = 240.0;  % diff = 0.0 %
+implied vertical FOV = 2*atan((height/2)/fx) = 2*atan(240.0/554.3827128226441) = 0.8171093547878163 rad = 46.816917429999684 deg
+hfov in degrees = 59.98868115019719 deg (pi/3 = 1.0471975511965976 rad = 60 deg)
+fx if hfov were exactly pi/3 = 320 / tan(pi/6) = 554.2562584220408;  diff vs live = 0.12645440060327928 px = 0.022815150696411268 %
+cx under (width-1)/2 pixel-center convention = 319.5;  diff vs live = 0.5 px = 0.1564945226917058 %
+
+The same arithmetic written out:
+  hfov/2             = 1.047 / 2 = 0.5235 rad
+  tan(0.5235)        = 0.577218575901686
+  expected fx        = (640 / 2) / 0.577218575901686
+                     = 320 / 0.577218575901686
+                     = 554.3827128226441
+  fx % difference    = |554.3827128226441 - 554.3827128226441| / 554.3827128226441 x 100 = 0.0 %
+
+  expected cx        = 640 / 2 = 320.0   (the SDF declares no principal-point offset)
+  cx % difference    = |320.0 - 320.0| / 320.0 x 100 = 0.0 %
+
+
+================================================================
+STEP 8. Pass/fail
+================================================================
+PASS. The live intrinsics match the SDF-declared camera within ~2 %:
+  fx : 0.0 % difference (limit ~2 %)
+  cx : 0.0 % difference (limit ~2 %)
+Also matching, though not required: fy = fx (0.0 %), and cy = height/2 = 240.0 (0.0 %).
+Nothing was over threshold, so nothing needed to stop the check.
+
+
+================================================================
+STEP 9. Stop the sim: SIGINT to the exact ros2 launch PID
+================================================================
+$ P=$(pgrep -f '^/usr/bin/python3 /opt/ros/humble/bin/ros2 launch robotverseny_bringup roboworks.launch.py ego_move:=false'); echo "launch pid: $P"; kids=$(ps -o pid= --ppid $P | tr -s ' \n' ' '); echo "launch children: $kids"; kill -INT $P; for i in $(seq 1 20); do n=$(ps -o pid= -p $P,${kids// /,} 2>/dev/null | wc -l); [ "$n" -eq 0 ] && break; sleep 1; done; echo "launch tree alive: $n"; G=$(pgrep -f '^gz sim' | tr '\n' ' '); echo "gz pids left: ${G:-none}"; [ -n "$G" ] && ps -o pid,ppid,lstart,cmd -p ${G// /,} 2>/dev/null | cut -c1-120
+launch pid: 13097
+launch children:  13114 13116 13119 13121 13124 13326 13328
+launch tree alive: 0
+gz pids left: 13123 13165 13166
+
+(Scripting slip: the final `ps` printed nothing. The PID list had a trailing
+comma, so ps failed, and its error was sent to /dev/null. STEP 10 ran the same
+ps correctly.)
+
+
+================================================================
+STEP 10. Stop the leftover Gazebo processes by exact PID
+================================================================
+$ ps -o pid,ppid,lstart,cmd -p 13123,13165,13166 | cut -c1-130; kill -INT 13123 13165 13166; for i in $(seq 1 15); do n=$(ps -o pid= -p 13123,13165,13166 | wc -l); [ "$n" -eq 0 ] && break; sleep 1; done; echo "alive after SIGINT: $n"; pgrep -a -f 'gz sim|parameter_bridge|scan_merger|ros2 launch' | grep -v -E 'pgrep|shell-snapshots' || echo "no sim processes left"
+    PID    PPID                  STARTED CMD
+  13123    1521 Wed Sep 16 15:39:57 2026 gz sim -r -v 1 /home/attiahimself/ros2_ws/install/robotverseny_gazebo/share/robotverseny_
+  13165   13123 Wed Sep 16 15:39:57 2026 gz sim server
+  13166   13123 Wed Sep 16 15:39:57 2026 gz sim gui
+alive after SIGINT: 0
+no sim processes left
+
+
+================================================================
+STEP 11. Full launch-log lines and platform versions
+================================================================
+$ echo '$ grep -E "process started|process has died|rviz2-8\]" sim_launch2.log'; grep -E "process started|process has died|rviz2-8\] " $S/sim_launch2.log; echo; echo '$ grep -m2 VERSION= /etc/os-release'; grep -E '^(PRETTY_NAME|VERSION)=' /etc/os-release; echo '$ gz sim --version'; gz sim --version 2>&1 | head -1; echo '$ dpkg-query ros-humble-ros-gzharmonic ros-humble-ros-gz-bridge'; dpkg-query -W -f='${Package} ${Version}\n' ros-humble-ros-gzharmonic ros-humble-ros-gzharmonic-bridge 2>&1
+
+WARNING: two of the "$ ..." label lines this command echoed do NOT match the
+real commands. Use the command above, not those labels:
+  - label "grep -m2 VERSION= /etc/os-release"
+      real command: grep -E '^(PRETTY_NAME|VERSION)=' /etc/os-release
+  - label "dpkg-query ros-humble-ros-gzharmonic ros-humble-ros-gz-bridge"
+      real packages queried: ros-humble-ros-gzharmonic ros-humble-ros-gzharmonic-bridge
+
+Raw output:
+$ grep -E "process started|process has died|rviz2-8\]" sim_launch2.log
+[INFO] [ruby $(which gz) sim-1]: process started with pid [13114]
+[INFO] [parameter_bridge-2]: process started with pid [13116]
+[INFO] [robot_state_publisher-3]: process started with pid [13119]
+[INFO] [static_transform_publisher-4]: process started with pid [13121]
+[INFO] [scan_merger-5]: process started with pid [13124]
+[INFO] [path_and_steering-6]: process started with pid [13326]
+[INFO] [crossing_vehicle_driver-7]: process started with pid [13328]
+[INFO] [rviz2-8]: process started with pid [13353]
+[rviz2-8] /opt/ros/humble/lib/rviz2/rviz2: symbol lookup error: /snap/core20/current/lib/x86_64-linux-gnu/libpthread.so.0: undefined symbol: __libc_pthread_init, version GLIBC_PRIVATE
+[ERROR] [rviz2-8]: process has died [pid 13353, exit code 127, cmd '/opt/ros/humble/lib/rviz2/rviz2 -d /home/attiahimself/ros2_ws/install/robotverseny_bringup/share/robotverseny_bringup/config/robotverseny.rviz --ros-args --params-file /tmp/launch_params_agvy6v62'].
+[ERROR] [crossing_vehicle_driver-7]: process has died [pid 13328, exit code -2, cmd '/home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/crossing_vehicle_driver --ros-args'].
+[ERROR] [scan_merger-5]: process has died [pid 13124, exit code -2, cmd '/home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/scan_merger --ros-args --params-file /tmp/launch_params_vy0oi1r5'].
+[ERROR] [ruby $(which gz) sim-1]: process has died [pid 13114, exit code -15, cmd 'ruby $(which gz) sim  -r -v 1 /home/attiahimself/ros2_ws/install/robotverseny_gazebo/share/robotverseny_gazebo/worlds/two_way_road_world.sdf --force-version 8'].
+
+$ grep -m2 VERSION= /etc/os-release
+PRETTY_NAME="Ubuntu 22.04.5 LTS"
+VERSION="22.04.5 LTS (Jammy Jellyfish)"
+$ gz sim --version
+Gazebo Sim, version 8.15.0
+$ dpkg-query ros-humble-ros-gzharmonic ros-humble-ros-gz-bridge
+ros-humble-ros-gzharmonic 0.244.12-3jammy
+ros-humble-ros-gzharmonic-bridge 0.244.12-3jammy
+
+Environment: Ubuntu 22.04.5 LTS, ROS 2 Humble, Gazebo Sim 8.15.0 (Harmonic),
+ros-humble-ros-gzharmonic(-bridge) 0.244.12-3jammy.
+
+
+================================================================
+STEP 12. Things that don't fit the plan (including minor ones)
+================================================================
+1. The two sources aren't independent (repeated from the top because it
+   matters most). With no <lens>/<intrinsics> block, Gazebo derives K from
+   horizontal_fov and width, the same numbers used for the "expected" values.
+   An exact match is what that shared origin predicts. It proves nothing
+   overrides the SDF. It says nothing about how well the model represents a
+   real camera.
+
+2. horizontal_fov = 1.047 rad is pi/3 cut to 3 decimals, not exactly 60 deg.
+   It equals 59.98868 deg. Anyone who works out fx from "60 deg" gets
+   554.2562584220408, which is 0.126 px (0.0228 %) away from the live value.
+   That's far below the threshold. Even at the image edge the bearing changes
+   by only about 0.006 deg (half-FOV 29.99434 vs 30.00000 deg). Still, the
+   thesis text should quote 1.047 rad rather than "60 deg" when deriving fx.
+
+3. Principal-point convention. Gazebo puts cx at width/2 = 320.0 (and cy at
+   height/2 = 240.0), not at (width-1)/2 = 319.5. The gap is 0.5 px (0.156 %),
+   about 0.052 deg of bearing (atan(0.5 / 554.38)). The filter should read cx
+   from /camera_info rather than hard-coding it, and treat pixel coordinates
+   the same way when it converts bounding-box edges to bearings.
+
+4. distortion_model is "plumb_bob" with D = [0.0, 0.0, 0.0, 0.0, 0.0], but the
+   SDF declares no <distortion> block. That is consistent with zero
+   distortion. The model name is a default filled in by Gazebo or the bridge;
+   nothing in this project sets it.
+
+5. The SDF doesn't declare a vertical FOV. K has fy == fx (square pixels),
+   which implies a vertical FOV of 0.8171093547878163 rad = 46.8169 deg.
+
+6. frame_id is "roboworks/camera_link/my_rgbd_camera", not the link name
+   "camera_link". The camera <sensor> has no <gz_frame_id>; the four gpu_lidar
+   sensors do. I did NOT check /tf in this run, so it's unconfirmed whether
+   this frame exists in the TF tree. robot_state_publisher lists a segment
+   named camera_link, not this scoped name. This only matters if the filter
+   looks up the camera frame by header.frame_id.
+
+7. Clip distances differ between the RGB and depth parts of the same sensor:
+   <camera><clip> far = 100 m, <depth_camera><clip> far = 10 m. That doesn't
+   affect K. Earlier today (separate run, 15:33) `gz topic -l` showed
+   Gazebo-side my_rgbd_camera/depth_image and my_rgbd_camera/points topics.
+   Neither is bridged to ROS, so on the ROS side the "RGBD" camera provides
+   RGB only.
+
+8. The other CameraInfo fields, stated literally:
+   - P = [554.3827128226441, 0.0, 320.0, 0.0, 0.0, 554.3827128226441, 240.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+     so Tx = P[3] = 0.0 and Ty = P[7] = 0.0
+   - R is the 3x3 identity
+   - binning_x = binning_y = 0; ROI x_offset, y_offset, height and width are
+     all 0; do_rectify = false
+   Per the sensor_msgs/CameraInfo definition, binning 0 means no binning and
+   an all-zero ROI means the full image.
+
+9. update_rate is 30 in the SDF. /camera_info at 29.965 Hz and /image_raw at
+   29.452 Hz were measured with `ros2 topic hz` earlier today in the separate
+   15:33 run, not in this run.
+
+10. RViz crashed at startup in this run and in the 15:33 run: exit code 127,
+    "symbol lookup error: /snap/core20/current/lib/x86_64-linux-gnu/libpthread.so.0:
+    undefined symbol: __libc_pthread_init". The likely cause is that the shell
+    was started from a snap-packaged VS Code whose environment leaks snap
+    libraries. Not confirmed. It doesn't affect the camera topics.
+
+11. Gazebo outlived the `ros2 launch` shutdown in both runs today. Launch
+    starts Gazebo through a shell ("ruby $(which gz) sim" run via /bin/sh -c).
+    On SIGINT, launch reported that wrapper died (exit code -15). The real
+    `gz sim` process (PID 13123, reparented to PID 1521) and its server and
+    GUI kept running until they were SIGINTed by PID in STEP 10. A leftover
+    Gazebo like this is a known way to end up with two /clock publishers,
+    which caused SLAM Toolbox's "jump back in time" failures in the Aug 25 logs.
+
+12. On shutdown, scan_merger and crossing_vehicle_driver were logged as
+    "[ERROR] ... process has died ... exit code -2". Neither script catches
+    KeyboardInterrupt, so they exit through the SIGINT. It's harmless, but it
+    shows up as ERROR lines in the launch output.
+
+13. Two scripting slips on my side, both disclosed where they happen: the
+    empty `ps` output in STEP 9, and the mismatched echo labels in STEP 11.
+    Neither touches the intrinsics data.
