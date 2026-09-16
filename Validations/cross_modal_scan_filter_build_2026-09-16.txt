@@ -1,0 +1,1011 @@
+CROSS_MODAL_SCAN_FILTER: BUILD AND VERIFICATION REPORT
+======================================================
+Project : Cross-Modal Dynamic Point Masking for Robust 2D SLAM (thesis simulation)
+Date    : 2026-09-16 (build 20:48, verification runs 20:50-21:02 local time)
+Run by  : Claude Code (claude-opus-5), at the project owner's request
+Platform: Ubuntu 22.04.5 LTS, ROS 2 Humble, Gazebo Sim 8.15.0 (Harmonic), OpenCV 4.5.4
+Repo    : ~/ros2_ws/src/robotverseny_gazebo24 (package robotverseny_bringup)
+Commits : 760b67d feat: add cross_modal_scan_filter node (MOG2 masking)
+          de844ad verify: confirm MOG2 detection and angular masking against live topics
+
+RESULT SUMMARY (all evidence follows)
+-------------------------------------
+BUILD .............. PASS. colcon build exit 0; `ros2 pkg executables` lists cross_modal_scan_filter.
+DETECTION .......... PASS in the operational range. In a clean run, the 60 consecutive frames with the
+                     SUV at 6.0 -> 3.1 m each contain exactly one connected blob (233 -> 1728 px^2).
+                     Blobs are full silhouettes from about 5 m inward and partial at about 9 m. Across
+                     487 frames there are no multi-contour frames and no false positives.
+                     MOG2 parameters are unchanged from the spec.
+MASKING (mechanics)  PASS. In all 49 masked frames logged in a 10 s window, /scan_filtered is inf on
+                     exactly idx_min..idx_max and identical to /scan at every other index
+                     (0 mismatches).
+MASKING (effect) ... NOT GOOD, reported rather than fixed. Over the whole approach only 96 of 1796
+                     SUV LiDAR returns (5.3%) are removed. Causes, with evidence in sections 8-9:
+                     (a) min_contour_area=500 is only reached inside ~5 m, while the LiDAR sees the
+                         SUV from ~9.9 m;
+                     (b) the uncorrected 0.57 m camera-LiDAR offset shifts the mask by 2-3 indices
+                         at ~4 m, so SUV returns leak through and wall points are removed
+                         (152 collateral points);
+                     (c) the 60 deg camera cannot see the SUV once it is beside the ego vehicle.
+PARAM DEVIATIONS ... None. MOG2 history=140, varThreshold=9, detectShadows=False, warmup 20,
+                     5x5 open+close, min area 500, slop 0.05, queue 10 are as specified.
+
+SPEC INTERPRETATIONS AND DEVIATIONS FROM THE REQUEST (read these first)
+-----------------------------------------------------------------------
+1. "console_scripts entry point in setup.py": robotverseny_bringup is an ament_cmake package with no
+   setup.py. The node is registered the same way as scan_merger and slam_supervisor:
+   install(PROGRAMS src/cross_modal_scan_filter.py ... RENAME cross_modal_scan_filter) in CMakeLists.txt.
+2. "check CLAUDE.md for where node files live": CLAUDE.md was deliberately deleted earlier on
+   2026-09-16. The location came from the package itself (robotverseny_bringup/src/*.py). On the
+   owner's instruction CLAUDE.md was NOT recreated; status goes in this report and in
+   docs/thesis_session_log_2026-09-16.md.
+3. "filter by area < 500 px^2" was read as: DISCARD contours with area < 500 px^2 (noise rejection);
+   contours >= 500 px^2 are masked. The opposite reading would ignore exactly the large, near
+   obstacles.
+4. "temporary debug log": kept in the code but OFF by default (ROS parameter debug_log=false), together
+   with dump_dir/dump_count, so the check can be repeated. It is read per frame so `ros2 param set` can
+   switch it on for a fixed window. It is not removed. If it should be deleted, that is a separate change.
+5. Tunable values are ROS parameters whose defaults equal the spec values (warmup_frames,
+   min_contour_area, mog2_history, mog2_var_threshold, sync_slop, sync_queue_size).
+6. /scan messages are only republished when the synchronizer pairs them with an image (that is how
+   the node is built). Measured /scan_filtered rate is 9.87 Hz vs /scan 9.72 Hz (section 7).
+7. The fg_mask dump for verification was NOT the first 60 frames after warmup. In a production-like
+   start (node launched with the sim) those frames show the SUV at 17-16 m, where the mask is empty.
+   The 60-frame evaluation uses the 60 consecutive post-warmup frames with the SUV at 6.0 -> 3.1 m;
+   all post-warmup frames were dumped and every one was analysed (section 6).
+
+
+1. SOURCE (as committed in 760b67d, before the verification instrumentation)
+----------------------------------------------------------------------------
+#!/usr/bin/env python3
+import math
+
+import cv2
+import message_filters
+import numpy as np
+import rclpy
+from cv_bridge import CvBridge
+from rclpy.node import Node
+from sensor_msgs.msg import CameraInfo, Image, LaserScan
+
+# Masks LiDAR points that fall inside the camera's view of moving obstacles.
+# MOG2 background subtraction (static camera) finds moving blobs in /image_raw; each
+# blob's bounding-box edges are projected to bearings with the pinhole model,
+# theta = atan2(cx - u, fx) (positive = left, as validated on 2026-09-01), and the
+# /scan indices between those bearings are set to inf before republishing on
+# /scan_filtered. The camera-to-laser yaw offset is 0 and the 0.57 m forward
+# translation is not corrected (accepted v1 simplification).
+
+
+class CrossModalScanFilter(Node):
+    def __init__(self):
+        super().__init__('cross_modal_scan_filter')
+        self.warmup_frames = self.declare_parameter('warmup_frames', 20).value
+        self.min_contour_area = self.declare_parameter('min_contour_area', 500.0).value
+        history = self.declare_parameter('mog2_history', 140).value
+        var_threshold = self.declare_parameter('mog2_var_threshold', 9.0).value
+        slop = self.declare_parameter('sync_slop', 0.05).value
+        queue_size = self.declare_parameter('sync_queue_size', 10).value
+
+        self.bridge = CvBridge()
+        self.mog2 = cv2.createBackgroundSubtractorMOG2(
+            history=history, varThreshold=var_threshold, detectShadows=False)
+        self.kernel = np.ones((5, 5), np.uint8)
+        self.frames = 0
+        self.fx = None
+        self.cx = None
+
+        self.create_subscription(CameraInfo, '/camera_info', self.on_camera_info, 10)
+        image_sub = message_filters.Subscriber(self, Image, '/image_raw')
+        scan_sub = message_filters.Subscriber(self, LaserScan, '/scan')
+        self.sync = message_filters.ApproximateTimeSynchronizer(
+            [image_sub, scan_sub], queue_size=queue_size, slop=slop)
+        self.sync.registerCallback(self.on_image_scan)
+        self.pub = self.create_publisher(LaserScan, '/scan_filtered', 10)
+        self.get_logger().info(
+            f'Cross-modal scan filter started: MOG2 history={history} '
+            f'varThreshold={var_threshold}, warmup={self.warmup_frames} frames, '
+            f'min contour area={self.min_contour_area} px^2, sync slop={slop} s.')
+
+    def on_camera_info(self, msg):
+        if self.fx is None:
+            self.get_logger().info(f'Intrinsics from /camera_info: fx={msg.k[0]} cx={msg.k[2]}')
+        self.fx, self.cx = msg.k[0], msg.k[2]
+
+    def on_image_scan(self, image, scan):
+        frame = self.bridge.imgmsg_to_cv2(image, desired_encoding='bgr8')
+        fg_mask = self.mog2.apply(frame)
+        self.frames += 1
+        if self.frames <= self.warmup_frames or self.fx is None:
+            self.pub.publish(scan)
+            return
+
+        fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_OPEN, self.kernel)
+        fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_CLOSE, self.kernel)
+        contours, _ = cv2.findContours(fg_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+        ranges = list(scan.ranges)
+        last = len(ranges) - 1
+        for contour in contours:
+            if cv2.contourArea(contour) < self.min_contour_area:
+                continue
+            x, _, w, _ = cv2.boundingRect(contour)
+            thetas = [math.atan2(self.cx - u, self.fx) for u in (x, x + w)]
+            idx = [min(max(round((t - scan.angle_min) / scan.angle_increment), 0), last)
+                   for t in thetas]
+            for i in range(min(idx), max(idx) + 1):
+                ranges[i] = float('inf')
+
+        scan.ranges = ranges
+        self.pub.publish(scan)
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = CrossModalScanFilter()
+    rclpy.spin(node)
+    node.destroy_node()
+    rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
+
+$ git show 760b67d -- robotverseny_bringup/CMakeLists.txt robotverseny_bringup/package.xml   (diff part)
+diff --git a/robotverseny_bringup/CMakeLists.txt b/robotverseny_bringup/CMakeLists.txt
+index 5a858bb..e710dc8 100644
+--- a/robotverseny_bringup/CMakeLists.txt
++++ b/robotverseny_bringup/CMakeLists.txt
+@@ -74,6 +74,12 @@ install(PROGRAMS
+   RENAME slam_supervisor
+ )
+ 
++install(PROGRAMS
++  src/cross_modal_scan_filter.py
++  DESTINATION lib/${PROJECT_NAME}
++  RENAME cross_modal_scan_filter
++)
++
+ if(BUILD_TESTING)
+   find_package(ament_lint_auto REQUIRED)
+   ament_lint_auto_find_test_dependencies()
+diff --git a/robotverseny_bringup/package.xml b/robotverseny_bringup/package.xml
+index 059636c..2ceb16e 100644
+--- a/robotverseny_bringup/package.xml
++++ b/robotverseny_bringup/package.xml
+@@ -26,6 +26,9 @@
+   <depend>robotverseny_gazebo</depend>
+ 
+   <exec_depend>slam_toolbox</exec_depend>
++  <exec_depend>cv_bridge</exec_depend>
++  <exec_depend>message_filters</exec_depend>
++  <exec_depend>python3-opencv</exec_depend>
+ 
+   <buildtool_depend>ament_cmake</buildtool_depend>
+ 
+
+
+2. BUILD (raw output)
+---------------------
+$ colcon build --symlink-install --packages-select robotverseny_bringup
+Starting >>> robotverseny_bringup
+Finished <<< robotverseny_bringup [0.60s]
+
+Summary: 1 package finished [0.72s]
+colcon exit=0
+
+$ ros2 pkg executables robotverseny_bringup
+robotverseny_bringup cross_modal_scan_filter
+robotverseny_bringup crossing_vehicle_driver
+robotverseny_bringup ego_vehicle_driver
+robotverseny_bringup path_and_steering
+robotverseny_bringup scan_merger
+robotverseny_bringup slam_supervisor
+
+$ ls -la install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter
+-rwxr-xr-x 1 attiahimself attiahimself 3905 Sep 16 20:48 install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter
+
+(import check: load the installed file as a module)
+module imports ok; class: CrossModalScanFilter
+
+Dependencies were checked before building:
+cv2 4.5.4 | cv_bridge ok | message_filters ok | numpy 1.21.5
+python3-opencv:amd64 4.5.4+dfsg-9ubuntu4
+ros-humble-cv-bridge 3.2.1-1jammy.20260907.220118
+ros-humble-message-filters 4.3.20-1jammy.20260907.223809
+MOG2 ok 140 9.0 False
+
+
+3. VERIFICATION INSTRUMENTATION (committed in de844ad)
+-------------------------------------------------------
+diff --git a/robotverseny_bringup/src/cross_modal_scan_filter.py b/robotverseny_bringup/src/cross_modal_scan_filter.py
+index 0265be9..2e9fd85 100644
+--- a/robotverseny_bringup/src/cross_modal_scan_filter.py
++++ b/robotverseny_bringup/src/cross_modal_scan_filter.py
+@@ -1,5 +1,6 @@
+ #!/usr/bin/env python3
+ import math
++import os
+ 
+ import cv2
+ import message_filters
+@@ -27,6 +28,11 @@ class CrossModalScanFilter(Node):
+         var_threshold = self.declare_parameter('mog2_var_threshold', 9.0).value
+         slop = self.declare_parameter('sync_slop', 0.05).value
+         queue_size = self.declare_parameter('sync_queue_size', 10).value
++        # Verification aids, off by default: dump cleaned masks and camera frames for the
++        # first dump_count frames after warmup, and log bearings/indices per contour.
++        self.dump_dir = self.declare_parameter('dump_dir', '').value
++        self.dump_count = self.declare_parameter('dump_count', 60).value
++        self.declare_parameter('debug_log', False)  # read per frame, so `ros2 param set` toggles it live
+ 
+         self.bridge = CvBridge()
+         self.mog2 = cv2.createBackgroundSubtractorMOG2(
+@@ -64,6 +70,18 @@ class CrossModalScanFilter(Node):
+         fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_OPEN, self.kernel)
+         fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_CLOSE, self.kernel)
+         contours, _ = cv2.findContours(fg_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
++        stamp = f'{scan.header.stamp.sec}.{scan.header.stamp.nanosec:09d}'
++        n = self.frames - self.warmup_frames
++        if self.dump_dir and n <= self.dump_count:
++            cv2.imwrite(os.path.join(self.dump_dir, f'{n:03d}_{stamp}_mask.png'), fg_mask)
++            cv2.imwrite(os.path.join(self.dump_dir, f'{n:03d}_{stamp}_frame.jpg'), frame)
++        debug_log = self.get_parameter('debug_log').value
++        if debug_log:
++            areas = sorted((round(cv2.contourArea(c)) for c in contours), reverse=True)
++            self.get_logger().info(
++                f'[debug] frame {n} scan stamp {stamp} image stamp '
++                f'{image.header.stamp.sec}.{image.header.stamp.nanosec:09d}: '
++                f'{len(contours)} contours, areas {areas}')
+ 
+         ranges = list(scan.ranges)
+         last = len(ranges) - 1
+@@ -74,6 +92,12 @@ class CrossModalScanFilter(Node):
+             thetas = [math.atan2(self.cx - u, self.fx) for u in (x, x + w)]
+             idx = [min(max(round((t - scan.angle_min) / scan.angle_increment), 0), last)
+                    for t in thetas]
++            if debug_log:
++                self.get_logger().info(
++                    f'[debug] frame {n} stamp {stamp}: contour area={cv2.contourArea(contour):.0f} '
++                    f'u_left={x} u_right={x + w} theta_min={min(thetas):.5f} rad '
++                    f'({math.degrees(min(thetas)):.2f} deg) theta_max={max(thetas):.5f} rad '
++                    f'({math.degrees(max(thetas)):.2f} deg) idx_min={min(idx)} idx_max={max(idx)}')
+             for i in range(min(idx), max(idx) + 1):
+                 ranges[i] = float('inf')
+ 
+
+
+4. HOW THE RUNS WERE DONE, INCLUDING RUNS THAT WERE DISCARDED
+-------------------------------------------------------------
+Scenario: roboworks.launch.py ego_move:=false rviz:=false. The ego vehicle and camera stay still at world
+(-9,-0.8); the camera is at world x=-8.43. The SUV drives head-on in the other lane at 0.5 m/s.
+SUV distance to the camera along the road, "d", is taken from /crossing_vehicle/odom:
+d = 17.43 - x_odom (the SUV spawns at world x=9 heading -X). rviz:=false only avoids the known
+VS Code-shell GTK_PATH RViz crash and has no effect on the filter.
+
+Run list, in order:
+  R1  detect_run.sh:  node started mid-approach (SUV at d=10.51 m), 60 masks dumped.
+      KEPT as evidence of a start-time artifact (section 5).
+  R2  detect_run2.sh: node started with the sim, all frames dumped.
+      Superseded by the clean run (orphan nodes were present, see below). Summary kept (section 5).
+  M1  masking run:    debug window mistimed (switched on at d=3.49 m because blocking `ros2 topic hz`
+      calls ran first). DISCARDED: orphan nodes were also running.
+  M2  masking run:    trigger read a stale odom file from M1 (last line d=-2.985), so the debug window
+      opened at sim start. Nothing logged. DISCARDED (script bug).
+  M3  masking run:    no debug lines logged; /scan_filtered measured at 41.067 Hz vs /scan 9.641 Hz.
+      This exposed the orphan problem. DISCARDED.
+  C   clean_run.sh:   single node, all frames dumped, /scan + /scan_filtered recorded, debug window
+      10 s from d=6.2 m. THE EVIDENCE RUN (sections 6-9).
+
+Orphan-node problem (found during M3, fixed before C):
+Every earlier run started the filter with `ros2 run ...` and stopped it with `kill -INT <pid of ros2 run>`.
+`ros2 run` does not forward SIGINT to the Python node it spawns, so every node kept running and
+processed each later sim. Raw evidence (etimes in seconds):
+$ ps -eo pid,ppid,pgid,etimes,args | grep -E "cross_modal_scan_filter|odom_logger|scan_recorder|ros2 run|parameter_bridge|gz sim|ros2 launch" | grep -v -E "grep|shell-snapshots"
+  25264    1521   25264     495 /usr/bin/python3 /opt/ros/humble/bin/ros2 run robotverseny_bringup cross_modal_scan_filter --ros-args -p use_sim_time:=true -p dump_dir:=/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd
+  25270   25264   25264     494 python3 /home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter --ros-args -p use_sim_time:=true -p dump_dir:=/tmp/claude-1000/-home-attiah
+  25594    1521   25594     376 /usr/bin/python3 /opt/ros/humble/bin/ros2 run robotverseny_bringup cross_modal_scan_filter --ros-args -p use_sim_time:=true -p dump_dir:=/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd
+  25600   25594   25594     376 python3 /home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter --ros-args -p use_sim_time:=true -p dump_dir:=/tmp/claude-1000/-home-attiah
+  26468    1521   26468     218 /usr/bin/python3 /opt/ros/humble/bin/ros2 run robotverseny_bringup cross_modal_scan_filter --ros-args -p use_sim_time:=true -p debug_log:=false
+  26475   26468   26468     217 python3 /home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter --ros-args -p use_sim_time:=true -p debug_log:=false
+  27337    1521   27337     134 /usr/bin/python3 /opt/ros/humble/bin/ros2 run robotverseny_bringup cross_modal_scan_filter --ros-args -p use_sim_time:=true -p debug_log:=false
+  27346   27337   27337     134 python3 /home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter --ros-args -p use_sim_time:=true -p debug_log:=false
+  27727    1521   27727      85 /usr/bin/python3 /opt/ros/humble/bin/ros2 run robotverseny_bringup cross_modal_scan_filter --ros-args -p use_sim_time:=true -p debug_log:=false
+  27731   27727   27727      84 python3 /home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter --ros-args -p use_sim_time:=true -p debug_log:=false
+(exit=0)
+All were stopped with SIGINT to their process groups and confirmed gone (ps exit=1, `ros2 node list` empty).
+From run C on, the node is started as its installed executable (the signalled PID is the node) and
+stopped with `kill -INT -- -<pgid>`. The teardown check now covers the filter, logger and recorder,
+not only gz sim.
+Impact on the evidence:
+  - M1-M3 masking data are not used (several /scan_filtered publishers, and param-set ambiguity).
+  - R1's 60-frame table was read before any orphan existed. R2 was run with one orphan (R1's node)
+    present. Its detection numbers come from R2's own node log and match run C closely, but C is the
+    run of record.
+  - This is an operational pitfall for later sessions too: stop `ros2 run` nodes by process group.
+
+Scripts used for run C, verbatim:
+--- clean_run.sh ---
+#!/bin/bash
+# Clean combined verification run: one filter node (started as its installed executable so the PID we
+# signal is the node itself), all post-warmup masks dumped, /scan and /scan_filtered recorded, and the
+# debug log switched on for 10 s once the SUV is within 6.3 m.
+LABEL=${1:-clean}
+S=/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad
+R=$S/run_$LABEL; rm -rf $R; mkdir -p $R/dump
+EXE=~/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter
+source /opt/ros/humble/setup.bash && source ~/ros2_ws/install/setup.bash
+echo "[pre] leftover check:"; ps -eo pid,args | grep -E "cross_modal_scan_filter|odom_logger|scan_recorder|gz sim|ros2 launch" | grep -v -E "grep|shell-snapshots|clean_run" ; echo "  (exit=$? -> 1 means clean)"
+set -m
+ros2 launch robotverseny_bringup roboworks.launch.py ego_move:=false rviz:=false > $R/sim.log 2>&1 &
+LP=$!
+for i in $(seq 1 90); do pgrep -f '^gz sim server' >/dev/null && break; sleep 1; done
+python3 $S/odom_logger.py $R/odom.txt > $R/odom_logger.log 2>&1 &
+OP=$!
+$EXE --ros-args -p use_sim_time:=true -p dump_dir:=$R/dump -p dump_count:=600 -p debug_log:=false > $R/node.log 2>&1 &
+NP=$!
+python3 $S/scan_recorder.py $R/scan_pairs.json > $R/recorder.log 2>&1 &
+RP=$!
+for i in $(seq 1 80); do [ -s $R/odom.txt ] && break; sleep 0.25; done
+sleep 3
+echo "[check] filter process: $(ps -o pid=,args= -p $NP | cut -c1-110)"
+echo "\$ ros2 node list | grep cross_modal"; ros2 node list | grep cross_modal
+echo "\$ ros2 topic info /scan_filtered"; ros2 topic info /scan_filtered
+wait_d() { for i in $(seq 1 600); do d=$(tail -1 $R/odom.txt 2>/dev/null | awk '{print $3}'); [ -n "$d" ] && awk -v d=$d -v t=$1 'BEGIN{exit !(d<=t)}' && return; sleep 0.25; done; }
+wait_d 6.3
+echo "\$ ros2 param set /cross_modal_scan_filter debug_log true    (SUV odom $(tail -1 $R/odom.txt))"
+ros2 param set /cross_modal_scan_filter debug_log true
+sleep 10
+echo "\$ ros2 param set /cross_modal_scan_filter debug_log false   (SUV odom $(tail -1 $R/odom.txt))"
+ros2 param set /cross_modal_scan_filter debug_log false
+sleep 1
+echo "[rates after the debug window, SUV odom $(tail -1 $R/odom.txt)]"
+for t in /scan /scan_filtered; do (PYTHONUNBUFFERED=1 timeout -s INT 6 ros2 topic hz $t > $R/hz.txt 2>&1) || true; echo "\$ ros2 topic hz $t (6 s): $(grep 'average rate' $R/hz.txt | tail -1)"; done
+kill -INT $RP; wait $RP; cat $R/recorder.log
+kill -INT -- -$NP; kill -INT -- -$OP; sleep 3
+kill -INT $LP; for i in $(seq 1 25); do kill -0 $LP 2>/dev/null || break; sleep 1; done; sleep 2
+echo "masks dumped: $(ls $R/dump/*_mask.png | wc -l)"
+echo '$ ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "grep|shell-snapshots"'
+ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "grep|shell-snapshots|clean_run"; echo "(exit=$? -> 1 means none)"
+echo '$ ps -eo pid,args | grep -E "cross_modal_scan_filter|odom_logger|scan_recorder|ros2 run" | grep -v -E "grep|shell-snapshots"'
+ps -eo pid,args | grep -E "cross_modal_scan_filter|odom_logger|scan_recorder|ros2 run" | grep -v -E "grep|shell-snapshots|clean_run"; echo "(exit=$? -> 1 means none)"
+--- odom_logger.py ---
+"""Log SUV odometry (spawn-relative forward travel) with sim stamps; distance to camera
+along the road = 17.43 - x (SUV spawns at world x=9 heading -X; camera at world x=-8.43)."""
+import sys, rclpy
+from rclpy.node import Node
+from nav_msgs.msg import Odometry
+rclpy.init()
+n = Node('suv_odom_logger')
+out = open(sys.argv[1], 'w', buffering=1)
+def cb(m):
+    x = m.pose.pose.position.x
+    out.write(f"{m.header.stamp.sec}.{m.header.stamp.nanosec:09d} {x:.3f} {17.43 - x:.3f}\n")
+n.create_subscription(Odometry, '/crossing_vehicle/odom', cb, 10)
+rclpy.spin(n)
+--- scan_recorder.py ---
+"""Record /scan and /scan_filtered keyed by header stamp; on SIGINT write pairs to JSON."""
+import json, signal, sys, rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import LaserScan
+rclpy.init()
+n = Node('scan_pair_recorder')
+data = {'scan': {}, 'filt': {}, 'meta': {}}
+def rec(key):
+    def cb(m):
+        st = f'{m.header.stamp.sec}.{m.header.stamp.nanosec:09d}'
+        data[key][st] = list(m.ranges)
+        data['meta'][key] = {'frame_id': m.header.frame_id, 'angle_min': m.angle_min, 'angle_increment': m.angle_increment, 'n': len(m.ranges)}
+    return cb
+n.create_subscription(LaserScan, '/scan', rec('scan'), 50)
+n.create_subscription(LaserScan, '/scan_filtered', rec('filt'), 50)
+try:
+    rclpy.spin(n)
+except KeyboardInterrupt:
+    pass
+json.dump(data, open(sys.argv[1], 'w'))
+print(f"recorded scan={len(data['scan'])} filt={len(data['filt'])} common={len(set(data['scan']) & set(data['filt']))}")
+
+
+5. DETECTION: EARLIER RUNS R1 AND R2 (kept for the start-time finding)
+-----------------------------------------------------------------------
+R1: node started while the SUV was already in view (SUV odom at start: "17.000000000 6.920 10.510").
+Per-frame table for the 60 frames after warmup:
+frame scan_stamp  img_stamp SUV_d(m)  n  contour areas px^2 | masked contours (>=500)
+    1     19.700     19.669     9.15  0  [] | -
+    2     19.800     19.768     9.10  0  [] | -
+    3     19.900     19.867     9.05  0  [] | -
+    4     20.000     19.966     9.00  0  [] | -
+    5     20.100     20.065     8.95  0  [] | -
+    6     20.200     20.164     8.89  0  [] | -
+    7     20.300     20.263     8.84  0  [] | -
+    8     20.400     20.362     8.81  0  [] | -
+    9     20.500     20.461     8.76  0  [] | -
+   10     20.600     20.560     8.71  0  [] | -
+   11     20.700     20.659     8.66  0  [] | -
+   12     20.800     20.758     8.61  0  [] | -
+   13     20.900     20.857     8.55  0  [] | -
+   14     21.000     20.956     8.50  0  [] | -
+   15     21.100     21.055     8.45  0  [] | -
+   16     21.200     21.187     8.40  0  [] | -
+   17     21.301     21.286     8.35  0  [] | -
+   18     21.400     21.385     8.30  0  [] | -
+   19     21.500     21.484     8.25  0  [] | -
+   20     21.600     21.583     8.20  1  [16] | -
+   21     21.700     21.682     8.15  1  [16] | -
+   22     21.800     21.781     8.10  0  [] | -
+   23     21.900     21.880     8.04  1  [20] | -
+   24     22.000     21.979     7.99  1  [16] | -
+   25     22.100     22.078     7.96  1  [20] | -
+   26     22.200     22.177     7.91  1  [39] | -
+   27     22.300     22.276     7.86  1  [39] | -
+   28     22.400     22.375     7.81  1  [42] | -
+   29     22.500     22.474     7.76  1  [44] | -
+   30     22.600     22.573     7.71  1  [49] | -
+   31     22.700     22.672     7.65  1  [54] | -
+   32     22.800     22.771     7.60  1  [50] | -
+   33     22.900     22.870     7.55  1  [52] | -
+   34     23.000     22.969     7.50  1  [55] | -
+   35     23.100     23.068     7.45  1  [59] | -
+   36     23.200     23.167     7.40  1  [70] | -
+   37     23.300     23.266     7.35  1  [67] | -
+   38     23.400     23.365     7.30  1  [74] | -
+   39     23.500     23.464     7.25  1  [82] | -
+   40     23.600     23.563     7.20  1  [85] | -
+   41     23.700     23.662     7.14  1  [94] | -
+   42     23.800     23.761     7.11  1  [98] | -
+   43     23.900     23.860     7.06  1  [98] | -
+   44     24.000     23.959     7.01  1  [102] | -
+   45     24.100     24.058     6.96  1  [114] | -
+   46     24.201     24.190     6.91  1  [150] | -
+   47     24.300     24.289     6.86  1  [152] | -
+   48     24.400     24.388     6.80  1  [122] | -
+   49     24.500     24.487     6.75  1  [129] | -
+   50     24.600     24.586     6.70  1  [131] | -
+   51     24.700     24.685     6.65  1  [138] | -
+   52     24.800     24.784     6.60  1  [134] | -
+   53     24.900     24.883     6.55  1  [154] | -
+   54     25.000     24.982     6.50  1  [154] | -
+   55     25.100     25.081     6.45  1  [167] | -
+   56     25.200     25.180     6.40  1  [168] | -
+   57     25.300     25.279     6.34  1  [174] | -
+   58     25.400     25.378     6.29  1  [180] | -
+   59     25.500     25.477     6.26  1  [196] | -
+   60     25.600     25.576     6.21  1  [240] | -
+R1 frames opened and inspected (camera frame + mask, with 4x zoom):
+  frame 1  d=9.15: SUV clearly visible (~16x12 px); mask EMPTY (absent)
+  frame 20 d=8.20: SUV visible; mask one 5x5 speck (16 px^2) on the SUV's right edge (fragment)
+  frame 35 d=7.45: SUV ~20x13 px; blob 9x10 (59 px^2) covering the right part only (partial)
+  frame 50 d=6.70: blob 14x12 (131 px^2), connected but partial
+  frame 60 d=6.21: blob 22x16 (240 px^2), nearly the full silhouette
+R1 verdict: weak. Hypothesis tested in R2: the SUV was already in view when the node started, so it
+was learned into MOG2's initial background (history=140 also absorbs slow head-on motion in about
+15 frames).
+
+R2: node started together with the sim (spec params). Summary (from R2's own node log):
+summary [spec_fromlaunch]: frames=403  (distance band = floor of SUV distance in m)
+band_m frames any_contour masked max_area
+    17     17           0      0        0
+    16     24           0      0        0
+    15     20           0      0        0
+    14     21           0      0        0
+    13     20           0      0        0
+    12     20           0      0        0
+    11     20          13      0       24
+    10     19          19      0       40
+     9     20          20      0       64
+     8     21          21      0       85
+     7     20          20      0      138
+     6     20          20      0      240
+     5     20          20      0      496
+     4     19          19     19      875
+     3     20          20     20     1743
+     2     21          12     10     1611
+     1     20           0      0        0
+     0     20           0      0        0
+    -1     41           0      0        0
+--- frames with more than one contour anywhere in run 2 ---
+    219 0
+    184 1
+R2 frames inspected: 182 (8.99 m, partial connected blob 9x10, 59 px^2); 242 (6.00 m, near-complete
+19x13, 199 px^2); 255 (5.36 m, clean silhouette 29x19, 402 px^2); 263 (4.95 m, clean 33x21, 510 px^2,
+first masked frame); 280 (4.10 m, clean 43x25, 825 px^2); 300 (3.10 m, clean 67x34, 1743 px^2, clipped
+at the left image edge).
+R2 conclusion: starting the node with the sim fixes the weak detection. No MOG2 tuning needed.
+
+
+6. DETECTION: CLEAN RUN C (evidence of record)
+-----------------------------------------------
+Run C console output (raw):
+syntax ok
+[pre] leftover check:
+  (exit=1 -> 1 means clean)
+[check] filter process:   28770 python3 /home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_s
+$ ros2 node list | grep cross_modal
+/cross_modal_scan_filter
+$ ros2 topic info /scan_filtered
+Type: sensor_msgs/msg/LaserScan
+Publisher count: 1
+Subscription count: 1
+$ ros2 param set /cross_modal_scan_filter debug_log true    (SUV odom 25.636000000 11.208 6.222)
+Set parameter successful
+$ ros2 param set /cross_modal_scan_filter debug_log false   (SUV odom 36.346000000 16.563 0.867)
+Set parameter successful
+[rates after the debug window, SUV odom 38.250000000 17.515 -0.085]
+$ ros2 topic hz /scan (6 s): average rate: 9.723
+$ ros2 topic hz /scan_filtered (6 s): average rate: 9.871
+recorded scan=502 filt=502 common=502
+[2]-  Interrupt               python3 $S/odom_logger.py $R/odom.txt > $R/odom_logger.log 2>&1
+[3]+  Interrupt               $EXE --ros-args -p use_sim_time:=true -p dump_dir:=$R/dump -p dump_count:=600 -p debug_log:=false > $R/node.log 2>&1
+masks dumped: 487
+$ ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "grep|shell-snapshots"
+(exit=1 -> 1 means none)
+$ ps -eo pid,args | grep -E "cross_modal_scan_filter|odom_logger|scan_recorder|ros2 run" | grep -v -E "grep|shell-snapshots"
+(exit=1 -> 1 means none)
+
+[exited with code 0]
+
+Node startup lines (raw):
+[INFO] [1789585198.863645213] [cross_modal_scan_filter]: Cross-modal scan filter started: MOG2 history=140 varThreshold=9.0, warmup=20 frames, min contour area=500.0 px^2, sync slop=0.05 s.
+[INFO] [1789585200.378123682] [cross_modal_scan_filter]: Intrinsics from /camera_info: fx=554.3827128226441 cx=320.0
+
+Contours recomputed from every saved cleaned mask (same masks the node used), joined with SUV distance.
+Full raw output, including the per-frame table for the 60+ frames at d in [6.05, 2.95] m:
+dumped masks: 487 (post-warmup frames 1..487), contours recomputed from the saved cleaned masks
+frames with >1 contour: 0 []
+band_m frames any_contour contour>=500 max_area
+    17     16           0            0        0
+    16     24           0            0        0
+    15     20           0            0        0
+    14     20           0            0        0
+    13     20           0            0        0
+    12     20           0            0        0
+    11     20          11            0       24
+    10     20          19            0       46
+     9     20          20            0       64
+     8     20          20            0       83
+     7     20          20            0      127
+     6     20          20            0      256
+     5     20          20            0      486
+     4     20          20           20      880
+     3     20          20           20     1728
+     2     20          12            9     1593
+     1     20           0            0        0
+     0     20           0            0        0
+    -1    127           0            0        0
+
+60-frame window check: frames with SUV d in [6.05, 2.95] m: 62
+frame   stamp  SUV_d  n  largest contour (area, x, y, w, h)
+  240  26.000   6.04  1  (233, 160, 236, 20, 15)
+  241  26.100   5.98  1  (249, 159, 236, 24, 15)
+  242  26.200   5.93  1  (232, 158, 236, 24, 13)
+  243  26.300   5.88  1  (239, 156, 236, 21, 16)
+  244  26.400   5.83  1  (272, 155, 236, 23, 17)
+  245  26.500   5.78  1  (285, 153, 236, 24, 17)
+  246  26.600   5.73  1  (292, 152, 236, 25, 15)
+  247  26.700   5.68  1  (362, 150, 236, 28, 18)
+  248  26.800   5.63  1  (290, 149, 236, 25, 16)
+  249  26.900   5.58  1  (331, 147, 236, 26, 18)
+  250  27.000   5.53  1  (365, 145, 235, 28, 19)
+  251  27.100   5.47  1  (358, 144, 235, 28, 19)
+  252  27.200   5.44  1  (414, 142, 235, 29, 19)
+  253  27.300   5.39  1  (392, 141, 235, 29, 19)
+  254  27.400   5.34  1  (441, 139, 235, 29, 19)
+  255  27.500   5.29  1  (424, 137, 235, 30, 20)
+  256  27.600   5.24  1  (429, 135, 235, 31, 19)
+  257  27.700   5.18  1  (446, 133, 235, 30, 20)
+  258  27.800   5.13  1  (456, 131, 235, 31, 20)
+  259  27.901   5.08  1  (484, 129, 235, 32, 20)
+  260  28.000   5.03  1  (486, 127, 235, 32, 20)
+  261  28.100   4.98  1  (500, 125, 235, 33, 21)
+  262  28.200   4.93  1  (524, 123, 235, 33, 21)
+  263  28.300   4.88  1  (559, 121, 235, 34, 21)
+  264  28.400   4.83  1  (530, 119, 235, 34, 21)
+  265  28.500   4.78  1  (559, 117, 235, 35, 21)
+  266  28.600   4.73  1  (560, 114, 235, 36, 21)
+  267  28.700   4.67  1  (573, 112, 235, 36, 22)
+  268  28.800   4.62  1  (587, 110, 235, 37, 22)
+  269  28.900   4.59  1  (629, 108, 235, 37, 22)
+  270  29.000   4.54  1  (626, 105, 235, 38, 22)
+  271  29.100   4.49  1  (676, 103, 234, 38, 23)
+  272  29.200   4.44  1  (706, 100, 234, 39, 24)
+  273  29.300   4.39  1  (713, 98, 234, 39, 24)
+  274  29.400   4.33  1  (719, 95, 234, 40, 24)
+  275  29.500   4.28  1  (770, 92, 234, 42, 24)
+  276  29.600   4.23  1  (758, 90, 234, 41, 24)
+  277  29.700   4.18  1  (796, 87, 234, 42, 25)
+  278  29.800   4.13  1  (820, 84, 234, 43, 25)
+  279  29.900   4.08  1  (847, 81, 234, 43, 25)
+  280  30.000   4.03  1  (880, 78, 234, 45, 25)
+  281  30.100   3.98  1  (882, 75, 234, 45, 26)
+  282  30.200   3.93  1  (928, 71, 234, 47, 26)
+  283  30.300   3.88  1  (950, 68, 234, 47, 26)
+  284  30.400   3.83  1  (978, 65, 234, 47, 26)
+  285  30.500   3.77  1  (1026, 61, 233, 49, 28)
+  286  30.600   3.74  1  (1048, 57, 233, 50, 29)
+  287  30.700   3.69  1  (1096, 54, 233, 51, 28)
+  288  30.801   3.64  1  (1185, 49, 233, 52, 29)
+  289  30.901   3.59  1  (1220, 45, 233, 54, 29)
+  290  31.000   3.54  1  (1250, 41, 233, 55, 29)
+  291  31.100   3.48  1  (1285, 36, 233, 57, 30)
+  292  31.200   3.43  1  (1346, 32, 233, 57, 30)
+  293  31.300   3.38  1  (1382, 28, 233, 58, 30)
+  294  31.400   3.33  1  (1435, 23, 233, 60, 31)
+  295  31.500   3.28  1  (1498, 18, 232, 62, 32)
+  296  31.600   3.23  1  (1564, 13, 232, 64, 33)
+  297  31.700   3.18  1  (1645, 8, 232, 65, 33)
+  298  31.800   3.13  1  (1710, 3, 232, 66, 34)
+  299  31.900   3.08  1  (1728, 0, 232, 66, 34)
+Cross-check: the recomputed areas match the node's own debug log for the logged frames (for example
+frame 261 = 500, 262 = 524, 280 = 880, 299 = 1728 in both).
+
+Frames opened and inspected for run C (zoomed frame crop | zoomed mask crop):
+  frame 181, d=8.98 m: one connected blob (50 px^2, 8x9) covering the RIGHT PART of the SUV only
+                       (SUV ~15x10 px). Partial, not fragmented.
+  frame 240, d=6.04 m: one connected blob (233 px^2, 20x15) covering most of the body; the rear-left
+                       edge is slightly short. Near-complete.
+  frame 260, d=5.03 m: one connected blob (486 px^2, 32x20) matching the SUV outline including wheel
+                       notches. Clean, complete. (Below 500, so not masked.)
+  frame 280, d=4.03 m: one connected blob (880 px^2, 45x25), clean complete silhouette. Masked.
+  frame 299, d=3.08 m: one connected blob (1728 px^2, 66x34), clean silhouette clipped at image x=0.
+                       Masked.
+Detection verdict: single connected blob in all 60 evaluated frames (d 6.04 -> 3.08 m). Full
+silhouettes from about 5 m inward, partial at >= ~8 m, nothing at >= 12 m. No false positives.
+
+
+7. RATES AND WIRING (run C)
+---------------------------
+From the console above: one node /cross_modal_scan_filter; `ros2 topic info /scan_filtered` shows
+Publisher count 1; /scan 9.723 Hz, /scan_filtered 9.871 Hz (measured one after the other, 6 s each);
+recorder: scan=502 filt=502 common=502 (every /scan_filtered stamp has a matching /scan stamp).
+Intrinsics read live: fx=554.3827128226441 cx=320.0.
+
+
+8. MASKING (run C)
+------------------
+8a. Every per-contour debug line from the 10 s window (debug_log switched on at d=6.222 m and off
+    at d=0.867 m), raw:
+[INFO] [1789585229.232345031] [cross_modal_scan_filter]: [debug] frame 261 stamp 28.100000000: contour area=500 u_left=125 u_right=158 theta_min=0.28430 rad (16.29 deg) theta_max=0.33823 rad (19.38 deg) idx_min=244 idx_max=248
+[INFO] [1789585229.331278483] [cross_modal_scan_filter]: [debug] frame 262 stamp 28.200000000: contour area=524 u_left=123 u_right=156 theta_min=0.28762 rad (16.48 deg) theta_max=0.34143 rad (19.56 deg) idx_min=245 idx_max=248
+[INFO] [1789585229.434620525] [cross_modal_scan_filter]: [debug] frame 263 stamp 28.300000000: contour area=559 u_left=121 u_right=155 theta_min=0.28928 rad (16.57 deg) theta_max=0.34463 rad (19.75 deg) idx_min=245 idx_max=249
+[INFO] [1789585229.532442325] [cross_modal_scan_filter]: [debug] frame 264 stamp 28.400000000: contour area=530 u_left=119 u_right=153 theta_min=0.29259 rad (16.76 deg) theta_max=0.34782 rad (19.93 deg) idx_min=245 idx_max=249
+[INFO] [1789585229.633873770] [cross_modal_scan_filter]: [debug] frame 265 stamp 28.500000000: contour area=559 u_left=117 u_right=152 theta_min=0.29424 rad (16.86 deg) theta_max=0.35101 rad (20.11 deg) idx_min=245 idx_max=249
+[INFO] [1789585229.735026947] [cross_modal_scan_filter]: [debug] frame 266 stamp 28.600000000: contour area=560 u_left=114 u_right=150 theta_min=0.29754 rad (17.05 deg) theta_max=0.35577 rad (20.38 deg) idx_min=245 idx_max=249
+[INFO] [1789585229.835024172] [cross_modal_scan_filter]: [debug] frame 267 stamp 28.700000000: contour area=573 u_left=112 u_right=148 theta_min=0.30084 rad (17.24 deg) theta_max=0.35894 rad (20.57 deg) idx_min=245 idx_max=250
+[INFO] [1789585229.935652362] [cross_modal_scan_filter]: [debug] frame 268 stamp 28.800000000: contour area=587 u_left=110 u_right=147 theta_min=0.30248 rad (17.33 deg) theta_max=0.36210 rad (20.75 deg) idx_min=246 idx_max=250
+[INFO] [1789585230.036121294] [cross_modal_scan_filter]: [debug] frame 269 stamp 28.900000000: contour area=629 u_left=108 u_right=145 theta_min=0.30577 rad (17.52 deg) theta_max=0.36525 rad (20.93 deg) idx_min=246 idx_max=250
+[INFO] [1789585230.137078524] [cross_modal_scan_filter]: [debug] frame 270 stamp 29.000000000: contour area=626 u_left=105 u_right=143 theta_min=0.30904 rad (17.71 deg) theta_max=0.36996 rad (21.20 deg) idx_min=246 idx_max=250
+[INFO] [1789585230.237073921] [cross_modal_scan_filter]: [debug] frame 271 stamp 29.100000000: contour area=676 u_left=103 u_right=141 theta_min=0.31231 rad (17.89 deg) theta_max=0.37309 rad (21.38 deg) idx_min=246 idx_max=251
+[INFO] [1789585230.337165627] [cross_modal_scan_filter]: [debug] frame 272 stamp 29.200000000: contour area=706 u_left=100 u_right=139 theta_min=0.31558 rad (18.08 deg) theta_max=0.37778 rad (21.65 deg) idx_min=247 idx_max=251
+[INFO] [1789585230.438357295] [cross_modal_scan_filter]: [debug] frame 273 stamp 29.300000000: contour area=713 u_left=98 u_right=137 theta_min=0.31883 rad (18.27 deg) theta_max=0.38089 rad (21.82 deg) idx_min=247 idx_max=251
+[INFO] [1789585230.538361591] [cross_modal_scan_filter]: [debug] frame 274 stamp 29.400000000: contour area=719 u_left=95 u_right=135 theta_min=0.32208 rad (18.45 deg) theta_max=0.38555 rad (22.09 deg) idx_min=247 idx_max=251
+[INFO] [1789585230.638104999] [cross_modal_scan_filter]: [debug] frame 275 stamp 29.500000000: contour area=770 u_left=92 u_right=134 theta_min=0.32371 rad (18.55 deg) theta_max=0.39018 rad (22.36 deg) idx_min=247 idx_max=252
+[INFO] [1789585230.739586905] [cross_modal_scan_filter]: [debug] frame 276 stamp 29.600000000: contour area=758 u_left=90 u_right=131 theta_min=0.32856 rad (18.83 deg) theta_max=0.39326 rad (22.53 deg) idx_min=247 idx_max=252
+[INFO] [1789585230.842063335] [cross_modal_scan_filter]: [debug] frame 277 stamp 29.700000000: contour area=796 u_left=87 u_right=129 theta_min=0.33179 rad (19.01 deg) theta_max=0.39787 rad (22.80 deg) idx_min=248 idx_max=252
+[INFO] [1789585230.942522558] [cross_modal_scan_filter]: [debug] frame 278 stamp 29.800000000: contour area=820 u_left=84 u_right=127 theta_min=0.33501 rad (19.19 deg) theta_max=0.40246 rad (23.06 deg) idx_min=248 idx_max=253
+[INFO] [1789585231.041647511] [cross_modal_scan_filter]: [debug] frame 279 stamp 29.900000000: contour area=847 u_left=81 u_right=124 theta_min=0.33983 rad (19.47 deg) theta_max=0.40703 rad (23.32 deg) idx_min=248 idx_max=253
+[INFO] [1789585231.148882198] [cross_modal_scan_filter]: [debug] frame 280 stamp 30.000000000: contour area=880 u_left=78 u_right=123 theta_min=0.34143 rad (19.56 deg) theta_max=0.41159 rad (23.58 deg) idx_min=248 idx_max=253
+[INFO] [1789585231.254576996] [cross_modal_scan_filter]: [debug] frame 281 stamp 30.100000000: contour area=882 u_left=75 u_right=120 theta_min=0.34623 rad (19.84 deg) theta_max=0.41613 rad (23.84 deg) idx_min=249 idx_max=254
+[INFO] [1789585231.359607999] [cross_modal_scan_filter]: [debug] frame 282 stamp 30.200000000: contour area=928 u_left=71 u_right=118 theta_min=0.34942 rad (20.02 deg) theta_max=0.42215 rad (24.19 deg) idx_min=249 idx_max=254
+[INFO] [1789585231.463448900] [cross_modal_scan_filter]: [debug] frame 283 stamp 30.300000000: contour area=950 u_left=68 u_right=115 theta_min=0.35419 rad (20.29 deg) theta_max=0.42664 rad (24.44 deg) idx_min=249 idx_max=254
+[INFO] [1789585231.567262851] [cross_modal_scan_filter]: [debug] frame 284 stamp 30.400000000: contour area=978 u_left=65 u_right=112 theta_min=0.35894 rad (20.57 deg) theta_max=0.43111 rad (24.70 deg) idx_min=250 idx_max=255
+[INFO] [1789585231.670845774] [cross_modal_scan_filter]: [debug] frame 285 stamp 30.500000000: contour area=1026 u_left=61 u_right=110 theta_min=0.36210 rad (20.75 deg) theta_max=0.43705 rad (25.04 deg) idx_min=250 idx_max=255
+[INFO] [1789585231.773767472] [cross_modal_scan_filter]: [debug] frame 286 stamp 30.600000000: contour area=1048 u_left=57 u_right=107 theta_min=0.36682 rad (21.02 deg) theta_max=0.44296 rad (25.38 deg) idx_min=250 idx_max=256
+[INFO] [1789585231.873458412] [cross_modal_scan_filter]: [debug] frame 287 stamp 30.700000000: contour area=1096 u_left=54 u_right=105 theta_min=0.36996 rad (21.20 deg) theta_max=0.44737 rad (25.63 deg) idx_min=250 idx_max=256
+[INFO] [1789585231.973940557] [cross_modal_scan_filter]: [debug] frame 288 stamp 30.801000000: contour area=1185 u_left=49 u_right=101 theta_min=0.37622 rad (21.56 deg) theta_max=0.45467 rad (26.05 deg) idx_min=251 idx_max=256
+[INFO] [1789585232.074617471] [cross_modal_scan_filter]: [debug] frame 289 stamp 30.901000000: contour area=1220 u_left=45 u_right=99 theta_min=0.37933 rad (21.73 deg) theta_max=0.46048 rad (26.38 deg) idx_min=251 idx_max=257
+[INFO] [1789585232.173180431] [cross_modal_scan_filter]: [debug] frame 290 stamp 31.000000000: contour area=1250 u_left=41 u_right=96 theta_min=0.38400 rad (22.00 deg) theta_max=0.46625 rad (26.71 deg) idx_min=251 idx_max=257
+[INFO] [1789585232.273208050] [cross_modal_scan_filter]: [debug] frame 291 stamp 31.100000000: contour area=1285 u_left=36 u_right=93 theta_min=0.38864 rad (22.27 deg) theta_max=0.47342 rad (27.13 deg) idx_min=252 idx_max=258
+[INFO] [1789585232.375388644] [cross_modal_scan_filter]: [debug] frame 292 stamp 31.200000000: contour area=1346 u_left=32 u_right=89 theta_min=0.39480 rad (22.62 deg) theta_max=0.47912 rad (27.45 deg) idx_min=252 idx_max=258
+[INFO] [1789585232.475054856] [cross_modal_scan_filter]: [debug] frame 293 stamp 31.300000000: contour area=1382 u_left=28 u_right=86 theta_min=0.39940 rad (22.88 deg) theta_max=0.48479 rad (27.78 deg) idx_min=252 idx_max=259
+[INFO] [1789585232.575443253] [cross_modal_scan_filter]: [debug] frame 294 stamp 31.400000000: contour area=1435 u_left=23 u_right=83 theta_min=0.40399 rad (23.15 deg) theta_max=0.49182 rad (28.18 deg) idx_min=253 idx_max=259
+[INFO] [1789585232.675152824] [cross_modal_scan_filter]: [debug] frame 295 stamp 31.500000000: contour area=1498 u_left=18 u_right=80 theta_min=0.40855 rad (23.41 deg) theta_max=0.49880 rad (28.58 deg) idx_min=253 idx_max=260
+[INFO] [1789585232.775534031] [cross_modal_scan_filter]: [debug] frame 296 stamp 31.600000000: contour area=1564 u_left=13 u_right=77 theta_min=0.41310 rad (23.67 deg) theta_max=0.50573 rad (28.98 deg) idx_min=253 idx_max=260
+[INFO] [1789585232.875406722] [cross_modal_scan_filter]: [debug] frame 297 stamp 31.700000000: contour area=1645 u_left=8 u_right=73 theta_min=0.41914 rad (24.01 deg) theta_max=0.51261 rad (29.37 deg) idx_min=254 idx_max=261
+[INFO] [1789585232.975211053] [cross_modal_scan_filter]: [debug] frame 298 stamp 31.800000000: contour area=1710 u_left=3 u_right=69 theta_min=0.42514 rad (24.36 deg) theta_max=0.51943 rad (29.76 deg) idx_min=254 idx_max=261
+[INFO] [1789585233.076587664] [cross_modal_scan_filter]: [debug] frame 299 stamp 31.900000000: contour area=1728 u_left=0 u_right=66 theta_min=0.42963 rad (24.62 deg) theta_max=0.52350 rad (29.99 deg) idx_min=255 idx_max=261
+[INFO] [1789585233.176748843] [cross_modal_scan_filter]: [debug] frame 300 stamp 32.000000000: contour area=1664 u_left=0 u_right=62 theta_min=0.43557 rad (24.96 deg) theta_max=0.52350 rad (29.99 deg) idx_min=255 idx_max=261
+[INFO] [1789585233.276303018] [cross_modal_scan_filter]: [debug] frame 301 stamp 32.100000000: contour area=1593 u_left=0 u_right=58 theta_min=0.44149 rad (25.30 deg) theta_max=0.52350 rad (29.99 deg) idx_min=255 idx_max=261
+[INFO] [1789585233.376514327] [cross_modal_scan_filter]: [debug] frame 302 stamp 32.200000000: contour area=1493 u_left=0 u_right=54 theta_min=0.44737 rad (25.63 deg) theta_max=0.52350 rad (29.99 deg) idx_min=256 idx_max=261
+[INFO] [1789585233.476493478] [cross_modal_scan_filter]: [debug] frame 303 stamp 32.300000000: contour area=1388 u_left=0 u_right=49 theta_min=0.45467 rad (26.05 deg) theta_max=0.52350 rad (29.99 deg) idx_min=256 idx_max=261
+[INFO] [1789585233.577440063] [cross_modal_scan_filter]: [debug] frame 304 stamp 32.400000000: contour area=1338 u_left=0 u_right=45 theta_min=0.46048 rad (26.38 deg) theta_max=0.52350 rad (29.99 deg) idx_min=257 idx_max=261
+[INFO] [1789585233.677286085] [cross_modal_scan_filter]: [debug] frame 305 stamp 32.500000000: contour area=1182 u_left=0 u_right=40 theta_min=0.46769 rad (26.80 deg) theta_max=0.52350 rad (29.99 deg) idx_min=257 idx_max=261
+[INFO] [1789585233.777680063] [cross_modal_scan_filter]: [debug] frame 306 stamp 32.600000000: contour area=1032 u_left=0 u_right=36 theta_min=0.47342 rad (27.13 deg) theta_max=0.52350 rad (29.99 deg) idx_min=258 idx_max=261
+[INFO] [1789585233.878439139] [cross_modal_scan_filter]: [debug] frame 307 stamp 32.700000000: contour area=877 u_left=0 u_right=31 theta_min=0.48054 rad (27.53 deg) theta_max=0.52350 rad (29.99 deg) idx_min=258 idx_max=261
+[INFO] [1789585233.981747307] [cross_modal_scan_filter]: [debug] frame 308 stamp 32.800000000: contour area=760 u_left=0 u_right=26 theta_min=0.48761 rad (27.94 deg) theta_max=0.52350 rad (29.99 deg) idx_min=259 idx_max=261
+[INFO] [1789585234.086610435] [cross_modal_scan_filter]: [debug] frame 309 stamp 32.900000000: contour area=610 u_left=0 u_right=21 theta_min=0.49462 rad (28.34 deg) theta_max=0.52350 rad (29.99 deg) idx_min=259 idx_max=261
+
+8b. /scan vs /scan_filtered comparison script, verbatim:
+"""Compare /scan vs /scan_filtered (recorded by stamp) against the node's per-contour debug log.
+Usage: compare_scans.py <run_dir_or_scratchpad> <node_log> <odom_file> <pairs_json> [stamp_to_print]"""
+import json, math, re, sys, bisect
+node_log, odom_file, pairs_json = sys.argv[2], sys.argv[3], sys.argv[4]
+pick = sys.argv[5] if len(sys.argv) > 5 else None
+data = json.load(open(pairs_json))
+meta = data['meta']['scan']; a0, da, N = meta['angle_min'], meta['angle_increment'], meta['n']
+contours = {}
+for l in open(node_log):
+    m = re.search(r'frame (\d+) stamp ([\d.]+): contour area=(\d+) u_left=(\d+) u_right=(\d+) theta_min=([-\d.]+) rad .* theta_max=([-\d.]+) rad .* idx_min=(\d+) idx_max=(\d+)', l)
+    if m:
+        contours.setdefault(m[2], []).append(dict(frame=int(m[1]), area=int(m[3]), u=(int(m[4]), int(m[5])),
+                                                  th=(float(m[6]), float(m[7])), idx=(int(m[8]), int(m[9]))))
+odom = [tuple(map(float, l.split())) for l in open(odom_file) if len(l.split()) == 3]
+ts = [o[0] for o in odom]
+def dist(t): return odom[min(bisect.bisect_left(ts, t), len(ts) - 1)][2]
+same = lambda x, y: (math.isinf(x) and math.isinf(y)) or x == y
+
+print(f"/scan meta: frame_id={meta['frame_id']} angle_min={a0} angle_increment={da} n={N}")
+print(f"recorded stamps: scan={len(data['scan'])} filt={len(data['filt'])}; stamps with logged masked contours: {len(contours)}\n")
+print("ALL logged masked frames: masked index range | /scan finite inside range (returns removed) | "
+      "filtered inf inside range | mismatches outside range")
+all_ok = True
+for st in sorted(contours, key=float):
+    if st not in data['scan'] or st not in data['filt']:
+        print(f"  stamp {st}: NOT RECORDED in both topics"); all_ok = False; continue
+    sc, fi = data['scan'][st], data['filt'][st]
+    inside = set()
+    for c in contours[st]: inside.update(range(c['idx'][0], c['idx'][1] + 1))
+    finite_in = sum(math.isfinite(sc[i]) for i in inside)
+    inf_in = sum(math.isinf(fi[i]) for i in inside)
+    out_mis = [i for i in range(N) if i not in inside and not same(sc[i], fi[i])]
+    ok = inf_in == len(inside) and not out_mis
+    all_ok &= ok
+    rng = ', '.join(f"[{c['idx'][0]},{c['idx'][1]}]" for c in contours[st])
+    print(f"  stamp {st} (d={dist(float(st)):5.2f} m) idx {rng}: finite in /scan {finite_in}/{len(inside)}, "
+          f"inf in /scan_filtered {inf_in}/{len(inside)}, mismatches outside {len(out_mis)} {'OK' if ok else 'FAIL ' + str(out_mis[:10])}")
+unmasked_mis = [st for st in data['filt'] if st not in contours and st in data['scan']
+                and any(not same(x, y) for x, y in zip(data['scan'][st], data['filt'][st]))]
+print(f"\nstamps WITHOUT a logged masked contour where /scan_filtered != /scan anywhere: {len(unmasked_mis)} "
+      f"(note: outside the 10 s debug window masking still runs but is not logged) {sorted(unmasked_mis, key=float)[:12]}")
+print(f"RESULT all logged frames consistent: {all_ok}\n")
+
+if pick is None and contours:
+    cands = [st for st in sorted(contours, key=float) if len(contours[st]) == 1 and contours[st][0]['u'][0] > 0]
+    pick = cands[len(cands) // 2] if cands else sorted(contours, key=float)[0]
+if pick:
+    c = contours[pick]
+    sc, fi = data['scan'][pick], data['filt'][pick]
+    lo = max(0, min(x['idx'][0] for x in c) - 5); hi = min(N - 1, max(x['idx'][1] for x in c) + 5)
+    print(f"SEGMENT at stamp {pick} (SUV d={dist(float(pick)):.2f} m), logged contour(s): {c}")
+    print(f"{'idx':>4} {'angle_deg':>9} {'/scan':>10} {'/scan_filtered':>14}  note")
+    for i in range(lo, hi + 1):
+        inr = any(x['idx'][0] <= i <= x['idx'][1] for x in c)
+        note = 'masked range' + (' (inf ok)' if math.isinf(fi[i]) else ' (NOT INF!)') if inr else ('equal' if same(sc[i], fi[i]) else 'DIFFERENT!')
+        print(f"{i:4d} {math.degrees(a0 + i * da):9.3f} {sc[i]:10.4f} {fi[i]:14.4f}  {note}")
+    out = [i for i in range(N) if not any(x['idx'][0] <= i <= x['idx'][1] for x in c)]
+    print(f"indices outside masked range: {len(out)}; identical in /scan_filtered: {sum(same(sc[i], fi[i]) for i in out)}")
+
+8c. Comparison output, raw: all 49 logged frames checked, plus one segment printed index by index:
+/scan meta: frame_id=laser angle_min=-3.1415927410125732 angle_increment=0.014024967327713966 n=448
+recorded stamps: scan=502 filt=502; stamps with logged masked contours: 49
+
+ALL logged masked frames: masked index range | /scan finite inside range (returns removed) | filtered inf inside range | mismatches outside range
+  stamp 28.100000000 (d= 4.98 m) idx [244,248]: finite in /scan 5/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 28.200000000 (d= 4.93 m) idx [245,248]: finite in /scan 4/4, inf in /scan_filtered 4/4, mismatches outside 0 OK
+  stamp 28.300000000 (d= 4.88 m) idx [245,249]: finite in /scan 5/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 28.400000000 (d= 4.83 m) idx [245,249]: finite in /scan 5/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 28.500000000 (d= 4.78 m) idx [245,249]: finite in /scan 5/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 28.600000000 (d= 4.73 m) idx [245,249]: finite in /scan 5/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 28.700000000 (d= 4.67 m) idx [245,250]: finite in /scan 6/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 28.800000000 (d= 4.62 m) idx [246,250]: finite in /scan 5/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 28.900000000 (d= 4.59 m) idx [246,250]: finite in /scan 5/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 29.000000000 (d= 4.54 m) idx [246,250]: finite in /scan 5/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 29.100000000 (d= 4.49 m) idx [246,251]: finite in /scan 6/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 29.200000000 (d= 4.44 m) idx [247,251]: finite in /scan 5/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 29.300000000 (d= 4.39 m) idx [247,251]: finite in /scan 5/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 29.400000000 (d= 4.33 m) idx [247,251]: finite in /scan 5/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 29.500000000 (d= 4.28 m) idx [247,252]: finite in /scan 5/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 29.600000000 (d= 4.23 m) idx [247,252]: finite in /scan 6/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 29.700000000 (d= 4.18 m) idx [248,252]: finite in /scan 4/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 29.800000000 (d= 4.13 m) idx [248,253]: finite in /scan 4/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 29.900000000 (d= 4.08 m) idx [248,253]: finite in /scan 5/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 30.000000000 (d= 4.03 m) idx [248,253]: finite in /scan 5/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 30.100000000 (d= 3.98 m) idx [249,254]: finite in /scan 4/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 30.200000000 (d= 3.93 m) idx [249,254]: finite in /scan 5/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 30.300000000 (d= 3.88 m) idx [249,254]: finite in /scan 4/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 30.400000000 (d= 3.83 m) idx [250,255]: finite in /scan 5/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 30.500000000 (d= 3.77 m) idx [250,255]: finite in /scan 5/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 30.600000000 (d= 3.74 m) idx [250,256]: finite in /scan 5/7, inf in /scan_filtered 7/7, mismatches outside 0 OK
+  stamp 30.700000000 (d= 3.69 m) idx [250,256]: finite in /scan 6/7, inf in /scan_filtered 7/7, mismatches outside 0 OK
+  stamp 30.801000000 (d= 3.64 m) idx [251,256]: finite in /scan 5/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 30.901000000 (d= 3.59 m) idx [251,257]: finite in /scan 6/7, inf in /scan_filtered 7/7, mismatches outside 0 OK
+  stamp 31.000000000 (d= 3.54 m) idx [251,257]: finite in /scan 6/7, inf in /scan_filtered 7/7, mismatches outside 0 OK
+  stamp 31.100000000 (d= 3.48 m) idx [252,258]: finite in /scan 6/7, inf in /scan_filtered 7/7, mismatches outside 0 OK
+  stamp 31.200000000 (d= 3.43 m) idx [252,258]: finite in /scan 5/7, inf in /scan_filtered 7/7, mismatches outside 0 OK
+  stamp 31.300000000 (d= 3.38 m) idx [252,259]: finite in /scan 8/8, inf in /scan_filtered 8/8, mismatches outside 0 OK
+  stamp 31.400000000 (d= 3.33 m) idx [253,259]: finite in /scan 7/7, inf in /scan_filtered 7/7, mismatches outside 0 OK
+  stamp 31.500000000 (d= 3.28 m) idx [253,260]: finite in /scan 7/8, inf in /scan_filtered 8/8, mismatches outside 0 OK
+  stamp 31.600000000 (d= 3.23 m) idx [253,260]: finite in /scan 7/8, inf in /scan_filtered 8/8, mismatches outside 0 OK
+  stamp 31.700000000 (d= 3.18 m) idx [254,261]: finite in /scan 7/8, inf in /scan_filtered 8/8, mismatches outside 0 OK
+  stamp 31.800000000 (d= 3.13 m) idx [254,261]: finite in /scan 7/8, inf in /scan_filtered 8/8, mismatches outside 0 OK
+  stamp 31.900000000 (d= 3.08 m) idx [255,261]: finite in /scan 6/7, inf in /scan_filtered 7/7, mismatches outside 0 OK
+  stamp 32.000000000 (d= 3.03 m) idx [255,261]: finite in /scan 6/7, inf in /scan_filtered 7/7, mismatches outside 0 OK
+  stamp 32.100000000 (d= 2.98 m) idx [255,261]: finite in /scan 6/7, inf in /scan_filtered 7/7, mismatches outside 0 OK
+  stamp 32.200000000 (d= 2.92 m) idx [256,261]: finite in /scan 5/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 32.300000000 (d= 2.89 m) idx [256,261]: finite in /scan 5/6, inf in /scan_filtered 6/6, mismatches outside 0 OK
+  stamp 32.400000000 (d= 2.84 m) idx [257,261]: finite in /scan 4/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 32.500000000 (d= 2.79 m) idx [257,261]: finite in /scan 4/5, inf in /scan_filtered 5/5, mismatches outside 0 OK
+  stamp 32.600000000 (d= 2.74 m) idx [258,261]: finite in /scan 2/4, inf in /scan_filtered 4/4, mismatches outside 0 OK
+  stamp 32.700000000 (d= 2.69 m) idx [258,261]: finite in /scan 2/4, inf in /scan_filtered 4/4, mismatches outside 0 OK
+  stamp 32.800000000 (d= 2.63 m) idx [259,261]: finite in /scan 1/3, inf in /scan_filtered 3/3, mismatches outside 0 OK
+  stamp 32.900000000 (d= 2.58 m) idx [259,261]: finite in /scan 2/3, inf in /scan_filtered 3/3, mismatches outside 0 OK
+
+stamps WITHOUT a logged masked contour where /scan_filtered != /scan anywhere: 0 (note: outside the 10 s debug window masking still runs but is not logged) []
+RESULT all logged frames consistent: True
+
+SEGMENT at stamp 30.000000000 (SUV d=4.03 m), logged contour(s): [{'frame': 280, 'area': 880, 'u': (78, 123), 'th': (0.34143, 0.41159), 'idx': (248, 253)}]
+ idx angle_deg      /scan /scan_filtered  note
+ 243    15.268     9.2276         9.2276  equal
+ 244    16.071     8.8094         8.8094  equal
+ 245    16.875     8.4333         8.4333  equal
+ 246    17.679     4.9455         4.9455  equal
+ 247    18.482     4.7098         4.7098  equal
+ 248    19.286     4.7338            inf  masked range (inf ok)
+ 249    20.089     4.7539            inf  masked range (inf ok)
+ 250    20.893        inf            inf  masked range (inf ok)
+ 251    21.696     6.5944            inf  masked range (inf ok)
+ 252    22.500     6.4089            inf  masked range (inf ok)
+ 253    23.304     6.2368            inf  masked range (inf ok)
+ 254    24.107     6.0767         6.0767  equal
+ 255    24.911     5.7880         5.7880  equal
+ 256    25.714     5.6575         5.6575  equal
+ 257    26.518     5.4228         5.4228  equal
+ 258    27.321     5.3147         5.3147  equal
+indices outside masked range: 442; identical in /scan_filtered: 442
+Masking-mechanics verdict: PASS (49/49 frames; inside range all inf; outside range 0 mismatches;
+0 unlogged frames differ).
+
+Note on the segment at stamp 30.000 (d=4.03 m): the masked range 248-253 contains SUV returns
+(248-249: 4.73/4.75 m), one no-return (250), and WALL/BOX returns (251-253: 6.59/6.41/6.24 m). The
+unmasked indices 246-247 (4.95/4.71 m) are SUV returns. That is the parallax effect quantified in
+section 9.
+
+8d. (Discarded run M1, for completeness: its 10 debug lines, frames 300-309 at d 3.1-2.6 m, idx
+    255-261. Not used for the comparison because orphan nodes were publishing /scan_filtered too.)
+[INFO] [1789584955.272885605] [cross_modal_scan_filter]: [debug] frame 300 stamp 32.000000000: contour area=1646 u_left=0 u_right=61 theta_min=0.43705 rad (25.04 deg) theta_max=0.52350 rad (29.99 deg) idx_min=255 idx_max=261
+[INFO] [1789584955.372929634] [cross_modal_scan_filter]: [debug] frame 301 stamp 32.100000000: contour area=1573 u_left=0 u_right=57 theta_min=0.44296 rad (25.38 deg) theta_max=0.52350 rad (29.99 deg) idx_min=256 idx_max=261
+[INFO] [1789584955.474097860] [cross_modal_scan_filter]: [debug] frame 302 stamp 32.200000000: contour area=1479 u_left=0 u_right=53 theta_min=0.44883 rad (25.72 deg) theta_max=0.52350 rad (29.99 deg) idx_min=256 idx_max=261
+[INFO] [1789584955.573942942] [cross_modal_scan_filter]: [debug] frame 303 stamp 32.300000000: contour area=1388 u_left=0 u_right=48 theta_min=0.45613 rad (26.13 deg) theta_max=0.52350 rad (29.99 deg) idx_min=257 idx_max=261
+[INFO] [1789584955.673929213] [cross_modal_scan_filter]: [debug] frame 304 stamp 32.400000000: contour area=1308 u_left=0 u_right=44 theta_min=0.46193 rad (26.47 deg) theta_max=0.52350 rad (29.99 deg) idx_min=257 idx_max=261
+[INFO] [1789584955.775714131] [cross_modal_scan_filter]: [debug] frame 305 stamp 32.500000000: contour area=1154 u_left=0 u_right=40 theta_min=0.46769 rad (26.80 deg) theta_max=0.52350 rad (29.99 deg) idx_min=257 idx_max=261
+[INFO] [1789584955.876589910] [cross_modal_scan_filter]: [debug] frame 306 stamp 32.600000000: contour area=992 u_left=0 u_right=35 theta_min=0.47485 rad (27.21 deg) theta_max=0.52350 rad (29.99 deg) idx_min=258 idx_max=261
+[INFO] [1789584955.978671674] [cross_modal_scan_filter]: [debug] frame 307 stamp 32.700000000: contour area=849 u_left=0 u_right=30 theta_min=0.48196 rad (27.61 deg) theta_max=0.52350 rad (29.99 deg) idx_min=258 idx_max=261
+[INFO] [1789584956.081467471] [cross_modal_scan_filter]: [debug] frame 308 stamp 32.800000000: contour area=726 u_left=0 u_right=25 theta_min=0.48901 rad (28.02 deg) theta_max=0.52350 rad (29.99 deg) idx_min=259 idx_max=261
+[INFO] [1789584956.185308216] [cross_modal_scan_filter]: [debug] frame 309 stamp 32.900000000: contour area=581 u_left=0 u_right=20 theta_min=0.49602 rad (28.42 deg) theta_max=0.52350 rad (29.99 deg) idx_min=259 idx_max=261
+
+
+9. GHOST-POINT EFFECT: GROUND TRUTH (run C, every recorded frame)
+-----------------------------------------------------------------
+Scan points near the SUV at three stamps, raw (ego laser fixed at world (-9,-0.8), yaw 0):
+stamp 30.000000000: SUV odom s=13.40 -> SUV centre world (-4.40, 0.80); points within x in [-6.4,-2.4], y in [0.0,1.6]:
+   idx 246 ang  17.68  r= 4.946  world=( -4.29, 0.70)  filtered=4.946
+   idx 247 ang  18.48  r= 4.710  world=( -4.53, 0.69)  filtered=4.710
+   idx 248 ang  19.29  r= 4.734  world=( -4.53, 0.76)  filtered=inf
+   idx 249 ang  20.09  r= 4.754  world=( -4.54, 0.83)  filtered=inf
+   idx 265 ang  32.95  r= 3.904  world=( -5.72, 1.32)  filtered=3.904
+   idx 266 ang  33.75  r= 3.855  world=( -5.79, 1.34)  filtered=3.855
+   idx 267 ang  34.55  r= 3.809  world=( -5.86, 1.36)  filtered=3.809
+   idx 268 ang  35.36  r= 3.724  world=( -5.96, 1.36)  filtered=3.724
+   idx 269 ang  36.16  r= 3.683  world=( -6.03, 1.37)  filtered=3.683
+   idx 270 ang  36.96  r= 3.541  world=( -6.17, 1.33)  filtered=3.541
+   idx 271 ang  37.77  r= 3.508  world=( -6.23, 1.35)  filtered=3.508
+   idx 272 ang  38.57  r= 3.455  world=( -6.30, 1.35)  filtered=3.455
+   idx 273 ang  39.37  r= 3.500  world=( -6.29, 1.42)  filtered=3.500
+   idx 274 ang  40.18  r= 3.521  world=( -6.31, 1.47)  filtered=3.521
+stamp 26.000000000: SUV odom s=11.39 -> SUV centre world (-2.39, 0.80); points within x in [-4.4,-0.4], y in [0.0,1.6]:
+   idx 240 ang  12.86  r= 6.816  world=( -2.36, 0.72)  filtered=6.816
+   idx 241 ang  13.66  r= 6.633  world=( -2.56, 0.77)  filtered=6.633
+   idx 242 ang  14.46  r= 6.656  world=( -2.56, 0.86)  filtered=6.656
+   idx 246 ang  17.68  r= 7.785  world=( -1.58, 1.56)  filtered=7.785
+   idx 247 ang  18.48  r= 7.504  world=( -1.88, 1.58)  filtered=7.504
+   idx 248 ang  19.29  r= 7.247  world=( -2.16, 1.59)  filtered=7.247
+stamp 22.000000000: SUV odom s=9.41 -> SUV centre world (-0.41, 0.80); points within x in [-2.4,1.6], y in [0.0,1.6]:
+   idx 236 ang   9.64  r= 8.908  world=( -0.22, 0.69)  filtered=8.908
+   idx 237 ang  10.45  r= 8.603  world=( -0.54, 0.76)  filtered=8.603
+   idx 246 ang  17.68  r= 7.785  world=( -1.58, 1.56)  filtered=7.785
+   idx 247 ang  18.48  r= 7.504  world=( -1.88, 1.58)  filtered=7.504
+   idx 248 ang  19.29  r= 7.247  world=( -2.16, 1.59)  filtered=7.247
+(SUV returns sit at world y 0.69-0.86 near the odom x. Points at y 1.3-1.6 are the parked box and wall.)
+
+Accounting script, verbatim:
+"""Ground-truth ghost-point accounting over every recorded /scan + /scan_filtered pair.
+SUV return = finite /scan point whose world position (ego laser fixed at (-9,-0.8), yaw 0) lies within
+|y-0.8|<=0.25 and |x-xc|<=0.6 of the SUV odometry centre xc = 9 - s. 'Leaked' = SUV return still finite
+in /scan_filtered. 'Collateral' = non-SUV finite /scan point that /scan_filtered set to inf."""
+import json, math, bisect, sys
+R = sys.argv[1]
+d = json.load(open(f'{R}/scan_pairs.json')); m = d['meta']['scan']; a0, da = m['angle_min'], m['angle_increment']
+odom = [tuple(map(float, l.split())) for l in open(f'{R}/odom.txt') if len(l.split()) == 3]; ts = [o[0] for o in odom]
+def od(t): o = odom[min(bisect.bisect_left(ts, t), len(ts) - 1)]; return o[1], o[2]
+bands = {}
+for st in sorted(set(d['scan']) & set(d['filt']), key=float):
+    s, dcam = od(float(st)); xc = 9 - s
+    sc, fi = d['scan'][st], d['filt'][st]
+    suv, leaked, coll = 0, 0, 0
+    for i, (r, rf) in enumerate(zip(sc, fi)):
+        if not math.isfinite(r): continue
+        a = a0 + i * da; x = -9 + r * math.cos(a); y = -0.8 + r * math.sin(a)
+        is_suv = abs(y - 0.8) <= 0.25 and abs(x - xc) <= 0.6
+        if is_suv:
+            suv += 1; leaked += math.isfinite(rf)
+        elif math.isinf(rf):
+            coll += 1
+    b = math.floor(dcam) if dcam >= 0 else -1
+    B = bands.setdefault(b, [0, 0, 0, 0, 0, 0])
+    B[0] += 1; B[1] += suv > 0; B[2] += suv; B[3] += leaked; B[4] += coll; B[5] += any(math.isinf(f) and math.isfinite(x) for x, f in zip(sc, fi))
+print("band = floor(SUV distance to camera, m); frames = recorded scan pairs in band")
+print(f"{'band':>4} {'frames':>6} {'frames_SUV_in_LiDAR':>19} {'SUV_returns':>11} {'leaked_in_filtered':>18} {'removed_%':>9} {'collateral_pts':>14} {'frames_any_masking':>18}")
+tot = [0] * 6
+for b in sorted(bands, reverse=True):
+    B = bands[b]; tot = [t + v for t, v in zip(tot, B)]
+    pct = 100 * (B[2] - B[3]) / B[2] if B[2] else float('nan')
+    print(f"{b:4d} {B[0]:6d} {B[1]:19d} {B[2]:11d} {B[3]:18d} {pct:9.1f} {B[4]:14d} {B[5]:18d}")
+pct = 100 * (tot[2] - tot[3]) / tot[2]
+print(f" all {tot[0]:6d} {tot[1]:19d} {tot[2]:11d} {tot[3]:18d} {pct:9.1f} {tot[4]:14d} {tot[5]:18d}")
+Output, raw:
+band = floor(SUV distance to camera, m); frames = recorded scan pairs in band
+band frames frames_SUV_in_LiDAR SUV_returns leaked_in_filtered removed_% collateral_pts frames_any_masking
+  17     36                   0           0                  0       nan              0                  0
+  16     24                   0           0                  0       nan              0                  0
+  15     20                   0           0                  0       nan              0                  0
+  14     20                   0           0                  0       nan              0                  0
+  13     20                   0           0                  0       nan              0                  0
+  12     20                   0           0                  0       nan              0                  0
+  11     20                   0           0                  0       nan              0                  0
+  10     20                   0           0                  0       nan              0                  0
+   9     20                  16          24                 24       0.0              0                  0
+   8     20                  20          41                 41       0.0              0                  0
+   7     20                  20          47                 47       0.0              0                  0
+   6     20                  20          55                 55       0.0              0                  0
+   5     20                  20          58                 58       0.0              0                  0
+   4     20                  20          90                 52      42.2             62                 20
+   3     20                  20         113                 71      37.2             75                 20
+   2     20                  20         138                122      11.6             15                  9
+   1     20                  20         131                131       0.0              0                  0
+   0     20                  20         288                288       0.0              0                  0
+  -1    122                  44         811                811       0.0              0                  0
+ all    502                 240        1796               1700       5.3            152                 49
+
+Reading of the table:
+- d 9-5 m: the LiDAR sees the SUV in 96 frames (225 returns); 0% removed, because no contour reaches
+  500 px^2 before d ~ 4.98 m.
+- d 4-2 m: masking active; 42.2% / 37.2% / 11.6% removed. 152 non-SUV points (wall/boxes) removed.
+  Consistent with the uncorrected 0.57 m forward camera offset: a near object's camera bearing is
+  larger than its laser bearing, so the mask sits to the outer side of the SUV.
+- d < 2 m and passing: the SUV is outside the 60 deg camera FOV while the 360 deg LiDAR still sees it
+  (1230 returns). 0% removed. The camera-only approach cannot cover this.
+- Overall: 96 / 1796 SUV returns removed (5.3%).
+These are properties of the spec as built. Nothing was changed. Options for the owner to decide:
+lower min_contour_area (no false positives were seen in simulation); project each LiDAR point into the
+camera using the 0.57 m offset and test it against the bounding box, instead of masking camera-bearing
+index ranges (corrects parallax using the LiDAR range itself); accept the FOV limit or add history.
+
+
+10. CLEANUP
+-----------
+After run C (from its console, section 6): gz sim check exit=1 (none); filter/logger/recorder/ros2 run
+check exit=1 (none). Final session-wide check after all sim runs (raw):
+$ date
+2026-09-16 21:06:01 CEST
+$ ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "grep|shell-snapshots"
+(exit=1 -> 1 means no gz sim process)
+$ ps -eo pid,args | grep -E "cross_modal_scan_filter|odom_logger|scan_recorder|ros2 run|ros2 launch|parameter_bridge" | grep -v -E "grep|shell-snapshots"
+(exit=1 -> 1 means none)
+
+
+11. OBSERVATIONS THAT DON'T FIT THE PLAN
+----------------------------------------
+1. Masking effectiveness is low (5.3%) even though every specified behaviour verifies. See section 9.
+2. `ros2 run` does not forward SIGINT to the node process. This caused 5 orphan filter nodes and 3
+   discarded runs (section 4).
+3. Detection quality depends on start time: a node started with the SUV already in view learns the
+   SUV into the background (R1).
+4. At >= ~8 m the blobs cover only part of the SUV (the 5x5 opening erodes a ~15x10 px object).
+   Irrelevant at min area 500, but it will matter if the area threshold is lowered.
+5. The camera frame_id is roboworks/camera_link/my_rgbd_camera, not in TF (camera_frame_tf_check
+   report). The node does not use TF, so this has no effect.
+6. /scan_filtered slightly exceeded /scan in the rate measurement (9.871 vs 9.723 Hz). The two
+   measurements were sequential 6 s windows, not simultaneous; the recorder shows 502 = 502 stamps.
+7. max /scan range seen 10.222 m > range_max 10.0 in an earlier check: scan_merger re-centres sensor
+   ranges onto the base_link origin, so merged ranges can slightly exceed the per-sensor maximum.
+   Pre-existing, unrelated to the filter.
