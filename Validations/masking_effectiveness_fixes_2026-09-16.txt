@@ -1,0 +1,1175 @@
+MASKING EFFECTIVENESS FIXES: CONTOUR AREA THRESHOLD (FIX A) AND PER-POINT PROJECTION (FIX B)
+==========================================================================================
+Project : Cross-Modal Dynamic Point Masking for Robust 2D SLAM (thesis simulation)
+Date    : 2026-09-16 (21:10-21:42 local time)
+Run by  : Claude Code (claude-opus-5), at the project owner's request
+Platform: Ubuntu 22.04.5 LTS, ROS 2 Humble, Gazebo Sim 8.15.0 (Harmonic), OpenCV 4.5.4
+Repo    : ~/ros2_ws/src/robotverseny_gazebo24 (package robotverseny_bringup, cross_modal_scan_filter.py)
+Baseline: commit de844ad (min_contour_area 500, angular-sector masking), clean run "run_clean" from
+          Validations/cross_modal_scan_filter_build_2026-09-16.txt
+
+RESULT SUMMARY (all evidence follows)
+-------------------------------------
+FIX A  (min_contour_area 500 -> 30, angular sectors kept) ..... FAILED its own criteria. NOT COMMITTED.
+       No new false positives (181/181 contours are the SUV). Detection starts at 10.52 m
+       (baseline 4.98 m). SUV removal at 9-5 m rose from 0% to 45.6%.
+       BUT wrongly removed static points went from 152 to 234 (+82, all at 9-5 m), so criterion
+       "no worse static-point corruption" fails. The change is preserved in `git stash` stash@{0}.
+FIX B  (per-point range-based projection, min_contour_area 500) ... PASSED. COMMITTED e18f3ad.
+       Static points wrongly removed: 152 -> 0. SUV removal at 4-2 m: 28.2% -> 55.0%.
+       No false positives (183/183). The under-2 m bucket is unchanged at 0% (camera FOV limit,
+       see section 10).
+INFO   (Fix B code + min_contour_area:=30 as a parameter override; nothing committed)
+       0 static points removed; SUV removal 9-5 m 63.2%, 4-2 m 54.9%, overall 19.3%; 0 false positives.
+       With parallax corrected, the Fix A threshold no longer corrupts static points. Re-applying
+       Fix A on top of Fix B is the owner's decision (section 9).
+
+Effectiveness, common coverage d >= -1.8 m (cell = removed/SUV returns, removed %, static = wrongly removed):
+  bucket   baseline (500, sectors)   Fix A (30, sectors)       Fix B (500, projection)   [info] Fix B + 30
+  9-5 m    0/225    0.0%  static 0   103/226 45.6% static 83   0/228    0.0%  static 0   144/228 63.2% static 0
+  4-2 m    96/341  28.2%  static 152 100/343 29.2% static 151  186/338 55.0%  static 0   190/346 54.9% static 0
+  <2 m     0/1155   0.0%  static 0   0/1154   0.0% static 0    0/1152   0.0%  static 0   0/1154   0.0% static 0
+  ALL      96/1721  5.6%  static 152 203/1723 11.8% static 234 186/1718 10.8% static 0   334/1728 19.3% static 0
+(Before the common cutoff was introduced, the baseline and Fix A over their full recordings read
+5.3% / 11.3%; section 4 has both. The cutoff only drops frames with the SUV already past the camera.)
+
+DEVIATIONS, INTERPRETATIONS AND HARNESS NOTES (read these first)
+----------------------------------------------------------------
+1. Order: Fix A was evaluated first and failed. Its change was stashed (not deleted), the installed node
+   was rebuilt from the committed code, and Fix B was implemented on the committed baseline
+   (min_contour_area 500), so Fix B's effect is measured on its own. The Fix B + 30 run uses a
+   parameter override only.
+2. "range roughly consistent with the SUV at that bearing": a monocular camera gives no depth, so the
+   node keeps, among the returns projecting into a blob's bbox, only those within depth_tolerance of
+   the nearest one (camera-frame depth x_c). depth_tolerance = 0.8 m comes from measured data
+   (section 6), not guessed.
+3. No bbox margin was added (spec: u within [u_left, u_right]). Measured consequence: a few SUV returns
+   near the box edges still leak, especially at long range where the MOG2 blob is partial
+   (section 8).
+4. The effectiveness comparison uses the same ground-truth rule as the baseline report (SUV return =
+   finite /scan point within |y-0.8| <= 0.25 m and |x-(9-s)| <= 0.6 m of the SUV odometry centre),
+   restricted to d >= -1.8 m for all runs (see note under the table).
+5. The first Fix B run was not used: the recorder stopped with the SUV still at d=1.55 m (the debug
+   window started earlier than in the baseline). The script now records until d <= -1.8 m, and Fix B
+   was re-run.
+6. The live `ros2 param set ... debug_log true` takes effect roughly 3 s of sim time after the call
+   (CLI start-up plus parameter service), so debug windows start later than the trigger distance.
+   Nothing depends on it: the effectiveness numbers come from the recorded /scan and /scan_filtered
+   of every frame.
+7. Harness: every run started the installed executable directly under `set -m` and stopped it by
+   process group (`kill -INT -- -<pgid>`). Before and after every run, the check
+   `pgrep -a -f cross_modal_scan_filter | grep -v shell-snapshots` returned exit=1 (zero filter
+   processes). The grep only drops the tool shell whose own command line contains the search string.
+   Every run showed exactly one /cross_modal_scan_filter node and "Publisher count: 1" on
+   /scan_filtered.
+
+
+1. FIX A, STEPS 1-2: SUV CONTOUR AREA BY DISTANCE AND SPURIOUS CONTOURS (baseline run, 487 saved masks)
+-------------------------------------------------------------------------------------------------------
+Census script, verbatim:
+"""Classify every contour in a run's saved cleaned masks as SUV or spurious, and tabulate SUV contour area
+by distance. SUV test (independent of MOG2): project the SUV odometry centre into the image with the
+confirmed pinhole model -- camera at world (-8.43,-0.8), SUV centre (9-s, 0.8) => depth d = 17.43-s,
+lateral 1.6 m => u_pred = cx - fx*1.6/d (cx=320, fx=554.3827128226441) -- and call a contour SUV if
+u_pred lies within its bounding box widened by the SUV's half-length in pixels (fx*0.35/d, generous).
+Usage: contour_census.py <run_dir>"""
+import cv2, glob, os, bisect, math, sys
+R = sys.argv[1]; FX, CX = 554.3827128226441, 320.0
+odom = [tuple(map(float, l.split())) for l in open(f'{R}/odom.txt') if len(l.split()) == 3]; ts = [o[0] for o in odom]
+def od(t): o = odom[min(bisect.bisect_left(ts, t), len(ts) - 1)]; return o[1], o[2]
+suv, spurious, rows = [], [], []
+for mp in sorted(glob.glob(f'{R}/dump/*_mask.png')):
+    n = int(os.path.basename(mp)[:3]); t = float(os.path.basename(mp).split('_')[1]); s, d = od(t)
+    mask = cv2.imread(mp, 0); cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    u_pred = CX - FX * 1.6 / d if d > 0.05 else None
+    for c in cnts:
+        a = cv2.contourArea(c); x, y, w, h = cv2.boundingRect(c)
+        slack = FX * 0.35 / d if d > 0.05 else 1e9
+        is_suv = u_pred is not None and (x - slack) <= u_pred <= (x + w + slack)
+        (suv if is_suv else spurious).append((n, t, d, a, x, y, w, h, u_pred))
+    rows.append((n, t, d, len(cnts)))
+print(f"run {R}: frames {len(rows)}, contours {len(suv) + len(spurious)} (SUV {len(suv)}, spurious {len(spurious)})")
+print("SPURIOUS contours (frame, stamp, SUV_d, area, x, y, w, h, u_pred):")
+for r in spurious: print("  ", tuple(round(v, 2) if isinstance(v, float) else v for v in r))
+print(f"largest spurious contour area: {max((r[3] for r in spurious), default=0)}")
+print(f"smallest SUV contour area anywhere: {min(r[3] for r in suv)}  (frame {min(suv, key=lambda r: r[3])[0]}, d={min(suv, key=lambda r: r[3])[2]:.2f} m)")
+first = min(suv, key=lambda r: r[1]); last = max(suv, key=lambda r: r[1])
+print(f"first SUV contour: frame {first[0]} d={first[2]:.2f} m area {first[3]};  last SUV contour: frame {last[0]} d={last[2]:.2f} m area {last[3]} bbox x={last[4]} w={last[6]}")
+nocontour_in = [r for r in rows if r[3] == 0 and 1.9 < r[2] <= 10.0]
+print(f"frames with SUV d in (1.9, 10.0] m and NO contour: {[(r[0], round(r[2], 2)) for r in nocontour_in]}")
+print("\nSUV contour area by 0.5 m distance bucket (d = SUV distance to camera):")
+print(f"{'bucket_m':>11} {'frames':>6} {'min_area':>8} {'median':>7} {'max_area':>8}")
+b = {}
+for r in suv: b.setdefault(math.floor(r[2] * 2) / 2, []).append(r[3])
+for k in sorted(b, reverse=True):
+    v = sorted(b[k]); print(f"{k:5.1f}-{k + 0.5:4.1f} {len(v):6d} {v[0]:8.0f} {v[len(v) // 2]:7.0f} {v[-1]:8.0f}")
+
+Output, raw:
+run /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_clean: frames 487, contours 182 (SUV 182, spurious 0)
+SPURIOUS contours (frame, stamp, SUV_d, area, x, y, w, h, u_pred):
+largest spurious contour area: 0
+smallest SUV contour area anywhere: 16.0  (frame 132, d=11.42 m)
+first SUV contour: frame 127 d=11.68 m area 20.0;  last SUV contour: frame 312 d=2.43 m area 50.5 bbox x=0 w=5
+frames with SUV d in (1.9, 10.0] m and NO contour: [(313, 2.38), (314, 2.33), (315, 2.28), (316, 2.23), (317, 2.18), (318, 2.12), (319, 2.07), (320, 2.04), (321, 1.99), (322, 1.94)]
+
+SUV contour area by 0.5 m distance bucket (d = SUV distance to camera):
+   bucket_m frames min_area  median max_area
+ 11.5-12.0      2       20      20       20
+ 11.0-11.5      9       16      16       24
+ 10.5-11.0     10       16      24       33
+ 10.0-10.5      9       24      28       46
+  9.5-10.0     10       38      40       50
+  9.0- 9.5     10       48      55       64
+  8.5- 9.0     10       50      62       74
+  8.0- 8.5     10       67      78       83
+  7.5- 8.0     10       80      86       96
+  7.0- 7.5     10       90     112      127
+  6.5- 7.0     10      132     174      186
+  6.0- 6.5     10      186     222      256
+  5.5- 6.0     10      232     290      365
+  5.0- 5.5     10      358     441      486
+  4.5- 5.0     10      500     560      629
+  4.0- 4.5     10      676     770      880
+  3.5- 4.0     10      882    1048     1250
+  3.0- 3.5     10     1285    1564     1728
+  2.5- 3.0     10      473    1182     1593
+  2.0- 2.5      2       50     270      270
+
+Where the LiDAR first sees the SUV (ground-truth rule on recorded /scan), raw:
+first /scan frame containing SUV returns: stamp 18.500, SUV distance to camera d=9.78 m, returns [(235, 10.381)]
+frames around it (stamp, d, #SUV returns):
+  18.100  d=9.98  n=0
+  18.200  d=9.93  n=0
+  18.300  d=9.88  n=0
+  18.400  d=9.83  n=0
+  18.500  d=9.78  n=1
+  18.600  d=9.72  n=1
+  18.700  d=9.69  n=1
+  18.800  d=9.64  n=1
+  18.900  d=9.59  n=1
+  19.000  d=9.54  n=1
+  19.100  d=9.49  n=1
+  19.200  d=9.44  n=1
+
+Per-frame SUV contour areas around that distance, raw:
+per-frame SUV contour area for SUV d in [9.40, 10.25] m:
+  frame 156 stamp 17.600 d=10.23 areas [24.0]
+  frame 157 stamp 17.700 d=10.18 areas [37.5]
+  frame 158 stamp 17.800 d=10.13 areas [32.5]
+  frame 159 stamp 17.900 d=10.08 areas [45.5]
+  frame 160 stamp 18.000 d=10.03 areas [39.5]
+  frame 161 stamp 18.100 d=9.98 areas [38.0]
+  frame 162 stamp 18.200 d=9.93 areas [39.5]
+  frame 163 stamp 18.300 d=9.88 areas [38.0]
+  frame 164 stamp 18.400 d=9.83 areas [39.5]
+  frame 165 stamp 18.500 d=9.78 areas [40.5]
+  frame 166 stamp 18.600 d=9.72 areas [39.5]
+  frame 167 stamp 18.700 d=9.69 areas [45.0]
+  frame 168 stamp 18.800 d=9.64 areas [47.5]
+  frame 169 stamp 18.900 d=9.59 areas [49.5]
+  frame 170 stamp 19.000 d=9.54 areas [47.5]
+  frame 171 stamp 19.100 d=9.49 areas [49.5]
+  frame 172 stamp 19.200 d=9.44 areas [48.5]
+
+
+2. FIX A, STEP 3: CHOSEN THRESHOLD AND REASONING
+------------------------------------------------
+Chosen: min_contour_area = 30 px^2.
+- Detection target: the SUV has to be masked from where the LiDAR first sees it, d = 9.78 m
+  (stamp 18.500). Every SUV contour at d <= 9.98 m is >= 38.0 px^2 (40.5 px^2 at 9.78 m).
+- Floor: 0 spurious contours in 487 frames, so the largest spurious area observed is 0. The pipeline
+  itself sets a structural floor: any blob surviving the 5x5 opening measures >= 16 px^2 as a
+  contour, and a 6x6 blob measures 25 px^2.
+- 30 sits 8 px^2 (21%) below the smallest in-range SUV contour (38), leaving room for frame-to-frame
+  variation. It stays above a lone 5x5 or 6x6 speck (16/25), so an isolated noise blob would need to
+  be >= 7x7 px to count, even though none was observed.
+- Resulting detection start: ~10.2-10.5 m (first qualifying frame in the Fix A run: d=10.52 m,
+  31.0 px^2), just before the LiDAR can see the SUV.
+
+
+3. FIX A, STEP 4: CHANGE, BUILD, FULL DETECTION RE-CHECK
+--------------------------------------------------------
+Change (saved patch; now stash@{0}):
+diff --git a/robotverseny_bringup/src/cross_modal_scan_filter.py b/robotverseny_bringup/src/cross_modal_scan_filter.py
+index 2e9fd85..4e5e2d9 100644
+--- a/robotverseny_bringup/src/cross_modal_scan_filter.py
++++ b/robotverseny_bringup/src/cross_modal_scan_filter.py
+@@ -23,7 +23,9 @@ class CrossModalScanFilter(Node):
+     def __init__(self):
+         super().__init__('cross_modal_scan_filter')
+         self.warmup_frames = self.declare_parameter('warmup_frames', 20).value
+-        self.min_contour_area = self.declare_parameter('min_contour_area', 500.0).value
++        # 30 px^2: below the smallest SUV contour once it is inside LiDAR range (38 px^2 at <= 9.98 m;
++        # LiDAR first returns at 9.78 m) and above a lone 6x6 speck (25 px^2) surviving the 5x5 opening.
++        self.min_contour_area = self.declare_parameter('min_contour_area', 30.0).value
+         history = self.declare_parameter('mog2_history', 140).value
+         var_threshold = self.declare_parameter('mog2_var_threshold', 9.0).value
+         slop = self.declare_parameter('sync_slop', 0.05).value
+
+Build (raw):
+Finished <<< robotverseny_bringup [0.11s]
+
+Summary: 1 package finished [0.23s]
+installed == source
+
+Run "run_fixA" console (raw):
+[pre] leftover check:
+  (exit=1 -> 1 means clean)
+[check] filter process:   30291 python3 /home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_s
+$ ros2 node list | grep cross_modal
+/cross_modal_scan_filter
+$ ros2 topic info /scan_filtered
+Type: sensor_msgs/msg/LaserScan
+Publisher count: 1
+Subscription count: 1
+$ ros2 param set /cross_modal_scan_filter debug_log true    (SUV odom 25.296000000 11.142 6.288)
+Set parameter successful
+$ ros2 param set /cross_modal_scan_filter debug_log false   (SUV odom 38.522000000 17.755 -0.325)
+Set parameter successful
+[rates after the debug window, SUV odom 41.446000000 19.217 -1.787]
+$ ros2 topic hz /scan (6 s): average rate: 9.713
+$ ros2 topic hz /scan_filtered (6 s): average rate: 9.846
+recorded scan=534 filt=534 common=534
+[2]-  Interrupt               python3 $S/odom_logger.py $R/odom.txt > $R/odom_logger.log 2>&1
+[3]+  Interrupt               $EXE --ros-args -p use_sim_time:=true -p dump_dir:=$R/dump -p dump_count:=600 -p debug_log:=false > $R/node.log 2>&1
+masks dumped: 519
+$ ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "grep|shell-snapshots"
+(exit=1 -> 1 means none)
+$ ps -eo pid,args | grep -E "cross_modal_scan_filter|odom_logger|scan_recorder|ros2 run" | grep -v -E "grep|shell-snapshots"
+(exit=1 -> 1 means none)
+
+[exited with code 0]
+Node start line: "Cross-modal scan filter started: MOG2 history=140 varThreshold=9.0, warmup=20 frames,
+min contour area=30.0 px^2, sync slop=0.05 s."
+Post-run: pgrep -a -f cross_modal_scan_filter (self-match filtered) -> exit=1 (zero filter processes)
+
+(a) False positives, census of all 519 masks (raw):
+run /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_fixA: frames 519, contours 181 (SUV 181, spurious 0)
+SPURIOUS contours (frame, stamp, SUV_d, area, x, y, w, h, u_pred):
+largest spurious contour area: 0
+smallest SUV contour area anywhere: 16.0  (frame 122, d=11.83 m)
+first SUV contour: frame 122 d=11.83 m area 16.0;  last SUV contour: frame 310 d=2.43 m area 30.0 bbox x=0 w=3
+frames with SUV d in (1.9, 10.0] m and NO contour: [(311, 2.38), (312, 2.33), (313, 2.28), (314, 2.23), (315, 2.17), (316, 2.12), (317, 2.07), (318, 2.02), (319, 1.97), (320, 1.94)]
+
+SUV contour area by 0.5 m distance bucket (d = SUV distance to camera):
+   bucket_m frames min_area  median max_area
+ 11.5-12.0      3       16      20       20
+ 11.0-11.5      7       16      20       24
+ 10.5-11.0     10       16      24       31
+ 10.0-10.5      9       20      32       51
+  9.5-10.0     10       37      45       50
+  9.0- 9.5     10       48      56       61
+  8.5- 9.0     10       50      61       74
+  8.0- 8.5     10       68      77       84
+  7.5- 8.0     10       80      82       92
+  7.0- 7.5     10       93     108      128
+  6.5- 7.0     10      126     172      188
+  6.0- 6.5     10      187     214      236
+  5.5- 6.0     10      220     276      382
+  5.0- 5.5     10      361     434      486
+  4.5- 5.0     10      510     570      628
+  4.0- 4.5     10      652     765      868
+  3.5- 4.0     10      917    1070     1256
+  3.0- 3.5     10     1293    1546     1709
+  2.5- 3.0     10      446    1174     1578
+  2.0- 2.5      2       30     262      262
+(b) First masked frame, baseline threshold vs Fix A threshold (raw):
+run_clean (threshold 500): first qualifying frame stamp 28.100 d=4.98 m area 500.5; last d=2.58 m; qualifying frames 49
+run_fixA (threshold 30): first qualifying frame stamp 16.800 d=10.52 m area 31.0; last d=2.43 m; qualifying frames 159
+Step 4 result: (a) no new false positives (0 spurious); (b) masking starts at 10.52 m instead of 4.98 m.
+
+
+4. FIX A, STEP 5: EFFECTIVENESS VS BASELINE, AND THE FAILURE
+-------------------------------------------------------------
+As first computed, full recording of each run (raw):
+cell = removed/SUV_returns  removed%  c=collateral (non-SUV points wrongly set to inf)
+band_m        baseline_500        |          fixA_30          
+    17         -        c=0       |         -        c=0      
+    16         -        c=0       |         -        c=0      
+    15         -        c=0       |         -        c=0      
+    14         -        c=0       |         -        c=0      
+    13         -        c=0       |         -        c=0      
+    12         -        c=0       |         -        c=0      
+    11         -        c=0       |         -        c=0      
+    10         -        c=0       |         -        c=0      
+     9    0/24     0.0% c=0       |    9/24    37.5% c=0      
+     8    0/41     0.0% c=0       |   17/41    41.5% c=0      
+     7    0/47     0.0% c=0       |   21/47    44.7% c=7      
+     6    0/55     0.0% c=0       |   33/56    58.9% c=33     
+     5    0/58     0.0% c=0       |   23/58    39.7% c=43     
+     4   38/90    42.2% c=62      |   37/88    42.0% c=63     
+     3   42/113   37.2% c=75      |   43/115   37.4% c=73     
+     2   16/138   11.6% c=15      |   20/140   14.3% c=15     
+     1    0/131    0.0% c=0       |    0/129    0.0% c=0      
+     0    0/288    0.0% c=0       |    0/290    0.0% c=0      
+    -1    0/811    0.0% c=0       |    0/808    0.0% c=0      
+
+ 9-5 m    0/225    0.0% c=0       |  103/226   45.6% c=83     
+ 4-2 m   96/341   28.2% c=152     |  100/343   29.2% c=151    
+  <2 m    0/1230   0.0% c=0       |    0/1227   0.0% c=0      
+>=10 m         -        c=0       |         -        c=0      
+   ALL   96/1796   5.3% c=152     |  203/1796  11.3% c=234    
+
+Static-point corruption got WORSE: 152 -> 234. All +82 are in the 9-5 m bucket (7 m: 0->7,
+6 m: 0->33, 5 m: 0->43); the 4-2 m bucket is unchanged (152 -> 151). Cause, shown on one frame:
+masking now also runs at 7-5 m, where the angular sector (camera bearing used as laser bearing,
+ignoring the 0.57 m offset) lands on the wall behind the SUV. Raw:
+example stamp 25.500000000: SUV d=6.19 m (centre world x=-2.24); points removed 4, of which static 3
+ idx    ang   /scan filtered world_x world_y  class
+ 237  10.45     inf      inf                  (no return)
+ 238  11.25     inf      inf                  (no return)
+ 239  12.05     inf      inf                  (no return)
+ 240  12.86   6.642    6.642   -2.52    0.68  SUV
+ 241  13.66   6.782      inf   -2.41    0.80  SUV  REMOVED
+ 242  14.46   9.695      inf    0.39    1.62  static  REMOVED
+ 243  15.27   9.228      inf   -0.10    1.63  static  REMOVED
+ 244  16.07   8.809      inf   -0.53    1.64  static  REMOVED
+ 245  16.87   8.433    8.433   -0.93    1.65  static
+ 246  17.68   7.785    7.785   -1.58    1.56  static
+ 247  18.48   7.504    7.504   -1.88    1.58  static
+ 248  19.29   7.247    7.247   -2.16    1.59  static
+
+Verdict: FAIL on "no worse static-point corruption". Not committed. Evidence of preservation:
+$ git stash list
+stash@{0}: On main: Fix A: min_contour_area 500->30 (FAILED: static-point removal 152->234, not committed)
+After stashing, `git status --short` showed only the untracked t_junction_world.sdf, and the node was
+rebuilt ("installed == committed source (threshold 500)").
+
+
+5. FIX B: DERIVATION AND STANDALONE CHECK (before touching the node)
+---------------------------------------------------------------------
+Derivation:
+- The merged /scan frame "laser" is a TF-only link at the base_link origin (model.sdf; TF parent
+  base_link). A return at (angle a, range r) is at x_l = r cos a, y_l = r sin a.
+- camera_link is at (0.57, 0.0, 0.07) in base_link with identity rotation (camera_frame_tf_check:
+  tf2_echo base_link camera_link -> [0.570, 0.000, 0.070], RPY 0). So x_c = x_l - 0.57, y_c = y_l.
+  z does not affect the horizontal pixel u.
+- Validated model (2026-09-01): theta = atan2(cx - u, fx), positive = left. For fx > 0 and
+  |theta| < 90 deg: tan(theta) = (cx - u)/fx, so u = cx - fx*tan(theta).
+- For theta_c = atan2(y_c, x_c) with x_c > 0 (in front of the camera): tan(theta_c) = y_c/x_c, so
+  u = cx - fx*y_c/x_c. Back-substitution: atan2(cx - u, fx) = atan2(fx*y_c/x_c, fx) = atan(y_c/x_c)
+  = theta_c. Points with x_c <= 0 are skipped.
+- The old model used u = cx - fx*tan(a), i.e. it assumed the camera sits at the laser origin.
+
+Standalone script, verbatim:
+"""Standalone check of per-point projection before touching the node.
+1) Algebra: u = cx - fx*tan(theta) inverts theta = atan2(cx - u, fx) (numeric round trip).
+2) For saved frames of the baseline clean run: take ground-truth SUV returns from /scan (odometry box rule),
+   project each with the per-point model (camera offset 0.57, 0), and check the projected u lies inside the
+   SUV's bounding box found directly in the camera image (dark neutral pixels, NOT the MOG2 mask).
+   Also show the old model (camera bearing = laser bearing) and the MOG2 mask bbox for comparison."""
+import cv2, glob, json, math, os, bisect, random
+import numpy as np
+R = '/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_clean'
+FX, CX = 554.3827128226441, 320.0
+CAM_X, CAM_Y = 0.57, 0.0
+
+# 1) algebra round trip
+random.seed(0)
+err = max(abs(math.atan2(CX - (CX - FX * math.tan(t)), FX) - t) for t in (random.uniform(-1.4, 1.4) for _ in range(100000)))
+print(f"[1] round trip theta -> u = cx - fx*tan(theta) -> atan2(cx - u, fx): max |error| over 100000 samples = {err:.3e} rad")
+
+d = json.load(open(f'{R}/scan_pairs.json')); m = d['meta']['scan']; a0, da = m['angle_min'], m['angle_increment']
+odom = [tuple(map(float, l.split())) for l in open(f'{R}/odom.txt') if len(l.split()) == 3]; ts = [o[0] for o in odom]
+def od(t): return odom[min(bisect.bisect_left(ts, t), len(ts) - 1)]
+dump = {os.path.basename(p).split('_')[1]: p for p in glob.glob(f'{R}/dump/*_mask.png')}
+
+def image_bbox(frame, u_hint):
+    """SUV bbox from the camera image alone: dark, colour-neutral pixels (SUV body/tyres; excludes blue boxes)
+    in the road-horizon band, connected component nearest the hint column."""
+    b, g, r = [frame[:, :, k].astype(int) for k in range(3)]
+    dark = (np.maximum(np.maximum(b, g), r) < 75) & (np.abs(b - r) < 25)
+    dark[:200] = False; dark[330:] = False
+    n, lab, stats, cent = cv2.connectedComponentsWithStats(dark.astype(np.uint8), 8)
+    best = min(range(1, n), key=lambda k: abs(cent[k][0] - u_hint) if stats[k][4] >= 4 else 1e9)
+    x, y, w, h, area = stats[best]
+    return x, x + w - 1, y, y + h - 1, area
+
+print("\n[2] ground-truth SUV returns projected into the image")
+for st in ('22.000000000', '26.000000000', '28.500000000', '30.000000000', '31.900000000'):
+    o = od(float(st)); s, dc = o[1], o[2]; xc = 9 - s
+    frame = cv2.imread(dump[st].replace('_mask.png', '_frame.jpg')); mask = cv2.imread(dump[st], 0)
+    cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    mb = [(x, x + w) for x, y, w, h in (cv2.boundingRect(c) for c in cnts)]
+    u_hint = CX - FX * 1.6 / dc
+    il, ir, it, ib, iarea = image_bbox(frame, u_hint)
+    print(f"\n stamp {st}  SUV d={dc:.2f} m  image-segmented SUV bbox u=[{il},{ir}] v=[{it},{ib}] ({iarea} px)  MOG2 mask bbox(es) u={mb}")
+    print(f"   {'idx':>4} {'angle':>7} {'range':>6} {'x_l':>6} {'y_l':>5} {'x_c':>6} {'y_c':>5} {'u_new':>7} {'in_img_bbox':>11} {'u_old(no offset)':>16} {'in_img_bbox':>11}")
+    for i, r in enumerate(d['scan'][st]):
+        if not math.isfinite(r): continue
+        a = a0 + i * da; x_l, y_l = r * math.cos(a), r * math.sin(a)
+        if not (abs(-0.8 + y_l - 0.8) <= 0.25 and abs(-9 + x_l - xc) <= 0.6): continue
+        x_c, y_c = x_l - CAM_X, y_l - CAM_Y
+        u_new = CX - FX * y_c / x_c
+        u_old = CX - FX * math.tan(a)
+        print(f"   {i:4d} {math.degrees(a):6.2f}d {r:6.3f} {x_l:6.3f} {y_l:5.2f} {x_c:6.3f} {y_c:5.2f} {u_new:7.1f} {str(il <= u_new <= ir):>11} {u_old:16.1f} {str(il <= u_old <= ir):>11}")
+
+Output, raw:
+[1] round trip theta -> u = cx - fx*tan(theta) -> atan2(cx - u, fx): max |error| over 100000 samples = 2.220e-16 rad
+
+[2] ground-truth SUV returns projected into the image
+
+ stamp 22.000000000  SUV d=8.02 m  image-segmented SUV bbox u=[200,218] v=[237,248] (167 px)  MOG2 mask bbox(es) u=[(201, 212)]
+    idx   angle  range    x_l   y_l    x_c   y_c   u_new in_img_bbox u_old(no offset) in_img_bbox
+    236   9.64d  8.908  8.782  1.49  8.212  1.49   219.3       False            225.8       False
+    237  10.45d  8.603  8.461  1.56  7.891  1.56   210.4        True            217.8        True
+
+ stamp 26.000000000  SUV d=6.04 m  image-segmented SUV bbox u=[160,186] v=[236,251] (356 px)  MOG2 mask bbox(es) u=[(160, 180)]
+    idx   angle  range    x_l   y_l    x_c   y_c   u_new in_img_bbox u_old(no offset) in_img_bbox
+    240  12.86d  6.816  6.645  1.52  6.075  1.52   181.6        True            193.5       False
+    241  13.66d  6.633  6.445  1.57  5.875  1.57   172.2        True            185.3        True
+    242  14.46d  6.656  6.445  1.66  5.875  1.66   163.1        True            177.0        True
+
+ stamp 28.500000000  SUV d=4.78 m  image-segmented SUV bbox u=[117,152] v=[235,255] (596 px)  MOG2 mask bbox(es) u=[(117, 152)]
+    idx   angle  range    x_l   y_l    x_c   y_c   u_new in_img_bbox u_old(no offset) in_img_bbox
+    243  15.27d  5.578  5.381  1.47  4.811  1.47   150.7        True            168.7       False
+    244  16.07d  5.421  5.209  1.50  4.639  1.50   140.7        True            160.3       False
+    245  16.87d  5.447  5.212  1.58  4.642  1.58   131.2        True            151.8        True
+    246  17.68d  5.473  5.214  1.66  4.644  1.66   121.6        True            143.3        True
+
+ stamp 30.000000000  SUV d=4.03 m  image-segmented SUV bbox u=[77,123] v=[234,258] (916 px)  MOG2 mask bbox(es) u=[(78, 123)]
+    idx   angle  range    x_l   y_l    x_c   y_c   u_new in_img_bbox u_old(no offset) in_img_bbox
+    246  17.68d  4.946  4.712  1.50  4.142  1.50   119.0        True            143.3       False
+    247  18.48d  4.710  4.467  1.49  3.897  1.49   107.6        True            134.7       False
+    248  19.29d  4.734  4.468  1.56  3.898  1.56    97.6        True            126.0       False
+    249  20.09d  4.754  4.465  1.63  3.895  1.63    87.6        True            117.2        True
+
+ stamp 31.900000000  SUV d=3.08 m  image-segmented SUV bbox u=[0,66] v=[232,265] (1707 px)  MOG2 mask bbox(es) u=[(0, 66)]
+    idx   angle  range    x_l   y_l    x_c   y_c   u_new in_img_bbox u_old(no offset) in_img_bbox
+    251  21.70d  4.091  3.801  1.51  3.231  1.51    60.5        True             99.4       False
+    252  22.50d  3.893  3.596  1.49  3.026  1.49    47.1        True             90.4       False
+    253  23.30d  3.822  3.510  1.51  2.940  1.51    34.9        True             81.2       False
+    254  24.11d  3.834  3.500  1.57  2.930  1.57    23.7        True             71.9       False
+    255  24.91d  3.854  3.495  1.62  2.925  1.62    12.4        True             62.5        True
+Standalone verdict: the algebra holds to machine precision. 17/18 ground-truth SUV returns project
+inside the SUV bbox segmented from the image (not the MOG2 mask); the old model gets 7/18. The one
+miss (idx 236 at 8.02 m) is 1.3 px outside the segmented box. The MOG2 box at 8 m (201-212) is
+narrower than the SUV in the image (200-218), so edge returns can leak at long range.
+
+
+6. FIX B: DEPTH-CONSISTENCY GATE, MEASURED (baseline run data)
+---------------------------------------------------------------
+Script, verbatim:
+"""Depth-consistency gate study on the baseline clean run: for every frame with a MOG2 contour (any area),
+take the finite scan points whose per-point projection u_new lies inside the contour's bbox; measure
+(a) depth spread of SUV returns inside (x_c max - min), (b) gap from the nearest SUV return to the nearest
+static point inside the same bbox, (c) frames where a static point inside is NEARER than every SUV return."""
+import cv2, glob, json, math, os, bisect
+R='/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_clean'
+FX,CX,CAM_X=554.3827128226441,320.0,0.57
+d=json.load(open(f'{R}/scan_pairs.json')); m=d['meta']['scan']; a0,da=m['angle_min'],m['angle_increment']
+odom=[tuple(map(float,l.split())) for l in open(f'{R}/odom.txt') if len(l.split())==3]; ts=[o[0] for o in odom]
+od=lambda t: odom[min(bisect.bisect_left(ts,t),len(ts)-1)]
+spreads, gaps, nearer, n_frames, rows = [], [], [], 0, []
+for mp in sorted(glob.glob(f'{R}/dump/*_mask.png')):
+    st=os.path.basename(mp).split('_')[1]
+    if st not in d['scan']: continue
+    cnts,_=cv2.findContours(cv2.imread(mp,0),cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+    if not cnts: continue
+    o=od(float(st)); s,dc=o[1],o[2]; xcen=9-s
+    for c in cnts:
+        x,y,w,h=cv2.boundingRect(c); ul,ur=x,x+w
+        suv,stat=[],[]
+        for i,r in enumerate(d['scan'][st]):
+            if not math.isfinite(r): continue
+            a=a0+i*da; xl,yl=r*math.cos(a),r*math.sin(a); xc_,yc_=xl-CAM_X,yl
+            if xc_<=0: continue
+            u=CX-FX*yc_/xc_
+            if not ul<=u<=ur: continue
+            is_suv=abs(-0.8+yl-0.8)<=0.25 and abs(-9+xl-xcen)<=0.6
+            (suv if is_suv else stat).append((i,xc_,r))
+        n_frames+=1
+        if suv: spreads.append((max(p[1] for p in suv)-min(p[1] for p in suv), dc, st))
+        if suv and stat:
+            g=min(p[1] for p in stat)-min(p[1] for p in suv); gaps.append((g,dc,st,[(p[0],round(p[1],2)) for p in stat]))
+            if g<0: nearer.append((dc,st))
+        rows.append((dc,st,cv2.contourArea(c),len(suv),len(stat)))
+print(f"frames/contours examined: {n_frames}")
+print(f"(a) SUV depth spread inside bbox (x_c max-min): max {max(spreads)[0]:.3f} m at d={max(spreads)[1]:.2f} (stamp {max(spreads)[2]}); "
+      f"95th pct {sorted(s[0] for s in spreads)[int(0.95*len(spreads))-1]:.3f} m; n={len(spreads)}")
+print(f"(b) nearest static minus nearest SUV (x_c), frames having both inside bbox: n={len(gaps)}; min gap {min(gaps)[0]:.3f} m at d={min(gaps)[1]:.2f} (stamp {min(gaps)[2]}) static pts {min(gaps)[3]}")
+print("    smallest 8 gaps:", [(round(g[0],2), round(g[1],2)) for g in sorted(gaps)[:8]])
+print(f"(c) frames where a static point inside the bbox is nearer than all SUV returns: {len(nearer)} {nearer[:10]}")
+static_only=[r for r in rows if r[3]==0 and r[4]>0]
+print(f"(d) contours whose bbox holds ONLY static points (no SUV return): {len(static_only)}; by distance: {[(round(r[0],2), r[4]) for r in static_only][:25]}")
+Output, raw (re-run; identical to the first run, checked with diff):
+frames/contours examined: 182
+(a) SUV depth spread inside bbox (x_c max-min): max 0.383 m at d=3.54 (stamp 31.000000000); 95th pct 0.294 m; n=141
+(b) nearest static minus nearest SUV (x_c), frames having both inside bbox: n=40; min gap 1.306 m at d=3.13 (stamp 31.800000000) static pts [(257, 4.28)]
+    smallest 8 gaps: [(1.31, 3.13), (1.36, 3.08), (1.41, 3.28), (1.45, 3.23), (1.46, 3.38), (1.51, 3.33), (1.66, 3.83), (1.71, 3.54)]
+(c) frames where a static point inside the bbox is nearer than all SUV returns: 0 []
+(d) contours whose bbox holds ONLY static points (no SUV return): 0; by distance: []
+Chosen depth_tolerance = 0.8 m: about twice the largest SUV depth spread (0.383 m), and 0.5 m below
+the smallest gap to static returns behind it (1.306 m). No frame had a static return nearer than
+the SUV.
+
+
+7. FIX B: NODE CHANGE (commit e18f3ad)
+--------------------------------------
+commit e18f3ada07e54f0e3d0f99569417d16843799c23
+Author: Attiahimself <mohammedattia101@gmail.com>
+Date:   Wed Sep 16 21:39:14 2026 +0200
+
+    fix: replace angular-sector masking with per-point range-based projection
+    
+    Angular-sector masking converted the blob's bounding-box edges to bearings
+    as seen from the camera and used them directly as laser bearings. That
+    ignores the camera's 0.57 m forward mounting offset. At 4-2 m the mask
+    landed a few degrees to the outside of the SUV: SUV returns leaked through
+    and wall/box returns were removed (152 static points in the baseline run).
+    
+    Now every finite /scan return is projected into the image using its own
+    range. The point in the laser frame (base_link origin) is shifted by the
+    camera offset (camera_offset_x=0.57, camera_offset_y=0.0) and mapped to
+    u = cx - fx*y_c/x_c. This inverts the validated theta = atan2(cx - u, fx);
+    a round trip over 100000 samples gives 2.2e-16 rad error. Returns behind the
+    camera (x_c <= 0) are skipped. Returns whose u falls inside a blob's
+    bounding box are masked, but only those within depth_tolerance of the
+    nearest such return, so walls behind the obstacle are kept.
+    depth_tolerance=0.8 m is set from the baseline data: SUV depth spread
+    <= 0.383 m, gap to static returns behind it >= 1.306 m, and no frame with
+    a static return nearer than the SUV. MOG2 detection and contour extraction
+    are unchanged. min_contour_area stays 500: the Fix A change to 30 failed
+    its own check (static-point removal 152 -> 234) and was not committed.
+    
+    Standalone check before integration: 17 of 18 ground-truth SUV returns
+    project inside the SUV's bounding box segmented from the camera image, with
+    no MOG2 involved (the old bearing model: 7 of 18). The one miss is 1.3 px
+    outside at 8 m.
+    
+    Live verification (clean run, single node, SUV d >= -1.8 m for all runs):
+                baseline (sectors)          this change
+      9-5 m     0/225   0.0%  static 0      0/228   0.0%  static 0
+      4-2 m    96/341  28.2%  static 152  186/338  55.0%  static 0
+      <2 m      0/1155  0.0%  static 0      0/1152  0.0%  static 0
+      all      96/1721  5.6%  static 152  186/1718 10.8%  static 0
+    Contour census: 183 contours, all SUV, 0 spurious. Rates: /scan 9.71 Hz,
+    /scan_filtered 9.86 Hz. The under-2 m bucket is unchanged by design: the
+    SUV is outside the 60 deg camera field of view there.
+    
+    Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
+
+diff --git a/robotverseny_bringup/src/cross_modal_scan_filter.py b/robotverseny_bringup/src/cross_modal_scan_filter.py
+index 2e9fd85..66fe4ef 100644
+--- a/robotverseny_bringup/src/cross_modal_scan_filter.py
++++ b/robotverseny_bringup/src/cross_modal_scan_filter.py
+@@ -11,12 +11,13 @@ from rclpy.node import Node
+ from sensor_msgs.msg import CameraInfo, Image, LaserScan
+ 
+ # Masks LiDAR points that fall inside the camera's view of moving obstacles.
+-# MOG2 background subtraction (static camera) finds moving blobs in /image_raw; each
+-# blob's bounding-box edges are projected to bearings with the pinhole model,
+-# theta = atan2(cx - u, fx) (positive = left, as validated on 2026-09-01), and the
+-# /scan indices between those bearings are set to inf before republishing on
+-# /scan_filtered. The camera-to-laser yaw offset is 0 and the 0.57 m forward
+-# translation is not corrected (accepted v1 simplification).
++# MOG2 background subtraction (static camera) finds moving blobs in /image_raw. Every
++# finite /scan return is projected into the image using its own range: the point in the
++# laser frame (base_link origin) is shifted by the camera mounting offset and mapped to
++# u = cx - fx * y_c / x_c, the inverse of the validated bearing model
++# theta = atan2(cx - u, fx). Returns whose u falls inside a blob's bounding box, and
++# that belong to the nearest depth cluster in those columns (so a wall behind the
++# obstacle is kept), are set to inf before republishing on /scan_filtered.
+ 
+ 
+ class CrossModalScanFilter(Node):
+@@ -28,6 +29,12 @@ class CrossModalScanFilter(Node):
+         var_threshold = self.declare_parameter('mog2_var_threshold', 9.0).value
+         slop = self.declare_parameter('sync_slop', 0.05).value
+         queue_size = self.declare_parameter('sync_queue_size', 10).value
++        # camera_link position in base_link (model.sdf; identity rotation, laser frame at base_link origin)
++        self.camera_x = self.declare_parameter('camera_offset_x', 0.57).value
++        self.camera_y = self.declare_parameter('camera_offset_y', 0.0).value
++        # 0.8 m: covers the SUV's measured depth spread (<= 0.38 m) and stays below the smallest gap
++        # to static returns behind it in the same image columns (>= 1.31 m).
++        self.depth_tolerance = self.declare_parameter('depth_tolerance', 0.8).value
+         # Verification aids, off by default: dump cleaned masks and camera frames for the
+         # first dump_count frames after warmup, and log bearings/indices per contour.
+         self.dump_dir = self.declare_parameter('dump_dir', '').value
+@@ -84,22 +91,30 @@ class CrossModalScanFilter(Node):
+                 f'{len(contours)} contours, areas {areas}')
+ 
+         ranges = list(scan.ranges)
+-        last = len(ranges) - 1
+-        for contour in contours:
+-            if cv2.contourArea(contour) < self.min_contour_area:
+-                continue
+-            x, _, w, _ = cv2.boundingRect(contour)
+-            thetas = [math.atan2(self.cx - u, self.fx) for u in (x, x + w)]
+-            idx = [min(max(round((t - scan.angle_min) / scan.angle_increment), 0), last)
+-                   for t in thetas]
+-            if debug_log:
+-                self.get_logger().info(
+-                    f'[debug] frame {n} stamp {stamp}: contour area={cv2.contourArea(contour):.0f} '
+-                    f'u_left={x} u_right={x + w} theta_min={min(thetas):.5f} rad '
+-                    f'({math.degrees(min(thetas)):.2f} deg) theta_max={max(thetas):.5f} rad '
+-                    f'({math.degrees(max(thetas)):.2f} deg) idx_min={min(idx)} idx_max={max(idx)}')
+-            for i in range(min(idx), max(idx) + 1):
+-                ranges[i] = float('inf')
++        boxes = [cv2.boundingRect(c) for c in contours if cv2.contourArea(c) >= self.min_contour_area]
++        if boxes:
++            projected = []  # (index, u, depth x_c) for returns in front of the camera
++            for i, r in enumerate(ranges):
++                if not math.isfinite(r):
++                    continue
++                angle = scan.angle_min + i * scan.angle_increment
++                x_c = r * math.cos(angle) - self.camera_x
++                y_c = r * math.sin(angle) - self.camera_y
++                if x_c > 0.0:
++                    projected.append((i, self.cx - self.fx * y_c / x_c, x_c))
++            for x, _, w, _ in boxes:
++                inside = [(i, x_c) for i, u, x_c in projected if x <= u <= x + w]
++                if not inside:
++                    continue
++                nearest = min(x_c for _, x_c in inside)
++                masked = [i for i, x_c in inside if x_c <= nearest + self.depth_tolerance]
++                if debug_log:
++                    self.get_logger().info(
++                        f'[debug] frame {n} stamp {stamp}: box u_left={x} u_right={x + w} '
++                        f'projected_inside={[i for i, _ in inside]} nearest_depth={nearest:.3f} m '
++                        f'masked={masked} kept_behind={[i for i, x_c in inside if i not in masked]}')
++                for i in masked:
++                    ranges[i] = float('inf')
+ 
+         scan.ranges = ranges
+         self.pub.publish(scan)
+
+Build (raw):
+Summary: 1 package finished [0.23s]
+installed == source
+
+
+8. FIX B: LIVE VERIFICATION (run "run_fixB", min_contour_area 500)
+--------------------------------------------------------------------
+First attempt, not used (recording stopped too early; see note 5). Raw console tail:
+$ ros2 param set /cross_modal_scan_filter debug_log true    (SUV odom 21.964000000 9.500 7.930)
+Set parameter successful
+$ ros2 param set /cross_modal_scan_filter debug_log false   (SUV odom 32.776000000 14.906 2.524)
+Set parameter successful
+[rates after the debug window, SUV odom 34.714000000 15.875 1.555]
+$ ros2 topic hz /scan (6 s): average rate: 9.808
+$ ros2 topic hz /scan_filtered (6 s): average rate: 9.846
+recorded scan=468 filt=468 common=468
+(post-run pgrep: exit=1, zero filter processes)
+
+Used run, console (raw):
+[pre] leftover check:
+  (exit=1 -> 1 means clean)
+[check] filter process:   32150 python3 /home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_s
+$ ros2 node list | grep cross_modal
+/cross_modal_scan_filter
+$ ros2 topic info /scan_filtered
+Type: sensor_msgs/msg/LaserScan
+Publisher count: 1
+Subscription count: 1
+$ ros2 param set /cross_modal_scan_filter debug_log true    (SUV odom 22.134000000 9.454 7.976)
+Set parameter successful
+$ ros2 param set /cross_modal_scan_filter debug_log false   (SUV odom 32.674000000 14.724 2.706)
+Set parameter successful
+[rates after the debug window, SUV odom 34.612000000 15.693 1.737]
+$ ros2 topic hz /scan (6 s): average rate: 9.705
+$ ros2 topic hz /scan_filtered (6 s): average rate: 9.862
+[stop recording at SUV odom 46.682000000 21.728 -4.298]
+recorded scan=466 filt=466 common=466
+[2]-  Interrupt               python3 $S/odom_logger.py $R/odom.txt > $R/odom_logger.log 2>&1
+[3]+  Interrupt               $EXE --ros-args -p use_sim_time:=true -p dump_dir:=$R/dump -p dump_count:=600 -p debug_log:=false "$@" > $R/node.log 2>&1
+masks dumped: 451
+$ ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "grep|shell-snapshots"
+(exit=1 -> 1 means none)
+$ ps -eo pid,args | grep -E "cross_modal_scan_filter|odom_logger|scan_recorder|ros2 run" | grep -v -E "grep|shell-snapshots"
+(exit=1 -> 1 means none)
+Post-run: pgrep -a -f cross_modal_scan_filter (self-match filtered) -> exit=1
+
+Detection census, all 451 masks (raw):
+run /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_fixB: frames 451, contours 183 (SUV 183, spurious 0)
+SPURIOUS contours (frame, stamp, SUV_d, area, x, y, w, h, u_pred):
+largest spurious contour area: 0
+smallest SUV contour area anywhere: 16.0  (frame 127, d=11.68 m)
+first SUV contour: frame 127 d=11.68 m area 16.0;  last SUV contour: frame 312 d=2.43 m area 75.5 bbox x=0 w=5
+frames with SUV d in (1.9, 10.0] m and NO contour: [(313, 2.38), (314, 2.33), (315, 2.28), (316, 2.23), (317, 2.18), (318, 2.13), (319, 2.08), (320, 2.04), (321, 1.99), (322, 1.94)]
+
+SUV contour area by 0.5 m distance bucket (d = SUV distance to camera):
+   bucket_m frames min_area  median max_area
+ 11.5-12.0      2       16      20       20
+ 11.0-11.5      8       16      16       24
+ 10.5-11.0     10       16      24       33
+ 10.0-10.5      9       16      24       46
+  9.5-10.0     10       34      40       50
+  9.0- 9.5     10       47      52       60
+  8.5- 9.0     10       50      63       74
+  8.0- 8.5     10       67      78       83
+  7.5- 8.0     10       79      84       96
+  7.0- 7.5     10       90     108      126
+  6.5- 7.0     10      132     172      179
+  6.0- 6.5     10      185     215      222
+  5.5- 6.0     10      220     294      370
+  5.0- 5.5     10      365     440      480
+  4.5- 5.0     10      496     572      639
+  4.0- 4.5     10      666     762      858
+  3.5- 4.0     10      878    1064     1242
+  3.0- 3.5     12       32    1478     1722
+  2.5- 3.0     10      482    1197     1596
+  2.0- 2.5      2       76     289      289
+
+Effectiveness, three columns (common coverage d >= -1.8 m), raw:
+cell = removed/SUV_returns  removed%  c=collateral (non-SUV points wrongly set to inf)
+band_m        baseline_500        |          fixA_30           |          fixB_500         
+    17         -        c=0       |         -        c=0       |         -        c=0      
+    16         -        c=0       |         -        c=0       |         -        c=0      
+    15         -        c=0       |         -        c=0       |         -        c=0      
+    14         -        c=0       |         -        c=0       |         -        c=0      
+    13         -        c=0       |         -        c=0       |         -        c=0      
+    12         -        c=0       |         -        c=0       |         -        c=0      
+    11         -        c=0       |         -        c=0       |         -        c=0      
+    10         -        c=0       |         -        c=0       |         -        c=0      
+     9    0/24     0.0% c=0       |    9/24    37.5% c=0       |    0/24     0.0% c=0      
+     8    0/41     0.0% c=0       |   17/41    41.5% c=0       |    0/42     0.0% c=0      
+     7    0/47     0.0% c=0       |   21/47    44.7% c=7       |    0/47     0.0% c=0      
+     6    0/55     0.0% c=0       |   33/56    58.9% c=33      |    0/55     0.0% c=0      
+     5    0/58     0.0% c=0       |   23/58    39.7% c=43      |    0/60     0.0% c=0      
+     4   38/90    42.2% c=62      |   37/88    42.0% c=63      |   65/88    73.9% c=0      
+     3   42/113   37.2% c=75      |   43/115   37.4% c=73      |   95/112   84.8% c=0      
+     2   16/138   11.6% c=15      |   20/140   14.3% c=15      |   26/138   18.8% c=0      
+     1    0/131    0.0% c=0       |    0/129    0.0% c=0       |    0/133    0.0% c=0      
+     0    0/288    0.0% c=0       |    0/290    0.0% c=0       |    0/285    0.0% c=0      
+    -1    0/736    0.0% c=0       |    0/735    0.0% c=0       |    0/734    0.0% c=0      
+
+ 9-5 m    0/225    0.0% c=0       |  103/226   45.6% c=83      |    0/228    0.0% c=0      
+ 4-2 m   96/341   28.2% c=152     |  100/343   29.2% c=151     |  186/338   55.0% c=0      
+  <2 m    0/1155   0.0% c=0       |    0/1154   0.0% c=0       |    0/1152   0.0% c=0      
+>=10 m         -        c=0       |         -        c=0       |         -        c=0      
+   ALL   96/1721   5.6% c=152     |  203/1723  11.8% c=234     |  186/1718  10.8% c=0      
+
+Every debug line from Fix B's window (box, returns projecting inside, nearest depth, masked, kept
+behind), raw:
+[debug] frame 262 stamp 28.200000000: box u_left=123 u_right=157 projected_inside=[243, 244, 245, 246] nearest_depth=4.675 m masked=[243, 244, 245] kept_behind=[246]
+[debug] frame 263 stamp 28.300000000: box u_left=121 u_right=155 projected_inside=[243, 244, 245, 246] nearest_depth=4.741 m masked=[243, 244, 245] kept_behind=[246]
+[debug] frame 264 stamp 28.400000000: box u_left=119 u_right=153 projected_inside=[243, 244, 245, 246] nearest_depth=4.692 m masked=[243, 244, 245] kept_behind=[246]
+[debug] frame 265 stamp 28.500000000: box u_left=117 u_right=152 projected_inside=[243, 244, 245, 246, 247] nearest_depth=4.642 m masked=[243, 244, 245, 246] kept_behind=[247]
+[debug] frame 266 stamp 28.600000000: box u_left=115 u_right=150 projected_inside=[244, 245, 246, 247] nearest_depth=4.589 m masked=[244, 245, 246] kept_behind=[247]
+[debug] frame 267 stamp 28.700000000: box u_left=112 u_right=148 projected_inside=[244, 245, 246, 247] nearest_depth=4.424 m masked=[244, 245, 246] kept_behind=[247]
+[debug] frame 268 stamp 28.800000000: box u_left=110 u_right=146 projected_inside=[244, 245, 246, 247] nearest_depth=4.489 m masked=[244, 245, 246] kept_behind=[247]
+[debug] frame 269 stamp 28.900000000: box u_left=108 u_right=145 projected_inside=[244, 245, 246, 247, 248] nearest_depth=4.439 m masked=[244, 245, 246] kept_behind=[247, 248]
+[debug] frame 270 stamp 29.000000000: box u_left=105 u_right=143 projected_inside=[244, 245, 246, 247, 248] nearest_depth=4.386 m masked=[244, 245, 246, 247] kept_behind=[248]
+[debug] frame 271 stamp 29.100000000: box u_left=103 u_right=141 projected_inside=[244, 245, 246, 247, 248] nearest_depth=4.219 m masked=[244, 245, 246, 247] kept_behind=[248]
+[debug] frame 272 stamp 29.200000000: box u_left=100 u_right=139 projected_inside=[245, 246, 247, 248] nearest_depth=4.285 m masked=[245, 246, 247] kept_behind=[248]
+[debug] frame 273 stamp 29.300000000: box u_left=98 u_right=137 projected_inside=[245, 246, 247, 248, 249] nearest_depth=4.235 m masked=[245, 246, 247, 248] kept_behind=[249]
+[debug] frame 274 stamp 29.400000000: box u_left=95 u_right=136 projected_inside=[245, 246, 247, 248, 249] nearest_depth=4.181 m masked=[245, 246, 247, 248] kept_behind=[249]
+[debug] frame 275 stamp 29.500000000: box u_left=92 u_right=134 projected_inside=[245, 246, 247, 248] nearest_depth=4.017 m masked=[245, 246, 247, 248] kept_behind=[]
+[debug] frame 276 stamp 29.600000000: box u_left=90 u_right=131 projected_inside=[245, 246, 247, 248, 249] nearest_depth=4.082 m masked=[245, 246, 247, 248] kept_behind=[249]
+[debug] frame 277 stamp 29.700000000: box u_left=87 u_right=129 projected_inside=[246, 247, 248, 250] nearest_depth=4.032 m masked=[246, 247, 248] kept_behind=[250]
+[debug] frame 278 stamp 29.800000000: box u_left=84 u_right=127 projected_inside=[246, 247, 248] nearest_depth=3.864 m masked=[246, 247, 248] kept_behind=[]
+[debug] frame 279 stamp 29.900000000: box u_left=81 u_right=125 projected_inside=[246, 247, 248, 250] nearest_depth=3.821 m masked=[246, 247, 248] kept_behind=[250]
+[debug] frame 280 stamp 30.000000000: box u_left=78 u_right=122 projected_inside=[246, 247, 248, 249] nearest_depth=3.897 m masked=[246, 247, 248, 249] kept_behind=[]
+[debug] frame 281 stamp 30.100000000: box u_left=75 u_right=120 projected_inside=[246, 247, 248, 249] nearest_depth=3.845 m masked=[246, 247, 248, 249] kept_behind=[]
+[debug] frame 282 stamp 30.200000000: box u_left=71 u_right=118 projected_inside=[247, 248, 249, 251] nearest_depth=3.682 m masked=[247, 248, 249] kept_behind=[251]
+[debug] frame 283 stamp 30.300000000: box u_left=68 u_right=115 projected_inside=[247, 248, 249, 250] nearest_depth=3.742 m masked=[247, 248, 249, 250] kept_behind=[]
+[debug] frame 284 stamp 30.400000000: box u_left=65 u_right=113 projected_inside=[247, 248, 249, 250, 252] nearest_depth=3.690 m masked=[247, 248, 249, 250] kept_behind=[252]
+[debug] frame 285 stamp 30.500000000: box u_left=61 u_right=110 projected_inside=[247, 248, 249, 250, 252] nearest_depth=3.528 m masked=[247, 248, 249, 250] kept_behind=[252]
+[debug] frame 286 stamp 30.600000000: box u_left=58 u_right=108 projected_inside=[247, 248, 249, 250, 251] nearest_depth=3.586 m masked=[247, 248, 249, 250, 251] kept_behind=[]
+[debug] frame 287 stamp 30.700000000: box u_left=54 u_right=105 projected_inside=[248, 249, 250, 251, 253] nearest_depth=3.427 m masked=[248, 249, 250, 251] kept_behind=[253]
+[debug] frame 288 stamp 30.800000000: box u_left=50 u_right=102 projected_inside=[248, 249, 250, 251, 252] nearest_depth=3.380 m masked=[248, 249, 250, 251, 252] kept_behind=[]
+[debug] frame 289 stamp 30.900000000: box u_left=45 u_right=99 projected_inside=[248, 249, 250, 251, 252] nearest_depth=3.429 m masked=[248, 249, 250, 251, 252] kept_behind=[]
+[debug] frame 290 stamp 31.001000000: box u_left=41 u_right=96 projected_inside=[248, 249, 250, 251, 252, 254] nearest_depth=3.266 m masked=[248, 249, 250, 251, 252] kept_behind=[254]
+[debug] frame 291 stamp 31.100000000: box u_left=37 u_right=93 projected_inside=[249, 250, 251, 252, 253] nearest_depth=3.325 m masked=[249, 250, 251, 252, 253] kept_behind=[]
+[debug] frame 292 stamp 31.200000000: box u_left=32 u_right=90 projected_inside=[249, 250, 251, 252, 253] nearest_depth=3.275 m masked=[249, 250, 251, 252, 253] kept_behind=[]
+[debug] frame 293 stamp 31.300000000: box u_left=28 u_right=86 projected_inside=[249, 250, 251, 252, 253, 254, 255] nearest_depth=3.221 m masked=[249, 250, 251, 252, 253, 254] kept_behind=[255]
+[debug] frame 294 stamp 31.400000000: box u_left=23 u_right=83 projected_inside=[250, 251, 252, 253, 254, 255] nearest_depth=3.169 m masked=[250, 251, 252, 253, 254] kept_behind=[255]
+[debug] frame 295 stamp 31.500000000: box u_left=19 u_right=80 projected_inside=[250, 251, 252, 253, 254, 256] nearest_depth=3.118 m masked=[250, 251, 252, 253, 254] kept_behind=[256]
+[debug] frame 296 stamp 31.600000000: box u_left=14 u_right=76 projected_inside=[250, 251, 252, 253, 254, 256] nearest_depth=3.075 m masked=[250, 251, 252, 253, 254] kept_behind=[256]
+[debug] frame 297 stamp 31.700000000: box u_left=9 u_right=73 projected_inside=[250, 251, 252, 253, 254, 255] nearest_depth=3.034 m masked=[250, 251, 252, 253, 254, 255] kept_behind=[]
+[debug] frame 298 stamp 31.800000000: box u_left=3 u_right=69 projected_inside=[251, 252, 253, 254, 255, 257] nearest_depth=2.979 m masked=[251, 252, 253, 254, 255] kept_behind=[257]
+[debug] frame 299 stamp 31.900000000: box u_left=0 u_right=66 projected_inside=[251, 252, 253, 254, 255, 257] nearest_depth=2.928 m masked=[251, 252, 253, 254, 255] kept_behind=[257]
+[debug] frame 300 stamp 32.000000000: box u_left=0 u_right=62 projected_inside=[251, 252, 253, 254, 255, 257] nearest_depth=2.877 m masked=[251, 252, 253, 254, 255] kept_behind=[257]
+[debug] frame 301 stamp 32.100000000: box u_left=0 u_right=58 projected_inside=[252, 253, 254, 255] nearest_depth=2.826 m masked=[252, 253, 254, 255] kept_behind=[]
+[debug] frame 302 stamp 32.200000000: box u_left=0 u_right=54 projected_inside=[252, 253, 254, 255] nearest_depth=2.775 m masked=[252, 253, 254, 255] kept_behind=[]
+[debug] frame 303 stamp 32.300000000: box u_left=0 u_right=49 projected_inside=[252, 253, 254, 255] nearest_depth=2.731 m masked=[252, 253, 254, 255] kept_behind=[]
+[debug] frame 304 stamp 32.400000000: box u_left=0 u_right=45 projected_inside=[253, 254, 255] nearest_depth=2.760 m masked=[253, 254, 255] kept_behind=[]
+[debug] frame 305 stamp 32.500000000: box u_left=0 u_right=41 projected_inside=[253, 254, 255] nearest_depth=2.720 m masked=[253, 254, 255] kept_behind=[]
+[debug] frame 306 stamp 32.600000000: box u_left=0 u_right=36 projected_inside=[253, 254, 255] nearest_depth=2.720 m masked=[253, 254, 255] kept_behind=[]
+[debug] frame 307 stamp 32.700000000: box u_left=0 u_right=31 projected_inside=[254, 255] nearest_depth=2.720 m masked=[254, 255] kept_behind=[]
+[debug] frame 308 stamp 32.800000000: box u_left=0 u_right=26 projected_inside=[254, 255] nearest_depth=2.720 m masked=[254, 255] kept_behind=[]
+[debug] frame 309 stamp 32.900000000: box u_left=0 u_right=21 projected_inside=[255] nearest_depth=2.720 m masked=[255] kept_behind=[]
+(48 lines; 28 have a non-empty kept_behind, i.e. the depth gate kept returns > 0.8 m behind the
+nearest one.)
+
+Visual sanity check, rendered from the recorded /scan + /scan_filtered + dumped frames.
+Image: Validations/masking_effectiveness_fixes_2026-09-16_fixB_sanity.png (left: camera frame with
+MOG2 box and each masked/SUV return's projected column; right: top-down, laser at bottom centre,
+red = masked, green = SUV return kept, grey = other). Printed stats, raw:
+stamp 28.500000000 d=4.78: {'masked_suv': 4, 'masked_static': 0, 'kept_suv': 0}; debug: ['u_left=117 u_right=152 projected_inside=[243, 244, 245, 246, 247] nearest_depth=4.642 m masked=[243, 244, 245, 246] kept_behind=[247]']
+stamp 30.100000000 d=3.98: {'masked_suv': 4, 'masked_static': 0, 'kept_suv': 1}; debug: ['u_left=75 u_right=120 projected_inside=[246, 247, 248, 249] nearest_depth=3.845 m masked=[246, 247, 248, 249] kept_behind=[]']
+stamp 31.900000000 d=3.08: {'masked_suv': 5, 'masked_static': 0, 'kept_suv': 0}; debug: ['u_left=0 u_right=66 projected_inside=[251, 252, 253, 254, 255, 257] nearest_depth=2.928 m masked=[251, 252, 253, 254, 255] kept_behind=[257]']
+Observed: all red points lie on the SUV cluster in the top-down views, and no static point is red.
+The one green (kept) SUV return at 3.98 m projects to u ~ 66, left of the MOG2 box edge
+(u_left=75): box-edge leakage, not parallax. Rendering caveat: the 1 px red ticks look dark when
+the image is downscaled; the stats above are authoritative.
+
+Fix B verdict against its criteria:
+- Static-point corruption (the 152 points at 4-2 m): REDUCED to 0 (4-2 m bucket 152 -> 0; all
+  buckets 0).
+- SUV removal: 4-2 m 28.2% -> 55.0% (4 m 73.9%, 3 m 84.8%, 2 m 18.8%). 9-5 m still 0%, because
+  min_contour_area 500 is unchanged.
+- No new false positives. No new problem found. PASS, committed.
+
+
+9. INFORMATIONAL: FIX B CODE WITH min_contour_area:=30 (parameter override, NOT committed)
+------------------------------------------------------------------------------------------
+Console (raw):
+[pre] leftover check:
+  (exit=1 -> 1 means clean)
+[check] filter process:   33072 python3 /home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_s
+$ ros2 node list | grep cross_modal
+/cross_modal_scan_filter
+$ ros2 topic info /scan_filtered
+Type: sensor_msgs/msg/LaserScan
+Publisher count: 1
+Subscription count: 1
+$ ros2 param set /cross_modal_scan_filter debug_log true    (SUV odom 17.238000000 7.035 10.395)
+Set parameter successful
+$ ros2 param set /cross_modal_scan_filter debug_log false   (SUV odom 28.050000000 12.441 4.989)
+Set parameter successful
+[rates after the debug window, SUV odom 32.538000000 14.685 2.745]
+$ ros2 topic hz /scan (6 s): average rate: 9.804
+$ ros2 topic hz /scan_filtered (6 s): average rate: 9.771
+[stop recording at SUV odom 44.608000000 20.720 -3.290]
+recorded scan=446 filt=446 common=446
+[2]-  Interrupt               python3 $S/odom_logger.py $R/odom.txt > $R/odom_logger.log 2>&1
+[3]+  Interrupt               $EXE --ros-args -p use_sim_time:=true -p dump_dir:=$R/dump -p dump_count:=600 -p debug_log:=false "$@" > $R/node.log 2>&1
+masks dumped: 430
+$ ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "grep|shell-snapshots"
+(exit=1 -> 1 means none)
+$ ps -eo pid,args | grep -E "cross_modal_scan_filter|odom_logger|scan_recorder|ros2 run" | grep -v -E "grep|shell-snapshots"
+(exit=1 -> 1 means none)
+Post-run: pgrep -a -f cross_modal_scan_filter (self-match filtered) -> exit=1
+Node start line confirms: "min contour area=30.0 px^2".
+
+Census (raw):
+run /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_fixB_min30: frames 430, contours 184 (SUV 184, spurious 0)
+SPURIOUS contours (frame, stamp, SUV_d, area, x, y, w, h, u_pred):
+largest spurious contour area: 0
+smallest SUV contour area anywhere: 16.0  (frame 123, d=11.86 m)
+first SUV contour: frame 123 d=11.86 m area 16.0;  last SUV contour: frame 311 d=2.46 m area 160.0 bbox x=0 w=7
+frames with SUV d in (1.9, 10.0] m and NO contour: [(312, 2.4), (313, 2.35), (314, 2.3), (315, 2.25), (316, 2.2), (317, 2.15), (318, 2.1), (319, 2.05), (320, 2.01), (321, 1.96), (322, 1.91)]
+
+SUV contour area by 0.5 m distance bucket (d = SUV distance to camera):
+   bucket_m frames min_area  median max_area
+ 11.5-12.0      5       16      16       24
+ 11.0-11.5      8       16      16       24
+ 10.5-11.0      9       16      20       32
+ 10.0-10.5     10       16      32       40
+  9.5-10.0     10       39      49       56
+  9.0- 9.5     10       48      54       66
+  8.5- 9.0     10       54      66       74
+  8.0- 8.5      9       72      78       85
+  7.5- 8.0     11       74      82       95
+  7.0- 7.5     10       92     110      146
+  6.5- 7.0     10      138     161      172
+  6.0- 6.5     10      172     200      204
+  5.5- 6.0      9      226     286      356
+  5.0- 5.5     11      372     428      482
+  4.5- 5.0     10      510     574      636
+  4.0- 4.5     10      681     761      894
+  3.5- 4.0     10      905    1058     1285
+  3.0- 3.5     11       18    1531     1743
+  2.5- 3.0     10      374    1098     1530
+  2.0- 2.5      1      160     160      160
+
+Four-column effectiveness (raw):
+cell = removed/SUV_returns  removed%  c=collateral (non-SUV points wrongly set to inf)
+band_m        baseline_500        |          fixA_30           |          fixB_500          |         fixB+thr30        
+    17         -        c=0       |         -        c=0       |         -        c=0       |         -        c=0      
+    16         -        c=0       |         -        c=0       |         -        c=0       |         -        c=0      
+    15         -        c=0       |         -        c=0       |         -        c=0       |         -        c=0      
+    14         -        c=0       |         -        c=0       |         -        c=0       |         -        c=0      
+    13         -        c=0       |         -        c=0       |         -        c=0       |         -        c=0      
+    12         -        c=0       |         -        c=0       |         -        c=0       |         -        c=0      
+    11         -        c=0       |         -        c=0       |         -        c=0       |         -        c=0      
+    10         -        c=0       |         -        c=0       |         -        c=0       |         -        c=0      
+     9    0/24     0.0% c=0       |    9/24    37.5% c=0       |    0/24     0.0% c=0       |   14/26    53.8% c=0      
+     8    0/41     0.0% c=0       |   17/41    41.5% c=0       |    0/42     0.0% c=0       |   18/38    47.4% c=0      
+     7    0/47     0.0% c=0       |   21/47    44.7% c=7       |    0/47     0.0% c=0       |   28/46    60.9% c=0      
+     6    0/55     0.0% c=0       |   33/56    58.9% c=33      |    0/55     0.0% c=0       |   42/58    72.4% c=0      
+     5    0/58     0.0% c=0       |   23/58    39.7% c=43      |    0/60     0.0% c=0       |   42/60    70.0% c=0      
+     4   38/90    42.2% c=62      |   37/88    42.0% c=63      |   65/88    73.9% c=0       |   70/91    76.9% c=0      
+     3   42/113   37.2% c=75      |   43/115   37.4% c=73      |   95/112   84.8% c=0       |   94/114   82.5% c=0      
+     2   16/138   11.6% c=15      |   20/140   14.3% c=15      |   26/138   18.8% c=0       |   26/141   18.4% c=0      
+     1    0/131    0.0% c=0       |    0/129    0.0% c=0       |    0/133    0.0% c=0       |    0/130    0.0% c=0      
+     0    0/288    0.0% c=0       |    0/290    0.0% c=0       |    0/285    0.0% c=0       |    0/290    0.0% c=0      
+    -1    0/736    0.0% c=0       |    0/735    0.0% c=0       |    0/734    0.0% c=0       |    0/734    0.0% c=0      
+
+ 9-5 m    0/225    0.0% c=0       |  103/226   45.6% c=83      |    0/228    0.0% c=0       |  144/228   63.2% c=0      
+ 4-2 m   96/341   28.2% c=152     |  100/343   29.2% c=151     |  186/338   55.0% c=0       |  190/346   54.9% c=0      
+  <2 m    0/1155   0.0% c=0       |    0/1154   0.0% c=0       |    0/1152   0.0% c=0       |    0/1154   0.0% c=0      
+>=10 m         -        c=0       |         -        c=0       |         -        c=0       |         -        c=0      
+   ALL   96/1721   5.6% c=152     |  203/1723  11.8% c=234     |  186/1718  10.8% c=0       |  334/1728  19.3% c=0      
+
+Debug lines (raw, all):
+[debug] frame 164 stamp 18.400000000: box u_left=223 u_right=230 projected_inside=[235] nearest_depth=9.711 m masked=[235] kept_behind=[]
+[debug] frame 165 stamp 18.500000000: box u_left=222 u_right=230 projected_inside=[235] nearest_depth=9.660 m masked=[235] kept_behind=[]
+[debug] frame 166 stamp 18.600000000: box u_left=222 u_right=230 projected_inside=[235] nearest_depth=9.604 m masked=[235] kept_behind=[]
+[debug] frame 167 stamp 18.700000000: box u_left=221 u_right=229 projected_inside=[235] nearest_depth=9.555 m masked=[235] kept_behind=[]
+[debug] frame 168 stamp 18.800000000: box u_left=221 u_right=229 projected_inside=[235] nearest_depth=9.510 m masked=[235] kept_behind=[]
+[debug] frame 169 stamp 18.900000000: box u_left=220 u_right=229 projected_inside=[235] nearest_depth=9.460 m masked=[235] kept_behind=[]
+[debug] frame 173 stamp 19.300000000: box u_left=218 u_right=227 projected_inside=[236] nearest_depth=9.227 m masked=[236] kept_behind=[]
+[debug] frame 174 stamp 19.400000000: box u_left=218 u_right=225 projected_inside=[236] nearest_depth=9.177 m masked=[236] kept_behind=[]
+[debug] frame 175 stamp 19.500000000: box u_left=217 u_right=225 projected_inside=[236] nearest_depth=9.127 m masked=[236] kept_behind=[]
+[debug] frame 176 stamp 19.600000000: box u_left=216 u_right=225 projected_inside=[236] nearest_depth=9.111 m masked=[236] kept_behind=[]
+[debug] frame 177 stamp 19.700000000: box u_left=216 u_right=224 projected_inside=[236] nearest_depth=9.061 m masked=[236] kept_behind=[]
+[debug] frame 178 stamp 19.800000000: box u_left=215 u_right=224 projected_inside=[236] nearest_depth=9.011 m masked=[236] kept_behind=[]
+[debug] frame 179 stamp 19.900000000: box u_left=215 u_right=224 projected_inside=[236] nearest_depth=8.962 m masked=[236] kept_behind=[]
+[debug] frame 180 stamp 20.000000000: box u_left=214 u_right=223 projected_inside=[236] nearest_depth=8.912 m masked=[236] kept_behind=[]
+[debug] frame 181 stamp 20.100000000: box u_left=214 u_right=223 projected_inside=[236] nearest_depth=8.862 m masked=[236] kept_behind=[]
+[debug] frame 182 stamp 20.200000000: box u_left=213 u_right=222 projected_inside=[236] nearest_depth=8.812 m masked=[236] kept_behind=[]
+[debug] frame 183 stamp 20.300000000: box u_left=212 u_right=222 projected_inside=[236] nearest_depth=8.726 m masked=[236] kept_behind=[]
+[debug] frame 184 stamp 20.400000000: box u_left=212 u_right=221 projected_inside=[236] nearest_depth=8.675 m masked=[236] kept_behind=[]
+[debug] frame 185 stamp 20.500000000: box u_left=211 u_right=220 projected_inside=[236] nearest_depth=8.624 m masked=[236] kept_behind=[]
+[debug] frame 186 stamp 20.600000000: box u_left=211 u_right=220 projected_inside=[236] nearest_depth=8.573 m masked=[236] kept_behind=[]
+[debug] frame 188 stamp 20.800000000: box u_left=209 u_right=219 projected_inside=[237] nearest_depth=8.478 m masked=[237] kept_behind=[]
+[debug] frame 189 stamp 20.902000000: box u_left=208 u_right=218 projected_inside=[237] nearest_depth=8.378 m masked=[237] kept_behind=[]
+[debug] frame 190 stamp 21.000000000: box u_left=208 u_right=218 projected_inside=[237] nearest_depth=8.378 m masked=[237] kept_behind=[]
+[debug] frame 191 stamp 21.100000000: box u_left=207 u_right=217 projected_inside=[237] nearest_depth=8.321 m masked=[237] kept_behind=[]
+[debug] frame 192 stamp 21.201000000: box u_left=206 u_right=217 projected_inside=[237] nearest_depth=8.270 m masked=[237] kept_behind=[]
+[debug] frame 193 stamp 21.300000000: box u_left=206 u_right=216 projected_inside=[237] nearest_depth=8.218 m masked=[237] kept_behind=[]
+[debug] frame 194 stamp 21.400000000: box u_left=205 u_right=215 projected_inside=[237] nearest_depth=8.168 m masked=[237] kept_behind=[]
+[debug] frame 195 stamp 21.500000000: box u_left=204 u_right=215 projected_inside=[237] nearest_depth=8.117 m masked=[237] kept_behind=[]
+[debug] frame 196 stamp 21.600000000: box u_left=203 u_right=215 projected_inside=[237] nearest_depth=8.066 m masked=[237] kept_behind=[]
+[debug] frame 197 stamp 21.700000000: box u_left=203 u_right=214 projected_inside=[237] nearest_depth=8.015 m masked=[237] kept_behind=[]
+[debug] frame 198 stamp 21.800000000: box u_left=202 u_right=213 projected_inside=[237] nearest_depth=7.964 m masked=[237] kept_behind=[]
+[debug] frame 199 stamp 21.900000000: box u_left=201 u_right=213 projected_inside=[237] nearest_depth=7.914 m masked=[237] kept_behind=[]
+[debug] frame 200 stamp 22.000000000: box u_left=201 u_right=211 projected_inside=[237] nearest_depth=7.864 m masked=[237] kept_behind=[]
+[debug] frame 201 stamp 22.100000000: box u_left=200 u_right=211 projected_inside=[237, 238] nearest_depth=7.814 m masked=[237, 238] kept_behind=[]
+[debug] frame 202 stamp 22.200000000: box u_left=199 u_right=210 projected_inside=[238] nearest_depth=7.778 m masked=[238] kept_behind=[]
+[debug] frame 203 stamp 22.300000000: box u_left=198 u_right=209 projected_inside=[238] nearest_depth=7.740 m masked=[238] kept_behind=[]
+[debug] frame 204 stamp 22.400000000: box u_left=197 u_right=208 projected_inside=[238] nearest_depth=7.663 m masked=[238] kept_behind=[]
+[debug] frame 205 stamp 22.500000000: box u_left=197 u_right=208 projected_inside=[238] nearest_depth=7.612 m masked=[238] kept_behind=[]
+[debug] frame 206 stamp 22.600000000: box u_left=196 u_right=207 projected_inside=[238] nearest_depth=7.561 m masked=[238] kept_behind=[]
+[debug] frame 207 stamp 22.700000000: box u_left=195 u_right=206 projected_inside=[238] nearest_depth=7.509 m masked=[238] kept_behind=[]
+[debug] frame 208 stamp 22.800000000: box u_left=194 u_right=207 projected_inside=[238] nearest_depth=7.458 m masked=[238] kept_behind=[]
+[debug] frame 209 stamp 22.900000000: box u_left=193 u_right=205 projected_inside=[238] nearest_depth=7.408 m masked=[238] kept_behind=[]
+[debug] frame 210 stamp 23.000000000: box u_left=193 u_right=204 projected_inside=[238] nearest_depth=7.357 m masked=[238] kept_behind=[]
+[debug] frame 211 stamp 23.100000000: box u_left=192 u_right=204 projected_inside=[238] nearest_depth=7.307 m masked=[238] kept_behind=[]
+[debug] frame 212 stamp 23.200000000: box u_left=191 u_right=204 projected_inside=[238, 239] nearest_depth=7.257 m masked=[238, 239] kept_behind=[]
+[debug] frame 213 stamp 23.300000000: box u_left=190 u_right=202 projected_inside=[238, 239] nearest_depth=7.206 m masked=[238, 239] kept_behind=[]
+[debug] frame 214 stamp 23.400000000: box u_left=189 u_right=202 projected_inside=[238, 239] nearest_depth=7.157 m masked=[238, 239] kept_behind=[]
+[debug] frame 215 stamp 23.500000000: box u_left=188 u_right=201 projected_inside=[238, 239] nearest_depth=7.106 m masked=[238, 239] kept_behind=[]
+[debug] frame 216 stamp 23.600000000: box u_left=187 u_right=200 projected_inside=[239] nearest_depth=7.055 m masked=[239] kept_behind=[]
+[debug] frame 217 stamp 23.700000000: box u_left=186 u_right=199 projected_inside=[239] nearest_depth=7.004 m masked=[239] kept_behind=[]
+[debug] frame 218 stamp 23.800000000: box u_left=185 u_right=199 projected_inside=[239] nearest_depth=6.952 m masked=[239] kept_behind=[]
+[debug] frame 219 stamp 23.900000000: box u_left=184 u_right=201 projected_inside=[238, 239] nearest_depth=6.787 m masked=[238, 239] kept_behind=[]
+[debug] frame 220 stamp 24.000000000: box u_left=183 u_right=202 projected_inside=[238, 239] nearest_depth=6.852 m masked=[238, 239] kept_behind=[]
+[debug] frame 221 stamp 24.100000000: box u_left=182 u_right=202 projected_inside=[238, 239, 240] nearest_depth=6.802 m masked=[238, 239, 240] kept_behind=[]
+[debug] frame 222 stamp 24.201000000: box u_left=181 u_right=202 projected_inside=[238, 239, 240] nearest_depth=6.752 m masked=[238, 239, 240] kept_behind=[]
+[debug] frame 223 stamp 24.300000000: box u_left=180 u_right=195 projected_inside=[239, 240] nearest_depth=6.703 m masked=[239, 240] kept_behind=[]
+[debug] frame 224 stamp 24.400000000: box u_left=179 u_right=196 projected_inside=[239, 240] nearest_depth=6.653 m masked=[239, 240] kept_behind=[]
+[debug] frame 225 stamp 24.500000000: box u_left=178 u_right=195 projected_inside=[239, 240] nearest_depth=6.602 m masked=[239, 240] kept_behind=[]
+[debug] frame 226 stamp 24.600000000: box u_left=177 u_right=194 projected_inside=[239, 240, 241] nearest_depth=6.551 m masked=[239, 240] kept_behind=[241]
+[debug] frame 227 stamp 24.700000000: box u_left=176 u_right=193 projected_inside=[239, 240, 241] nearest_depth=6.501 m masked=[239, 240] kept_behind=[241]
+[debug] frame 228 stamp 24.800000000: box u_left=174 u_right=192 projected_inside=[239, 240, 241] nearest_depth=6.335 m masked=[239, 240] kept_behind=[241]
+[debug] frame 229 stamp 24.900000000: box u_left=173 u_right=191 projected_inside=[239, 240, 241] nearest_depth=6.291 m masked=[239, 240] kept_behind=[241]
+[debug] frame 230 stamp 25.000000000: box u_left=172 u_right=190 projected_inside=[240, 241] nearest_depth=6.350 m masked=[240, 241] kept_behind=[]
+[debug] frame 231 stamp 25.100000000: box u_left=171 u_right=189 projected_inside=[240, 241] nearest_depth=6.300 m masked=[240, 241] kept_behind=[]
+[debug] frame 232 stamp 25.200000000: box u_left=170 u_right=191 projected_inside=[240, 241] nearest_depth=6.251 m masked=[240, 241] kept_behind=[]
+[debug] frame 233 stamp 25.300000000: box u_left=169 u_right=187 projected_inside=[240, 241] nearest_depth=6.200 m masked=[240, 241] kept_behind=[]
+[debug] frame 234 stamp 25.400000000: box u_left=168 u_right=186 projected_inside=[240, 241] nearest_depth=6.149 m masked=[240, 241] kept_behind=[]
+[debug] frame 235 stamp 25.500000000: box u_left=166 u_right=185 projected_inside=[240, 241, 242] nearest_depth=6.098 m masked=[240, 241] kept_behind=[242]
+[debug] frame 236 stamp 25.600000000: box u_left=165 u_right=184 projected_inside=[240, 241, 242] nearest_depth=5.935 m masked=[240, 241] kept_behind=[242]
+[debug] frame 237 stamp 25.700000000: box u_left=164 u_right=183 projected_inside=[240, 241] nearest_depth=5.886 m masked=[240, 241] kept_behind=[]
+[debug] frame 238 stamp 25.800000000: box u_left=163 u_right=182 projected_inside=[240, 241, 242] nearest_depth=5.855 m masked=[240, 241, 242] kept_behind=[]
+[debug] frame 239 stamp 25.900000000: box u_left=161 u_right=181 projected_inside=[241, 242] nearest_depth=5.898 m masked=[241, 242] kept_behind=[]
+[debug] frame 240 stamp 26.000000000: box u_left=160 u_right=180 projected_inside=[241] nearest_depth=5.849 m masked=[241] kept_behind=[]
+[debug] frame 241 stamp 26.100000000: box u_left=158 u_right=178 projected_inside=[241, 243] nearest_depth=5.799 m masked=[241] kept_behind=[243]
+[debug] frame 242 stamp 26.200000000: box u_left=157 u_right=177 projected_inside=[241, 243] nearest_depth=5.768 m masked=[241] kept_behind=[243]
+[debug] frame 243 stamp 26.300000000: box u_left=155 u_right=179 projected_inside=[241, 243] nearest_depth=5.718 m masked=[241] kept_behind=[243]
+[debug] frame 244 stamp 26.400000000: box u_left=154 u_right=177 projected_inside=[241, 242] nearest_depth=5.668 m masked=[241, 242] kept_behind=[]
+[debug] frame 245 stamp 26.500000000: box u_left=152 u_right=176 projected_inside=[241, 242] nearest_depth=5.618 m masked=[241, 242] kept_behind=[]
+[debug] frame 246 stamp 26.600000000: box u_left=151 u_right=177 projected_inside=[241, 242] nearest_depth=5.568 m masked=[241, 242] kept_behind=[]
+[debug] frame 247 stamp 26.700000000: box u_left=149 u_right=176 projected_inside=[241, 242] nearest_depth=5.519 m masked=[241, 242] kept_behind=[]
+[debug] frame 248 stamp 26.800000000: box u_left=148 u_right=174 projected_inside=[241, 242, 244] nearest_depth=5.468 m masked=[241, 242] kept_behind=[244]
+[debug] frame 249 stamp 26.900000000: box u_left=146 u_right=174 projected_inside=[241, 242, 244] nearest_depth=5.417 m masked=[241, 242] kept_behind=[244]
+[debug] frame 250 stamp 27.000000000: box u_left=145 u_right=172 projected_inside=[241, 242, 243] nearest_depth=5.251 m masked=[241, 242, 243] kept_behind=[]
+[debug] frame 251 stamp 27.100000000: box u_left=143 u_right=171 projected_inside=[241, 242, 243] nearest_depth=5.205 m masked=[241, 242, 243] kept_behind=[]
+[debug] frame 252 stamp 27.200000000: box u_left=141 u_right=170 projected_inside=[242, 243] nearest_depth=5.268 m masked=[242, 243] kept_behind=[]
+[debug] frame 253 stamp 27.300000000: box u_left=140 u_right=169 projected_inside=[242, 243] nearest_depth=5.217 m masked=[242, 243] kept_behind=[]
+[debug] frame 254 stamp 27.400000000: box u_left=137 u_right=167 projected_inside=[242, 243, 245] nearest_depth=5.166 m masked=[242, 243] kept_behind=[245]
+[debug] frame 255 stamp 27.501000000: box u_left=136 u_right=166 projected_inside=[242, 243] nearest_depth=5.122 m masked=[242, 243] kept_behind=[]
+[debug] frame 256 stamp 27.600000000: box u_left=134 u_right=165 projected_inside=[242, 243, 244] nearest_depth=4.948 m masked=[242, 243, 244] kept_behind=[]
+[debug] frame 257 stamp 27.700000000: box u_left=132 u_right=162 projected_inside=[242, 243, 244] nearest_depth=5.016 m masked=[242, 243, 244] kept_behind=[]
+[debug] frame 258 stamp 27.800000000: box u_left=130 u_right=161 projected_inside=[242, 243, 244] nearest_depth=4.965 m masked=[242, 243, 244] kept_behind=[]
+[debug] frame 259 stamp 27.900000000: box u_left=128 u_right=160 projected_inside=[243, 244] nearest_depth=4.916 m masked=[243, 244] kept_behind=[]
+[debug] frame 260 stamp 28.000000000: box u_left=126 u_right=159 projected_inside=[243, 244] nearest_depth=4.866 m masked=[243, 244] kept_behind=[]
+[debug] frame 261 stamp 28.100000000: box u_left=124 u_right=157 projected_inside=[243, 244, 245, 246] nearest_depth=4.697 m masked=[243, 244, 245] kept_behind=[246]
+[debug] frame 262 stamp 28.200000000: box u_left=122 u_right=156 projected_inside=[243, 244, 245, 246] nearest_depth=4.652 m masked=[243, 244, 245] kept_behind=[246]
+[debug] frame 263 stamp 28.300000000: box u_left=120 u_right=154 projected_inside=[243, 244, 245, 246] nearest_depth=4.713 m masked=[243, 244, 245] kept_behind=[246]
+[debug] frame 264 stamp 28.400000000: box u_left=118 u_right=152 projected_inside=[243, 244, 245, 246] nearest_depth=4.663 m masked=[243, 244, 245] kept_behind=[246]
+[debug] frame 265 stamp 28.500000000: box u_left=116 u_right=151 projected_inside=[243, 244, 245, 246, 247] nearest_depth=4.612 m masked=[243, 244, 245, 246] kept_behind=[247]
+[debug] frame 266 stamp 28.600000000: box u_left=113 u_right=149 projected_inside=[244, 245, 246, 247] nearest_depth=4.443 m masked=[244, 245, 246] kept_behind=[247]
+[debug] frame 267 stamp 28.700000000: box u_left=111 u_right=147 projected_inside=[244, 245, 246, 247] nearest_depth=4.512 m masked=[244, 245, 246] kept_behind=[247]
+[debug] frame 268 stamp 28.800000000: box u_left=109 u_right=145 projected_inside=[244, 245, 246, 247] nearest_depth=4.460 m masked=[244, 245, 246] kept_behind=[247]
+[debug] frame 269 stamp 28.900000000: box u_left=106 u_right=144 projected_inside=[244, 245, 246, 247, 248] nearest_depth=4.409 m masked=[244, 245, 246, 247] kept_behind=[248]
+[debug] frame 270 stamp 29.000000000: box u_left=104 u_right=142 projected_inside=[244, 245, 246, 247, 248] nearest_depth=4.241 m masked=[244, 245, 246, 247] kept_behind=[248]
+[debug] frame 271 stamp 29.100000000: box u_left=101 u_right=140 projected_inside=[245, 246, 247, 248] nearest_depth=4.198 m masked=[245, 246, 247] kept_behind=[248]
+[debug] frame 272 stamp 29.200000000: box u_left=99 u_right=138 projected_inside=[245, 246, 247, 248] nearest_depth=4.257 m masked=[245, 246, 247] kept_behind=[248]
+[debug] frame 273 stamp 29.300000000: box u_left=96 u_right=136 projected_inside=[245, 246, 247, 248, 249] nearest_depth=4.203 m masked=[245, 246, 247, 248] kept_behind=[249]
+[debug] frame 274 stamp 29.400000000: box u_left=94 u_right=134 projected_inside=[245, 246, 247, 248] nearest_depth=4.037 m masked=[245, 246, 247, 248] kept_behind=[]
+[debug] frame 275 stamp 29.500000000: box u_left=91 u_right=132 projected_inside=[245, 246, 247, 248, 249] nearest_depth=4.105 m masked=[245, 246, 247, 248] kept_behind=[249]
+[debug] frame 276 stamp 29.600000000: box u_left=88 u_right=130 projected_inside=[245, 246, 247, 248, 249] nearest_depth=4.051 m masked=[245, 246, 247, 248, 249] kept_behind=[]
+[debug] frame 277 stamp 29.700000000: box u_left=85 u_right=128 projected_inside=[246, 247, 248] nearest_depth=4.003 m masked=[246, 247, 248] kept_behind=[]
+[debug] frame 278 stamp 29.800000000: box u_left=82 u_right=125 projected_inside=[246, 247, 248, 250] nearest_depth=3.835 m masked=[246, 247, 248] kept_behind=[250]
+[debug] frame 279 stamp 29.900000000: box u_left=79 u_right=123 projected_inside=[246, 247, 248, 249] nearest_depth=3.920 m masked=[246, 247, 248, 249] kept_behind=[]
+[debug] frame 280 stamp 30.000000000: box u_left=76 u_right=121 projected_inside=[246, 247, 248, 249] nearest_depth=3.867 m masked=[246, 247, 248, 249] kept_behind=[]
+[debug] frame 281 stamp 30.100000000: box u_left=73 u_right=119 projected_inside=[247, 248, 249, 251] nearest_depth=3.700 m masked=[247, 248, 249] kept_behind=[251]
+[debug] frame 282 stamp 30.200000000: box u_left=70 u_right=116 projected_inside=[247, 248, 249, 250] nearest_depth=3.766 m masked=[247, 248, 249, 250] kept_behind=[]
+[debug] frame 283 stamp 30.300000000: box u_left=66 u_right=114 projected_inside=[247, 248, 249, 250] nearest_depth=3.712 m masked=[247, 248, 249, 250] kept_behind=[]
+[debug] frame 284 stamp 30.400000000: box u_left=63 u_right=111 projected_inside=[247, 248, 249, 250, 252] nearest_depth=3.546 m masked=[247, 248, 249, 250] kept_behind=[252]
+[debug] frame 285 stamp 30.500000000: box u_left=59 u_right=109 projected_inside=[247, 248, 249, 250, 251] nearest_depth=3.609 m masked=[247, 248, 249, 250, 251] kept_behind=[]
+[debug] frame 286 stamp 30.600000000: box u_left=56 u_right=106 projected_inside=[248, 249, 250, 251] nearest_depth=3.556 m masked=[248, 249, 250, 251] kept_behind=[]
+[debug] frame 287 stamp 30.701000000: box u_left=51 u_right=103 projected_inside=[248, 249, 250, 251, 253] nearest_depth=3.392 m masked=[248, 249, 250, 251] kept_behind=[253]
+[debug] frame 288 stamp 30.800000000: box u_left=47 u_right=100 projected_inside=[248, 249, 250, 251, 252] nearest_depth=3.451 m masked=[248, 249, 250, 251, 252] kept_behind=[]
+[debug] frame 289 stamp 30.900000000: box u_left=43 u_right=97 projected_inside=[248, 249, 250, 251, 252, 254] nearest_depth=3.400 m masked=[248, 249, 250, 251, 252] kept_behind=[254]
+[debug] frame 290 stamp 31.000000000: box u_left=38 u_right=94 projected_inside=[249, 250, 251, 252, 253] nearest_depth=3.247 m masked=[249, 250, 251, 252, 253] kept_behind=[]
+[debug] frame 291 stamp 31.100000000: box u_left=34 u_right=91 projected_inside=[249, 250, 251, 252, 253] nearest_depth=3.295 m masked=[249, 250, 251, 252, 253] kept_behind=[]
+[debug] frame 292 stamp 31.200000000: box u_left=30 u_right=88 projected_inside=[249, 250, 251, 252, 253] nearest_depth=3.133 m masked=[249, 250, 251, 252, 253] kept_behind=[]
+[debug] frame 293 stamp 31.300000000: box u_left=25 u_right=85 projected_inside=[249, 250, 251, 252, 253, 254, 255] nearest_depth=3.191 m masked=[249, 250, 251, 252, 253, 254] kept_behind=[255]
+
+Reading: with per-point projection, the 30 px^2 threshold meets all of Fix A's criteria:
+0 spurious contours, removal at 9-5 m 0% -> 63.2%, and 0 static points removed (vs 83 with angular
+sectors). Fix A failed only because of the sector parallax, which Fix B removes. Re-applying
+stash@{0} and committing it is left to the owner. It would need its own commit after a verification
+run with the threshold committed as the default (this run used an override).
+
+
+10. THE UNDER-2 M FOV LIMITATION (explicitly unchanged)
+-------------------------------------------------------
+In every run the <2 m bucket is 0% removed (baseline 0/1155, Fix A 0/1154, Fix B 0/1152,
+Fix B + 30 0/1154). The last SUV contour appears at d ~ 2.43-2.46 m (census "last SUV contour"; the
+blob is clipped at image x=0). Below that the SUV is outside the camera's 60 deg horizontal field of
+view while the 360 deg merged LiDAR still sees it (beside and behind the ego). No masking method
+driven by this camera can cover that region. It is a sensor-geometry limit, not a masking defect,
+and Fix B does not address it. Covering it would need another cue (for example tracking the obstacle
+after it leaves the image, or a wider-FOV camera).
+
+
+11. SHARED SCRIPTS, VERBATIM
+----------------------------
+--- effect_compare.py ---
+"""Side-by-side ghost-point effectiveness for several runs, same ground-truth rule as ghost_analysis.py:
+SUV return = finite /scan point with world |y-0.8|<=0.25 and |x-(9-s)|<=0.6 (ego laser at (-9,-0.8), yaw 0).
+removed = SUV return set to inf in /scan_filtered; collateral = non-SUV finite /scan point set to inf.
+Bands: floor(d) with d = SUV distance to camera (17.43 - s). Groups: 9-5 m = d in [5,10), 4-2 m = [2,5),
+under 2 m = d < 2 (includes passing/behind).  Usage: effect_compare.py label=run_dir [label=run_dir ...]"""
+import json, math, bisect, sys
+DMIN = -1.8  # common coverage: the baseline run was recorded until the SUV was at d ~ -1.8 m
+runs = [a.split('=', 1) for a in sys.argv[1:]]
+def account(R):
+    d = json.load(open(f'{R}/scan_pairs.json')); m = d['meta']['scan']; a0, da = m['angle_min'], m['angle_increment']
+    odom = [tuple(map(float, l.split())) for l in open(f'{R}/odom.txt') if len(l.split()) == 3]; ts = [o[0] for o in odom]
+    bands = {}
+    for st in sorted(set(d['scan']) & set(d['filt']), key=float):
+        o = odom[min(bisect.bisect_left(ts, float(st)), len(ts) - 1)]; s, dc = o[1], o[2]; xc = 9 - s
+        if dc < DMIN: continue
+        B = bands.setdefault(math.floor(dc) if dc >= 0 else -1, [0, 0, 0, 0])  # frames, suv, removed, collateral
+        B[0] += 1
+        for i, (r, rf) in enumerate(zip(d['scan'][st], d['filt'][st])):
+            if not math.isfinite(r): continue
+            a = a0 + i * da; x = -9 + r * math.cos(a); y = -0.8 + r * math.sin(a)
+            if abs(y - 0.8) <= 0.25 and abs(x - xc) <= 0.6:
+                B[1] += 1; B[2] += math.isinf(rf)
+            elif math.isinf(rf):
+                B[3] += 1
+    return bands
+res = {lab: account(R) for lab, R in runs}
+labs = [l for l, _ in runs]
+def cell(B):
+    return f"{B[2]:>4}/{B[1]:<4} {100 * B[2] / B[1]:5.1f}% c={B[3]:<3}" if B[1] else f"{'-':>9} {'':>6} c={B[3]:<3}"
+print("cell = removed/SUV_returns  removed%  c=collateral (non-SUV points wrongly set to inf)")
+print(f"{'band_m':>6} " + " | ".join(f"{l:^26}" for l in labs))
+allb = sorted({b for r in res.values() for b in r}, reverse=True)
+for b in allb:
+    print(f"{b:6d} " + " | ".join(f"{cell(res[l].get(b, [0, 0, 0, 0])):26}" for l in labs))
+groups = [("9-5 m", lambda b: 5 <= b <= 9), ("4-2 m", lambda b: 2 <= b <= 4), ("<2 m", lambda b: b < 2), (">=10 m", lambda b: b >= 10), ("ALL", lambda b: True)]
+print()
+for g, f in groups:
+    row = []
+    for l in labs:
+        tot = [0, 0, 0, 0]
+        for b, B in res[l].items():
+            if f(b): tot = [t + v for t, v in zip(tot, B)]
+        row.append(cell(tot))
+    print(f"{g:>6} " + " | ".join(f"{c:26}" for c in row))
+--- clean_run.sh (final version: LABEL TRIG [node args]; records until d <= -1.8 m) ---
+#!/bin/bash
+# Clean combined verification run: one filter node (started as its installed executable so the PID we
+# signal is the node itself), all post-warmup masks dumped, /scan and /scan_filtered recorded, and the
+# debug log switched on for 10 s once the SUV is within 6.3 m.
+LABEL=${1:-clean}
+TRIG=${2:-6.3}   # SUV distance (m) at which debug_log is switched on
+shift 2 2>/dev/null || shift $#
+# any remaining args are extra node --ros-args, e.g. -p min_contour_area:=30.0
+S=/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad
+R=$S/run_$LABEL; rm -rf $R; mkdir -p $R/dump
+EXE=~/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter
+source /opt/ros/humble/setup.bash && source ~/ros2_ws/install/setup.bash
+echo "[pre] leftover check:"; ps -eo pid,args | grep -E "cross_modal_scan_filter|odom_logger|scan_recorder|gz sim|ros2 launch" | grep -v -E "grep|shell-snapshots|clean_run" ; echo "  (exit=$? -> 1 means clean)"
+set -m
+ros2 launch robotverseny_bringup roboworks.launch.py ego_move:=false rviz:=false > $R/sim.log 2>&1 &
+LP=$!
+for i in $(seq 1 90); do pgrep -f '^gz sim server' >/dev/null && break; sleep 1; done
+python3 $S/odom_logger.py $R/odom.txt > $R/odom_logger.log 2>&1 &
+OP=$!
+$EXE --ros-args -p use_sim_time:=true -p dump_dir:=$R/dump -p dump_count:=600 -p debug_log:=false "$@" > $R/node.log 2>&1 &
+NP=$!
+python3 $S/scan_recorder.py $R/scan_pairs.json > $R/recorder.log 2>&1 &
+RP=$!
+for i in $(seq 1 80); do [ -s $R/odom.txt ] && break; sleep 0.25; done
+sleep 3
+echo "[check] filter process: $(ps -o pid=,args= -p $NP | cut -c1-110)"
+echo "\$ ros2 node list | grep cross_modal"; ros2 node list | grep cross_modal
+echo "\$ ros2 topic info /scan_filtered"; ros2 topic info /scan_filtered
+wait_d() { for i in $(seq 1 600); do d=$(tail -1 $R/odom.txt 2>/dev/null | awk '{print $3}'); [ -n "$d" ] && awk -v d=$d -v t=$1 'BEGIN{exit !(d<=t)}' && return; sleep 0.25; done; }
+wait_d $TRIG
+echo "\$ ros2 param set /cross_modal_scan_filter debug_log true    (SUV odom $(tail -1 $R/odom.txt))"
+ros2 param set /cross_modal_scan_filter debug_log true
+sleep 10
+echo "\$ ros2 param set /cross_modal_scan_filter debug_log false   (SUV odom $(tail -1 $R/odom.txt))"
+ros2 param set /cross_modal_scan_filter debug_log false
+sleep 1
+echo "[rates after the debug window, SUV odom $(tail -1 $R/odom.txt)]"
+for t in /scan /scan_filtered; do (PYTHONUNBUFFERED=1 timeout -s INT 6 ros2 topic hz $t > $R/hz.txt 2>&1) || true; echo "\$ ros2 topic hz $t (6 s): $(grep 'average rate' $R/hz.txt | tail -1)"; done
+# keep recording until the SUV has passed the camera, like the baseline run (ended at d ~ -1.8 m)
+wait_d -1.8
+echo "[stop recording at SUV odom $(tail -1 $R/odom.txt)]"
+kill -INT $RP; wait $RP; cat $R/recorder.log
+kill -INT -- -$NP; kill -INT -- -$OP; sleep 3
+kill -INT $LP; for i in $(seq 1 25); do kill -0 $LP 2>/dev/null || break; sleep 1; done; sleep 2
+echo "masks dumped: $(ls $R/dump/*_mask.png | wc -l)"
+echo '$ ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "grep|shell-snapshots"'
+ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "grep|shell-snapshots|clean_run"; echo "(exit=$? -> 1 means none)"
+echo '$ ps -eo pid,args | grep -E "cross_modal_scan_filter|odom_logger|scan_recorder|ros2 run" | grep -v -E "grep|shell-snapshots"'
+ps -eo pid,args | grep -E "cross_modal_scan_filter|odom_logger|scan_recorder|ros2 run" | grep -v -E "grep|shell-snapshots|clean_run"; echo "(exit=$? -> 1 means none)"
+
+
+12. FINAL CLEANUP CHECK (after all sim runs), raw
+--------------------------------------------------
+$ date
+2026-09-16 21:41:32 CEST
+$ ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "grep|shell-snapshots"
+(exit=1 -> 1 means no gz sim process)
+$ pgrep -a -f cross_modal_scan_filter | grep -v shell-snapshots   (tool-shell self-match filtered)
+(exit=1 -> 1 means zero filter processes)
+
+
+13. OBSERVATIONS THAT DON'T FIT THE PLAN
+----------------------------------------
+1. Fix A's failure is specific to angular-sector masking; with Fix B the same threshold is clean
+   (section 9). The committed default is still 500, which leaves 9-5 m unmasked until the owner decides.
+2. Box-edge leakage remains: MOG2 boxes at long range cover only part of the SUV, and an SUV return
+   just outside a box edge is kept (e.g. 3.98 m frame). A small u margin could help, but it isn't in
+   the spec and wasn't tried.
+3. The 2 m bucket stays low (18.8%) even with Fix B: the SUV is partly clipped at the image edge from
+   ~3 m and leaves the image at ~2.4 m.
+4. The ground-truth rule counts only SUV returns near the odometry centre, and the SUV box is
+   generous (0.6 m along the road). Returns from the SUV's far side, if any, count as SUV.
+5. The debug parameter toggle lags ~3 s of sim time (note 6).
+6. Rate measurements are sequential 6 s windows, so /scan_filtered can read slightly above or below
+   /scan. Recorder stamp counts matched in every run (scan = filt = common).
