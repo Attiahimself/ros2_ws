@@ -1,0 +1,1165 @@
+CAMERA FRAME TF CHECK: is "roboworks/camera_link/my_rgbd_camera" in the TF tree?
+====================================================================================
+Project : Cross-Modal Dynamic Point Masking for Robust 2D SLAM (thesis simulation)
+Date    : 2026-09-16 (sim started 15:52:51 local time)
+Run by  : Claude Code (claude-opus-5), at the project owner's request
+Platform: Ubuntu 22.04.5 LTS, ROS 2 Humble, Gazebo Sim 8.15.0 (Harmonic),
+          ros-humble-ros-gzharmonic 0.244.12-3jammy
+Launch  : ros2 launch robotverseny_bringup roboworks.launch.py ego_move:=false
+
+ANSWERS (evidence and reasoning below)
+--------------------------------------
+Q1. Does "roboworks/camera_link/my_rgbd_camera" exist in the TF tree, spelled exactly?
+    NO.
+    - It is not among the 41 frames view_frames recorded (STEP 4, STEP 5).
+    - No frame name contains "my_rgbd_camera" at all.
+    - tf2_echo repeatedly reports: Invalid frame ID "roboworks/camera_link/my_rgbd_camera"
+      passed to canTransform argument source_frame - frame does not exist (STEP 6).
+    - Two similar names DO exist, and neither is an exact match:
+      "camera_link" (parent base_link) and "roboworks/camera_link" (parent roboworks).
+
+Q2. Which sensors have a <gz_frame_id>?
+    HAVE ONE : gpu_lidar_front, gpu_lidar_rear, gpu_lidar_left, gpu_lidar_right
+    NONE     : my_rgbd_camera, imu_sensor
+    Live check (STEP 7): each LiDAR header carries a frame that exists in TF
+    (lidar_link_front/rear/left/right). The camera header carries the missing
+    scoped default name. The IMU publishes no messages at all (no Gazebo-side
+    publisher; see STEP 8), so its frame can't be observed today. The missing
+    tag affects the camera and the IMU, not the LiDARs.
+
+Q3. Does this affect the cross_modal_scan_filter design or any running node?
+    - Correction to the premise: cross_modal_scan_filter does NOT exist in the
+      codebase yet (grep exit=1, STEP 10). "Hardcoded camera-to-base_link
+      offsets" is the planned v1 design from validation_log_2026-09-01.md §4,
+      not code. No filter code is affected, because there isn't any.
+    - The planned design (fixed offsets, no TF lookup on the camera frame) is
+      NOT affected by the missing frame. The planned values also match two live
+      TF sources exactly: base_link -> camera_link = [0.570, 0.000, 0.070] with
+      identity rotation, and the same values between Gazebo's
+      roboworks/base_link and roboworks/camera_link (STEP 6, controls 1 and 2).
+      Caveats in the ANALYSIS section.
+    - No running node depends on the camera frame. SLAM Toolbox,
+      robot_state_publisher, path_and_steering, scan_merger, slam_supervisor
+      and the RViz config reference only frames that exist, and nothing
+      currently subscribes to /image_raw or /camera_info. Full reasoning per
+      node in the ANALYSIS section.
+    - Something else this check exposed, which the missing camera frame
+      didn't cause: TF is split into TWO unconnected trees (roots "map" and
+      "roboworks"), and the "roboworks" tree is published at ~1000 Hz.
+      See OBSERVATIONS 1.
+
+Shell paths used below:
+  S = /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad
+  Every ROS command ran after:
+    source /opt/ros/humble/setup.bash && source ~/ros2_ws/install/setup.bash
+
+
+====================================================================================
+STEP 1. Check for leftover Gazebo from an earlier session
+====================================================================================
+$ pgrep -a -f "gz sim"
+13928 /bin/bash -c source /home/attiahimself/.claude/shell-snapshots/snapshot-bash-1789562663275-wo9y57.sh 2>/dev/null || true && shopt -u extglob 2>/dev/null || true && { \builtin unalias -- 'unsetenv'; \builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval 'echo '"'"'$ pgrep -a -f "gz sim"'"'"'; pgrep -a -f "gz sim"; echo "exit=$?"' < /dev/null && pwd -P >| /tmp/claude-f946-cwd
+exit=0
+
+The only match, PID 13928, is the bash shell running this pgrep: its own
+command line contains the string "gz sim", and `pgrep -f` matches full
+command lines. No Gazebo process was running, so nothing was killed.
+
+
+====================================================================================
+STEP 2. Launch the sim fresh (background)
+====================================================================================
+$ ros2 launch robotverseny_bringup roboworks.launch.py ego_move:=false > $S/sim_launch3.log 2>&1
+
+Startup and shutdown lines from that log:
+$ grep -E "process started|process has died|rviz2-8\] " sim_launch3.log
+[INFO] [ruby $(which gz) sim-1]: process started with pid [13950]
+[INFO] [parameter_bridge-2]: process started with pid [13952]
+[INFO] [robot_state_publisher-3]: process started with pid [13955]
+[INFO] [static_transform_publisher-4]: process started with pid [13957]
+[INFO] [scan_merger-5]: process started with pid [13960]
+[INFO] [path_and_steering-6]: process started with pid [14156]
+[INFO] [crossing_vehicle_driver-7]: process started with pid [14158]
+[INFO] [rviz2-8]: process started with pid [14183]
+[rviz2-8] /opt/ros/humble/lib/rviz2/rviz2: symbol lookup error: /snap/core20/current/lib/x86_64-linux-gnu/libpthread.so.0: undefined symbol: __libc_pthread_init, version GLIBC_PRIVATE
+[ERROR] [rviz2-8]: process has died [pid 14183, exit code 127, cmd '/opt/ros/humble/lib/rviz2/rviz2 -d /home/attiahimself/ros2_ws/install/robotverseny_bringup/share/robotverseny_bringup/config/robotverseny.rviz --ros-args --params-file /tmp/launch_params_g0x2ea0_'].
+[ERROR] [crossing_vehicle_driver-7]: process has died [pid 14158, exit code -2, cmd '/home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/crossing_vehicle_driver --ros-args'].
+[ERROR] [scan_merger-5]: process has died [pid 13960, exit code -2, cmd '/home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/scan_merger --ros-args --params-file /tmp/launch_params_tvjto_tx'].
+[ERROR] [ruby $(which gz) sim-1]: process has died [pid 13950, exit code -15, cmd 'ruby $(which gz) sim  -r -v 1 /home/attiahimself/ros2_ws/install/robotverseny_gazebo/share/robotverseny_gazebo/worlds/two_way_road_world.sdf --force-version 8'].
+
+(The rviz2 crash happened at startup. The last three "process has died"
+lines come from the shutdown in STEP 11.)
+IMPORTANT: RViz was NOT running during this check, so every RViz conclusion
+in this report comes from its config file plus how the display plugins
+behave, not from watching a live RViz.
+
+
+====================================================================================
+STEP 3. SDF grep: every sensor's frame_id tag (step 4 of the request)
+====================================================================================
+Working directory: ~/ros2_ws/src/robotverseny_gazebo24
+
+$ grep -n -E "<sensor |frame_id|</sensor>" robotverseny_description/models/roboworks/model.sdf
+322:        <sensor name="my_rgbd_camera" type="rgbd_camera">
+343:        </sensor>
+381:        <sensor name='gpu_lidar_front' type='gpu_lidar'>
+384:          <gz_frame_id>lidar_link_front</gz_frame_id>
+399:        </sensor>
+423:        <sensor name='gpu_lidar_rear' type='gpu_lidar'>
+426:          <gz_frame_id>lidar_link_rear</gz_frame_id>
+441:        </sensor>
+465:        <sensor name='gpu_lidar_left' type='gpu_lidar'>
+468:          <gz_frame_id>lidar_link_left</gz_frame_id>
+483:        </sensor>
+507:        <sensor name='gpu_lidar_right' type='gpu_lidar'>
+510:          <gz_frame_id>lidar_link_right</gz_frame_id>
+525:        </sensor>
+530:        <sensor name="imu_sensor" type="imu">
+543:            </sensor>
+
+$ awk (sensor -> frame_id tag table) robotverseny_description/models/roboworks/model.sdf
+  [actual command:
+   awk '/<sensor /{match($0,/name=.[^"'"'"']*/); name=substr($0,RSTART+6,RLENGTH-6); start=NR; tag="(none)"} /frame_id>/{if(start){t=$0; gsub(/^[ \t]+/,"",t); tag=t" (line "NR")"}} /<\/sensor>/{if(start){printf "%-18s lines %d-%d  %s\n", name, start, NR, tag; start=0}}' robotverseny_description/models/roboworks/model.sdf ]
+my_rgbd_camera     lines 322-343  (none)
+gpu_lidar_front    lines 381-399  <gz_frame_id>lidar_link_front</gz_frame_id> (line 384)
+gpu_lidar_rear     lines 423-441  <gz_frame_id>lidar_link_rear</gz_frame_id> (line 426)
+gpu_lidar_left     lines 465-483  <gz_frame_id>lidar_link_left</gz_frame_id> (line 468)
+gpu_lidar_right    lines 507-525  <gz_frame_id>lidar_link_right</gz_frame_id> (line 510)
+imu_sensor         lines 530-543  (none)
+
+Sensor-by-sensor:
+  my_rgbd_camera   (rgbd_camera, lines 322-343) : NO <gz_frame_id>
+  gpu_lidar_front  (gpu_lidar,   lines 381-399) : <gz_frame_id>lidar_link_front</gz_frame_id>
+  gpu_lidar_rear   (gpu_lidar,   lines 423-441) : <gz_frame_id>lidar_link_rear</gz_frame_id>
+  gpu_lidar_left   (gpu_lidar,   lines 465-483) : <gz_frame_id>lidar_link_left</gz_frame_id>
+  gpu_lidar_right  (gpu_lidar,   lines 507-525) : <gz_frame_id>lidar_link_right</gz_frame_id>
+  imu_sensor       (imu,         lines 530-543) : NO <gz_frame_id>
+(The grep pattern "frame_id" also covers the old <ignition_frame_id> spelling.
+There are no other frame_id tags in the file.)
+
+$ grep -n -i -E "PosePublisher|pose-publisher|publish_link_pose|publish_nested|publish_sensor_pose|publish_collision|publish_visual|use_pose_vector|static_publisher|static_update" robotverseny_description/models/roboworks/model.sdf
+(no output: the model file has no pose publisher plugin; it lives in the world file, below)
+
+$ grep -n -E "<plugin|frame|tf_topic|odom_topic|<topic>" robotverseny_description/models/roboworks/model.sdf
+348:      <!-- Central TF-only frame for the merged 360 deg /scan published by scan_merger -->
+383:          <topic>scan_front</topic>
+384:          <gz_frame_id>lidar_link_front</gz_frame_id>
+425:          <topic>scan_rear</topic>
+426:          <gz_frame_id>lidar_link_rear</gz_frame_id>
+467:          <topic>scan_left</topic>
+468:          <gz_frame_id>lidar_link_left</gz_frame_id>
+509:          <topic>scan_right</topic>
+510:          <gz_frame_id>lidar_link_right</gz_frame_id>
+533:              <topic>/mobile_base/sensors/imu_data</topic> <!-- ROS topic for the IMU data -->
+556:      <joint name='lidar_frame_joint' type='fixed'>
+617:          <use_parent_model_frame>1</use_parent_model_frame>
+683:      <plugin
+698:        <topic>roboworks/cmd_vel</topic>
+
+$ grep -n -E "<plugin|frame|tf_topic|odom_topic|<topic>" robotverseny_gazebo/worlds/two_way_road_world.sdf
+6:    <plugin filename="ignition-gazebo-physics-system"
+8:    <plugin filename="ignition-gazebo-sensors-system"
+12:    <plugin filename="ignition-gazebo-scene-broadcaster-system"
+14:    <plugin filename="ignition-gazebo-user-commands-system"
+16:    <plugin filename="BasicSystem"
+18:    <plugin filename="FullSystem"
+193:      <plugin filename="ignition-gazebo-joint-state-publisher-system"
+196:      <plugin filename="ignition-gazebo-pose-publisher-system"
+204:      <plugin filename="ignition-gazebo-odometry-publisher-system"
+206:        <odom_frame>odom_combined</odom_frame>
+207:        <robot_base_frame>base_link</robot_base_frame>
+
+$ grep -n -B2 -A3 -E "\"/tf\"|\"/tf_static\"" robotverseny_bringup/config/robotverseny_bridge.yaml
+  [actual command used -B1: grep -n -B1 -A3 -E '"/tf"|"/tf_static"' robotverseny_bringup/config/robotverseny_bridge.yaml]
+46-  direction: GZ_TO_ROS
+47:- ros_topic_name: "/tf"
+48-  gz_topic_name: "/model/roboworks/pose"
+49-  ros_type_name: "tf2_msgs/msg/TFMessage"
+50-  gz_type_name: "gz.msgs.Pose_V"
+51-  direction: GZ_TO_ROS
+52:- ros_topic_name: "/tf_static"
+53-  gz_topic_name: "/model/roboworks/pose_static"
+54-  ros_type_name: "tf2_msgs/msg/TFMessage"
+55-  gz_type_name: "gz.msgs.Pose_V"
+
+$ sed -n 186,215p robotverseny_gazebo/worlds/two_way_road_world.sdf
+    <model name="roboworks">
+      <self_collide>true</self_collide>
+      <pose>-9.0 -0.8 0.0625 0 0 0</pose>
+      <include merge="true">
+        <uri>package://robotverseny_description/models/roboworks</uri>
+      </include>
+
+      <plugin filename="ignition-gazebo-joint-state-publisher-system"
+              name="ignition::gazebo::systems::JointStatePublisher"/>
+
+      <plugin filename="ignition-gazebo-pose-publisher-system"
+              name="ignition::gazebo::systems::PosePublisher">
+        <publish_link_pose>true</publish_link_pose>
+        <use_pose_vector_msg>true</use_pose_vector_msg>
+        <static_publisher>true</static_publisher>
+        <static_update_frequency>1</static_update_frequency>
+      </plugin>
+
+      <plugin filename="ignition-gazebo-odometry-publisher-system"
+              name="ignition::gazebo::systems::OdometryPublisher">
+        <odom_frame>odom_combined</odom_frame>
+        <robot_base_frame>base_link</robot_base_frame>
+      </plugin>
+    </model>
+
+  </world>
+</sdf>
+
+$ sed -n 552,562p robotverseny_description/models/roboworks/model.sdf
+        <parent>base_link</parent>
+        <child>camera_link</child>
+      </joint>
+
+      <joint name='lidar_frame_joint' type='fixed'>
+        <parent>base_link</parent>
+        <child>laser</child>
+      </joint>
+
+      <joint name='base_link_joint' type='fixed'>
+        <parent>base_link</parent>
+
+What STEP 3 shows:
+- The PosePublisher sets <publish_link_pose>true and does not set
+  <publish_sensor_pose>. So Gazebo publishes link poses but no sensor poses,
+  and no "<link>/<sensor>" frame such as the camera's is ever published.
+  (The source doesn't state the default of publish_sensor_pose; I'm inferring
+  "off" from the live frame list in STEP 4, which contains no sensor frames.)
+- The PosePublisher has no <update_frequency>. The live rate is about 1000 Hz
+  (STEP 4).
+
+
+====================================================================================
+STEP 4. view_frames (step 1 of the request)
+====================================================================================
+Working directory: $S/tf
+
+$ ros2 pkg executables tf2_tools
+tf2_tools view_frames
+
+$ ros2 run tf2_tools view_frames
+[INFO] [1789566805.955321872] [view_frames]: Listening to tf data for 5.0 seconds...
+[INFO] [1789566810.956071090] [view_frames]: Generating graph in frames.pdf file...
+[INFO] [1789566810.958403013] [view_frames]: Result:tf2_msgs.srv.FrameGraph_Response(frame_yaml="roboworks/front_right_wheel_steering_link: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 1000.201\n  most_recent_transform: 35.427000\n  oldest_transform: 30.441000\n  buffer_length: 4.986\nroboworks/rear_left_wheel: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 1000.201\n  most_recent_transform: 35.427000\n  oldest_transform: 30.441000\n  buffer_length: 4.986\nroboworks/front_left_wheel: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 1000.201\n  most_recent_transform: 35.427000\n  oldest_transform: 30.441000\n  buffer_length: 4.986\nroboworks/front_right_wheel: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 1000.201\n  most_recent_transform: 35.427000\n  oldest_transform: 30.441000\n  buffer_length: 4.986\nroboworks/rear_right_wheel: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 1000.201\n  most_recent_transform: 35.427000\n  oldest_transform: 30.441000\n  buffer_length: 4.986\nroboworks/front_left_wheel_steering_link: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 1000.201\n  most_recent_transform: 35.427000\n  oldest_transform: 30.441000\n  buffer_length: 4.986\nodom_combined: \n  parent: 'map'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nchassis: \n  parent: 'base_link'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nbase_link: \n  parent: 'odom_combined'\n  broadcaster: 'default_authority'\n  rate: 50.202\n  most_recent_transform: 35.420000\n  oldest_transform: 30.460000\n  buffer_length: 4.960\ncamera_link: \n  parent: 'base_link'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nfront_left_tire: \n  parent: 'front_left_wheel'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nfront_left_wheel: \n  parent: 'front_left_wheel_steering_link'\n  broadcaster: 'default_authority'\n  rate: 20.202\n  most_recent_transform: 35.400000\n  oldest_transform: 30.450000\n  buffer_length: 4.950\nfront_right_tire: \n  parent: 'front_right_wheel'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nfront_right_wheel: \n  parent: 'front_right_wheel_steering_link'\n  broadcaster: 'default_authority'\n  rate: 20.202\n  most_recent_transform: 35.400000\n  oldest_transform: 30.450000\n  buffer_length: 4.950\nimu_link: \n  parent: 'base_link'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nlaser: \n  parent: 'base_link'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nlidar_link_front: \n  parent: 'base_link'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nlidar_link_left: \n  parent: 'base_link'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nlidar_link_rear: \n  parent: 'base_link'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nlidar_link_right: \n  parent: 'base_link'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nrear_left_tire: \n  parent: 'rear_left_wheel'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nrear_left_wheel: \n  parent: 'base_link'\n  broadcaster: 'default_authority'\n  rate: 20.202\n  most_recent_transform: 35.400000\n  oldest_transform: 30.450000\n  buffer_length: 4.950\nrear_right_tire: \n  parent: 'rear_right_wheel'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nrear_right_wheel: \n  parent: 'base_link'\n  broadcaster: 'default_authority'\n  rate: 20.202\n  most_recent_transform: 35.400000\n  oldest_transform: 30.450000\n  buffer_length: 4.950\nroboworks/imu_link: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nroboworks/lidar_link_left: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nroboworks/lidar_link_rear: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nroboworks/lidar_link_front: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nroboworks/base_link: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nroboworks/laser: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nroboworks/chassis: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nroboworks/lidar_link_right: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nroboworks/rear_left_tire: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nroboworks/front_left_tire: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nroboworks/rear_right_tire: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nroboworks/front_right_tire: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nroboworks/camera_link: \n  parent: 'roboworks'\n  broadcaster: 'default_authority'\n  rate: 10000.000\n  most_recent_transform: 0.000000\n  oldest_transform: 0.000000\n  buffer_length: 0.000\nfront_left_wheel_steering_link: \n  parent: 'base_link'\n  broadcaster: 'default_authority'\n  rate: 20.202\n  most_recent_transform: 35.400000\n  oldest_transform: 30.450000\n  buffer_length: 4.950\nfront_right_wheel_steering_link: \n  parent: 'base_link'\n  broadcaster: 'default_authority'\n  rate: 20.202\n  most_recent_transform: 35.400000\n  oldest_transform: 30.450000\n  buffer_length: 4.950\n")
+exit=0
+
+$ ls -1
+frames_2026-09-16_15.53.30.gv
+frames_2026-09-16_15.53.30.pdf
+
+$ cat frames_2026-09-16_15.53.30.gv
+digraph G {
+"roboworks" -> "roboworks/front_right_wheel_steering_link"[label=" Broadcaster: default_authority\nAverage rate: 1000.201\nBuffer length: 4.986\nMost recent transform: 35.427\nOldest transform: 30.441\n"];
+"roboworks" -> "roboworks/rear_left_wheel"[label=" Broadcaster: default_authority\nAverage rate: 1000.201\nBuffer length: 4.986\nMost recent transform: 35.427\nOldest transform: 30.441\n"];
+"roboworks" -> "roboworks/front_left_wheel"[label=" Broadcaster: default_authority\nAverage rate: 1000.201\nBuffer length: 4.986\nMost recent transform: 35.427\nOldest transform: 30.441\n"];
+"roboworks" -> "roboworks/front_right_wheel"[label=" Broadcaster: default_authority\nAverage rate: 1000.201\nBuffer length: 4.986\nMost recent transform: 35.427\nOldest transform: 30.441\n"];
+"roboworks" -> "roboworks/rear_right_wheel"[label=" Broadcaster: default_authority\nAverage rate: 1000.201\nBuffer length: 4.986\nMost recent transform: 35.427\nOldest transform: 30.441\n"];
+"roboworks" -> "roboworks/front_left_wheel_steering_link"[label=" Broadcaster: default_authority\nAverage rate: 1000.201\nBuffer length: 4.986\nMost recent transform: 35.427\nOldest transform: 30.441\n"];
+"map" -> "odom_combined"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"base_link" -> "chassis"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"odom_combined" -> "base_link"[label=" Broadcaster: default_authority\nAverage rate: 50.202\nBuffer length: 4.96\nMost recent transform: 35.42\nOldest transform: 30.46\n"];
+"base_link" -> "camera_link"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"front_left_wheel" -> "front_left_tire"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"front_left_wheel_steering_link" -> "front_left_wheel"[label=" Broadcaster: default_authority\nAverage rate: 20.202\nBuffer length: 4.95\nMost recent transform: 35.4\nOldest transform: 30.45\n"];
+"front_right_wheel" -> "front_right_tire"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"front_right_wheel_steering_link" -> "front_right_wheel"[label=" Broadcaster: default_authority\nAverage rate: 20.202\nBuffer length: 4.95\nMost recent transform: 35.4\nOldest transform: 30.45\n"];
+"base_link" -> "imu_link"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"base_link" -> "laser"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"base_link" -> "lidar_link_front"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"base_link" -> "lidar_link_left"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"base_link" -> "lidar_link_rear"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"base_link" -> "lidar_link_right"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"rear_left_wheel" -> "rear_left_tire"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"base_link" -> "rear_left_wheel"[label=" Broadcaster: default_authority\nAverage rate: 20.202\nBuffer length: 4.95\nMost recent transform: 35.4\nOldest transform: 30.45\n"];
+"rear_right_wheel" -> "rear_right_tire"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"base_link" -> "rear_right_wheel"[label=" Broadcaster: default_authority\nAverage rate: 20.202\nBuffer length: 4.95\nMost recent transform: 35.4\nOldest transform: 30.45\n"];
+"roboworks" -> "roboworks/imu_link"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"roboworks" -> "roboworks/lidar_link_left"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"roboworks" -> "roboworks/lidar_link_rear"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"roboworks" -> "roboworks/lidar_link_front"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"roboworks" -> "roboworks/base_link"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"roboworks" -> "roboworks/laser"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"roboworks" -> "roboworks/chassis"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"roboworks" -> "roboworks/lidar_link_right"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"roboworks" -> "roboworks/rear_left_tire"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"roboworks" -> "roboworks/front_left_tire"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"roboworks" -> "roboworks/rear_right_tire"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"roboworks" -> "roboworks/front_right_tire"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"roboworks" -> "roboworks/camera_link"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"base_link" -> "front_left_wheel_steering_link"[label=" Broadcaster: default_authority\nAverage rate: 20.202\nBuffer length: 4.95\nMost recent transform: 35.4\nOldest transform: 30.45\n"];
+"base_link" -> "front_right_wheel_steering_link"[label=" Broadcaster: default_authority\nAverage rate: 20.202\nBuffer length: 4.95\nMost recent transform: 35.4\nOldest transform: 30.45\n"];
+edge [style=invis];
+ subgraph cluster_legend { style=bold; color=black; label ="view_frames Result";
+"Recorded at time: 1789566810.976385"[ shape=plaintext ] ;
+}->"roboworks";
+}
+
+How to read it: "rate: 10000.000 / most_recent_transform: 0.000000" is how
+view_frames reports static transforms (from /tf_static). Every broadcaster
+shows as 'default_authority', so the tool can't say which node published
+which edge; STEP 7 and STEP 9 attribute the two trees instead.
+
+
+====================================================================================
+STEP 5. Exact frame list and exact-match check
+====================================================================================
+Script $S/tf/frames_list.py, verbatim:
+----------------------------------------------------------------
+import re, sys
+edges = re.findall(r'^"([^"]+)" -> "([^"]+)"\[', open(sys.argv[1]).read(), re.M)
+parents = {c: p for p, c in edges}
+frames = sorted({f for e in edges for f in e})
+print(f"edges: {len(edges)}   unique frames: {len(frames)}")
+for f in frames:
+    print(f"  {f!r:50} parent={parents.get(f, '(none: ROOT)')}")
+target = "roboworks/camera_link/my_rgbd_camera"
+print()
+print(f"exact match for {target!r}: {target in frames}")
+print("frames containing 'camera':", [f for f in frames if 'camera' in f])
+print("frames containing 'my_rgbd_camera':", [f for f in frames if 'my_rgbd_camera' in f])
+def root(f):
+    while f in parents: f = parents[f]
+    return f
+trees = {}
+for f in frames: trees.setdefault(root(f), []).append(f)
+print()
+for r, fs in trees.items(): print(f"tree rooted at {r!r}: {len(fs)} frames")
+----------------------------------------------------------------
+
+$ python3 frames_list.py frames_2026-09-16_15.53.30.gv
+edges: 39   unique frames: 41
+  'base_link'                                        parent=odom_combined
+  'camera_link'                                      parent=base_link
+  'chassis'                                          parent=base_link
+  'front_left_tire'                                  parent=front_left_wheel
+  'front_left_wheel'                                 parent=front_left_wheel_steering_link
+  'front_left_wheel_steering_link'                   parent=base_link
+  'front_right_tire'                                 parent=front_right_wheel
+  'front_right_wheel'                                parent=front_right_wheel_steering_link
+  'front_right_wheel_steering_link'                  parent=base_link
+  'imu_link'                                         parent=base_link
+  'laser'                                            parent=base_link
+  'lidar_link_front'                                 parent=base_link
+  'lidar_link_left'                                  parent=base_link
+  'lidar_link_rear'                                  parent=base_link
+  'lidar_link_right'                                 parent=base_link
+  'map'                                              parent=(none: ROOT)
+  'odom_combined'                                    parent=map
+  'rear_left_tire'                                   parent=rear_left_wheel
+  'rear_left_wheel'                                  parent=base_link
+  'rear_right_tire'                                  parent=rear_right_wheel
+  'rear_right_wheel'                                 parent=base_link
+  'roboworks'                                        parent=(none: ROOT)
+  'roboworks/base_link'                              parent=roboworks
+  'roboworks/camera_link'                            parent=roboworks
+  'roboworks/chassis'                                parent=roboworks
+  'roboworks/front_left_tire'                        parent=roboworks
+  'roboworks/front_left_wheel'                       parent=roboworks
+  'roboworks/front_left_wheel_steering_link'         parent=roboworks
+  'roboworks/front_right_tire'                       parent=roboworks
+  'roboworks/front_right_wheel'                      parent=roboworks
+  'roboworks/front_right_wheel_steering_link'        parent=roboworks
+  'roboworks/imu_link'                               parent=roboworks
+  'roboworks/laser'                                  parent=roboworks
+  'roboworks/lidar_link_front'                       parent=roboworks
+  'roboworks/lidar_link_left'                        parent=roboworks
+  'roboworks/lidar_link_rear'                        parent=roboworks
+  'roboworks/lidar_link_right'                       parent=roboworks
+  'roboworks/rear_left_tire'                         parent=roboworks
+  'roboworks/rear_left_wheel'                        parent=roboworks
+  'roboworks/rear_right_tire'                        parent=roboworks
+  'roboworks/rear_right_wheel'                       parent=roboworks
+
+exact match for 'roboworks/camera_link/my_rgbd_camera': False
+frames containing 'camera': ['camera_link', 'roboworks/camera_link']
+frames containing 'my_rgbd_camera': []
+
+tree rooted at 'map': 21 frames
+tree rooted at 'roboworks': 20 frames
+
+EXACT FRAME LIST (41 frames, verbatim, sorted):
+  base_link
+  camera_link
+  chassis
+  front_left_tire
+  front_left_wheel
+  front_left_wheel_steering_link
+  front_right_tire
+  front_right_wheel
+  front_right_wheel_steering_link
+  imu_link
+  laser
+  lidar_link_front
+  lidar_link_left
+  lidar_link_rear
+  lidar_link_right
+  map
+  odom_combined
+  rear_left_tire
+  rear_left_wheel
+  rear_right_tire
+  rear_right_wheel
+  roboworks
+  roboworks/base_link
+  roboworks/camera_link
+  roboworks/chassis
+  roboworks/front_left_tire
+  roboworks/front_left_wheel
+  roboworks/front_left_wheel_steering_link
+  roboworks/front_right_tire
+  roboworks/front_right_wheel
+  roboworks/front_right_wheel_steering_link
+  roboworks/imu_link
+  roboworks/laser
+  roboworks/lidar_link_front
+  roboworks/lidar_link_left
+  roboworks/lidar_link_rear
+  roboworks/lidar_link_right
+  roboworks/rear_left_tire
+  roboworks/rear_left_wheel
+  roboworks/rear_right_tire
+  roboworks/rear_right_wheel
+
+Is "roboworks/camera_link/my_rgbd_camera" present, spelled exactly?  NO.
+
+
+====================================================================================
+STEP 6. tf2_echo: requested lookup plus three controls (step 3 of the request)
+====================================================================================
+Each ran for ~5 s and was stopped with SIGINT. Exact command, per run:
+  timeout -s INT 5 stdbuf -oL -eL ros2 run tf2_ros tf2_echo <target> <source> > $S/tf/echo_out.txt 2>&1
+(exit=124 is `timeout`'s exit code after its deadline; it's the same for all four runs.)
+
+HOW TO READ THE FIRST LINE OF EACH RUN: tf2_echo starts with an empty TF
+buffer. Its very first "Waiting for transform ... frame does not exist" line
+names whichever frame hasn't arrived yet. Controls 1 and 2 print the same
+kind of first line and then succeed, so that first line is startup noise and
+not evidence. The lines that count are the ones that keep repeating.
+
+=== REQUESTED ===
+$ ros2 run tf2_ros tf2_echo roboworks/base_link roboworks/camera_link/my_rgbd_camera      (stopped with SIGINT after ~5 s)
+[exit=124]
+[INFO] [1789566862.663830354] [tf2_echo]: Waiting for transform roboworks/base_link ->  roboworks/camera_link/my_rgbd_camera: Invalid frame ID "roboworks/base_link" passed to canTransform argument target_frame - frame does not exist
+[INFO] [1789566864.314038431] [tf2_echo]: Waiting for transform roboworks/base_link ->  roboworks/camera_link/my_rgbd_camera: Invalid frame ID "roboworks/camera_link/my_rgbd_camera" passed to canTransform argument source_frame - frame does not exist
+[INFO] [1789566865.314039368] [tf2_echo]: Waiting for transform roboworks/base_link ->  roboworks/camera_link/my_rgbd_camera: Invalid frame ID "roboworks/camera_link/my_rgbd_camera" passed to canTransform argument source_frame - frame does not exist
+[INFO] [1789566866.314041140] [tf2_echo]: Waiting for transform roboworks/base_link ->  roboworks/camera_link/my_rgbd_camera: Invalid frame ID "roboworks/camera_link/my_rgbd_camera" passed to canTransform argument source_frame - frame does not exist
+[INFO] [1789566867.157179759] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+
+Reading: after warm-up, the target frame roboworks/base_link resolves (it's
+in the list, and control 1 uses it successfully). The source frame
+roboworks/camera_link/my_rgbd_camera fails on every retry with
+"frame does not exist". This confirms the absence directly.
+
+=== CONTROL 1: same target frame, existing sibling frame ===
+$ ros2 run tf2_ros tf2_echo roboworks/base_link roboworks/camera_link      (stopped with SIGINT after ~5 s)
+[exit=124]
+[INFO] [1789566867.462756119] [tf2_echo]: Waiting for transform roboworks/base_link ->  roboworks/camera_link: Invalid frame ID "roboworks/base_link" passed to canTransform argument target_frame - frame does not exist
+At time 0.0
+- Translation: [0.570, 0.000, 0.070]
+- Rotation: in Quaternion (xyzw) [0.000, -0.000, 0.000, 1.000]
+- Rotation: in RPY (radian) [0.000, -0.000, 0.000]
+- Rotation: in RPY (degree) [0.000, -0.000, 0.000]
+- Matrix:
+  1.000 -0.000 -0.000  0.570
+  0.000  1.000 -0.000  0.000
+  0.000  0.000  1.000  0.070
+  0.000  0.000  0.000  1.000
+At time 0.0
+- Translation: [0.570, 0.000, 0.070]
+- Rotation: in Quaternion (xyzw) [0.000, -0.000, 0.000, 1.000]
+- Rotation: in RPY (radian) [0.000, -0.000, 0.000]
+- Rotation: in RPY (degree) [0.000, -0.000, 0.000]
+- Matrix:
+  1.000 -0.000 -0.000  0.570
+  0.000  1.000 -0.000  0.000
+  0.000  0.000  1.000  0.070
+  0.000  0.000  0.000  1.000
+At time 0.0
+- Translation: [0.570, 0.000, 0.070]
+- Rotation: in Quaternion (xyzw) [0.000, -0.000, 0.000, 1.000]
+- Rotation: in RPY (radian) [0.000, -0.000, 0.000]
+- Rotation: in RPY (degree) [0.000, -0.000, 0.000]
+- Matrix:
+  1.000 -0.000 -0.000  0.570
+  0.000  1.000 -0.000  0.000
+  0.000  0.000  1.000  0.070
+  0.000  0.000  0.000  1.000
+At time 0.0
+- Translation: [0.570, 0.000, 0.070]
+- Rotation: in Quaternion (xyzw) [0.000, -0.000, 0.000, 1.000]
+- Rotation: in RPY (radian) [0.000, -0.000, 0.000]
+- Rotation: in RPY (degree) [0.000, -0.000, 0.000]
+- Matrix:
+  1.000 -0.000 -0.000  0.570
+  0.000  1.000 -0.000  0.000
+  0.000  0.000  1.000  0.070
+  0.000  0.000  0.000  1.000
+[INFO] [1789566872.289413449] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+
+=== CONTROL 2: base_link -> camera_link, the offset the filter plan relies on ===
+$ ros2 run tf2_ros tf2_echo base_link camera_link      (stopped with SIGINT after ~5 s)
+[exit=124]
+[INFO] [1789566872.929878038] [tf2_echo]: Waiting for transform base_link ->  camera_link: Invalid frame ID "base_link" passed to canTransform argument target_frame - frame does not exist
+At time 0.0
+- Translation: [0.570, 0.000, 0.070]
+- Rotation: in Quaternion (xyzw) [0.000, 0.000, 0.000, 1.000]
+- Rotation: in RPY (radian) [0.000, -0.000, 0.000]
+- Rotation: in RPY (degree) [0.000, -0.000, 0.000]
+- Matrix:
+  1.000  0.000  0.000  0.570
+  0.000  1.000  0.000  0.000
+  0.000  0.000  1.000  0.070
+  0.000  0.000  0.000  1.000
+At time 0.0
+- Translation: [0.570, 0.000, 0.070]
+- Rotation: in Quaternion (xyzw) [0.000, 0.000, 0.000, 1.000]
+- Rotation: in RPY (radian) [0.000, -0.000, 0.000]
+- Rotation: in RPY (degree) [0.000, -0.000, 0.000]
+- Matrix:
+  1.000  0.000  0.000  0.570
+  0.000  1.000  0.000  0.000
+  0.000  0.000  1.000  0.070
+  0.000  0.000  0.000  1.000
+At time 0.0
+- Translation: [0.570, 0.000, 0.070]
+- Rotation: in Quaternion (xyzw) [0.000, 0.000, 0.000, 1.000]
+- Rotation: in RPY (radian) [0.000, -0.000, 0.000]
+- Rotation: in RPY (degree) [0.000, -0.000, 0.000]
+- Matrix:
+  1.000  0.000  0.000  0.570
+  0.000  1.000  0.000  0.000
+  0.000  0.000  1.000  0.070
+  0.000  0.000  0.000  1.000
+At time 0.0
+- Translation: [0.570, 0.000, 0.070]
+- Rotation: in Quaternion (xyzw) [0.000, 0.000, 0.000, 1.000]
+- Rotation: in RPY (radian) [0.000, -0.000, 0.000]
+- Rotation: in RPY (degree) [0.000, -0.000, 0.000]
+- Matrix:
+  1.000  0.000  0.000  0.570
+  0.000  1.000  0.000  0.000
+  0.000  0.000  1.000  0.070
+  0.000  0.000  0.000  1.000
+[INFO] [1789566877.422332834] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+
+=== CONTROL 3: across the two trees ===
+$ ros2 run tf2_ros tf2_echo base_link roboworks/base_link      (stopped with SIGINT after ~5 s)
+[exit=124]
+[INFO] [1789566877.726143649] [tf2_echo]: Waiting for transform base_link ->  roboworks/base_link: Invalid frame ID "base_link" passed to canTransform argument target_frame - frame does not exist
+[INFO] [1789566879.708141888] [tf2_echo]: Waiting for transform base_link ->  roboworks/base_link: Could not find a connection between 'base_link' and 'roboworks/base_link' because they are not part of the same tree.Tf has two or more unconnected trees.
+[INFO] [1789566880.708145080] [tf2_echo]: Waiting for transform base_link ->  roboworks/base_link: Could not find a connection between 'base_link' and 'roboworks/base_link' because they are not part of the same tree.Tf has two or more unconnected trees.
+[INFO] [1789566882.551660707] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+
+Note: tf2_echo's printout is rounded to 3 decimals. [0.570, 0.000, 0.070]
+matches the SDF camera_link pose "0.57 0 0.07 0 0 0" at that precision; the
+full-precision values weren't pulled from TF.
+
+
+====================================================================================
+STEP 7. Live header frame_ids, and who publishes and subscribes TF and sensor topics
+====================================================================================
+$ ros2 topic echo /image_raw --once --field header.frame_id
+roboworks/camera_link/my_rgbd_camera
+---
+$ ros2 topic echo /camera_info --once --field header.frame_id
+roboworks/camera_link/my_rgbd_camera
+---
+$ ros2 topic echo /imu --once --field header.frame_id
+$ ros2 topic echo /scan_front --once --field header.frame_id
+lidar_link_front
+---
+$ ros2 topic echo /scan_rear --once --field header.frame_id
+lidar_link_rear
+---
+$ ros2 topic echo /scan_left --once --field header.frame_id
+lidar_link_left
+---
+$ ros2 topic echo /scan_right --once --field header.frame_id
+lidar_link_right
+---
+$ ros2 topic echo /scan --once --field header.frame_id
+laser
+---
+$ ros2 topic echo /odom_combined --once --field header.frame_id
+odom_combined
+---
+(Each echo was wrapped in `timeout 15`. /imu printed NOTHING: no message
+arrived within 15 s, so timeout ended it silently. See STEP 8.)
+
+Frame names from headers compared against the STEP 5 list:
+  /image_raw     roboworks/camera_link/my_rgbd_camera  -> NOT in TF
+  /camera_info   roboworks/camera_link/my_rgbd_camera  -> NOT in TF
+  /imu           (no message received)                 -> can't be determined
+  /scan_front    lidar_link_front                      -> in TF (parent base_link)
+  /scan_rear     lidar_link_rear                       -> in TF (parent base_link)
+  /scan_left     lidar_link_left                       -> in TF (parent base_link)
+  /scan_right    lidar_link_right                      -> in TF (parent base_link)
+  /scan          laser                                 -> in TF (parent base_link)
+  /odom_combined odom_combined                         -> in TF (parent map)
+
+$ ros2 topic info /tf --verbose | grep -E "^(Type|Publisher count|Subscription count|Node name|Endpoint type)"
+Type: tf2_msgs/msg/TFMessage
+Publisher count: 2
+Node name: ros_gz_bridge
+Node namespace: /
+Endpoint type: PUBLISHER
+Node name: robot_state_publisher
+Node namespace: /
+Endpoint type: PUBLISHER
+Subscription count: 1
+Node name: transform_listener_impl_563aed9f0340
+Node namespace: /
+Endpoint type: SUBSCRIPTION
+
+$ ros2 topic info /tf_static --verbose | grep -E "^(Type|Publisher count|Subscription count|Node name|Endpoint type)"
+Type: tf2_msgs/msg/TFMessage
+Publisher count: 3
+Node name: ros_gz_bridge
+Node namespace: /
+Endpoint type: PUBLISHER
+Node name: robot_state_publisher
+Node namespace: /
+Endpoint type: PUBLISHER
+Node name: static_map_to_odom
+Node namespace: /
+Endpoint type: PUBLISHER
+Subscription count: 1
+Node name: transform_listener_impl_563aed9f0340
+Node namespace: /
+Endpoint type: SUBSCRIPTION
+(The grep only drops the QoS and GID lines of `--verbose`. "Node namespace"
+lines appear because the grep matched "Node name" as a prefix; the grep kept
+the rest verbatim.)
+
+$ ros2 topic info /image_raw --verbose | grep -E "^(Publisher count|Subscription count|Node name|Endpoint type)"
+Publisher count: 1
+Node name: ros_gz_bridge
+Node namespace: /
+Endpoint type: PUBLISHER
+Subscription count: 0
+
+$ ros2 topic info /camera_info --verbose | grep -E "^(Publisher count|Subscription count|Node name|Endpoint type)"
+Publisher count: 1
+Node name: ros_gz_bridge
+Node namespace: /
+Endpoint type: PUBLISHER
+Subscription count: 0
+
+$ ros2 topic info /imu --verbose | grep -E "^(Publisher count|Subscription count|Node name|Endpoint type)"
+Publisher count: 1
+Node name: ros_gz_bridge
+Node namespace: /
+Endpoint type: PUBLISHER
+Subscription count: 0
+
+$ ros2 node info /robot_state_publisher | sed -n "1,12p"
+/robot_state_publisher
+  Subscribers:
+    /clock: rosgraph_msgs/msg/Clock
+    /joint_states: sensor_msgs/msg/JointState
+    /parameter_events: rcl_interfaces/msg/ParameterEvent
+  Publishers:
+    /parameter_events: rcl_interfaces/msg/ParameterEvent
+    /robot_description: std_msgs/msg/String
+    /rosout: rcl_interfaces/msg/Log
+    /tf: tf2_msgs/msg/TFMessage
+    /tf_static: tf2_msgs/msg/TFMessage
+  Service Servers:
+
+The only TF subscriber was transform_listener_impl_563aed9f0340, a hidden
+node that a tf2_ros::TransformListener creates. The only node in this launch
+that makes one is path_and_steering (STEP 10: path_and_steering.cpp lines
+52-53). SLAM Toolbox wasn't running (slam defaults to false). Nobody
+subscribed to /image_raw, /camera_info or /imu.
+
+
+====================================================================================
+STEP 8. The IMU on the Gazebo side (added because /imu delivered nothing)
+====================================================================================
+$ gz topic -l | grep -i -E "imu|/model/roboworks/(pose|odometry)"
+/model/roboworks/odometry
+/model/roboworks/odometry_with_covariance
+/model/roboworks/pose
+/model/roboworks/pose_static
+/mobile_base/sensors/imu_data
+
+$ timeout 5 gz topic -e -t /mobile_base/sensors/imu_data -n 1 ; echo "exit=$?"
+exit=124
+
+$ gz topic -i -t /mobile_base/sensors/imu_data
+No publishers on topic [/mobile_base/sensors/imu_data]
+Subscribers [Address, Message Type]:
+  tcp://192.168.1.151:45901, gz.msgs.IMU
+
+$ grep -n -i "imu" ~/ros2_ws/src/robotverseny_gazebo24/robotverseny_gazebo/worlds/two_way_road_world.sdf ; echo "exit=$?"
+exit=1
+
+What STEP 8 shows: the Gazebo IMU topic has no publisher at all; the only
+subscriber is the bridge. Gazebo's IMU sensor needs the world-level Imu
+system plugin (gz-sim-imu-system / ignition-gazebo-imu-system), and the world
+file never mentions "imu" (grep exit=1). The world plugin list in STEP 3
+confirms there is no Imu system. So the IMU publishes nothing, and its
+header frame_id can't be observed. Without a <gz_frame_id> it would probably
+get a scoped default name the same way the camera did, but that's
+UNVERIFIED because no message exists.
+
+
+====================================================================================
+STEP 9. Which Gazebo publisher produces which TF tree
+====================================================================================
+$ timeout 5 gz topic -e -t /model/roboworks/pose -n 2 | grep -E "^\s+(name|value):" | sort | uniq -c
+      2   name: "roboworks::front_left_wheel"
+      2   name: "roboworks::front_left_wheel_steering_link"
+      2   name: "roboworks::front_right_wheel"
+      2   name: "roboworks::front_right_wheel_steering_link"
+      2   name: "roboworks::rear_left_wheel"
+      2   name: "roboworks::rear_right_wheel"
+     12       value: "roboworks"
+      2       value: "roboworks::front_left_wheel"
+      2       value: "roboworks::front_left_wheel_steering_link"
+      2       value: "roboworks::front_right_wheel"
+      2       value: "roboworks::front_right_wheel_steering_link"
+      2       value: "roboworks::rear_left_wheel"
+      2       value: "roboworks::rear_right_wheel"
+
+$ timeout 5 gz topic -e -t /model/roboworks/pose_static -n 1 | grep -E "^\s+(name|value):" | sort | uniq -c
+      1   name: "roboworks::base_link"
+      1   name: "roboworks::camera_link"
+      1   name: "roboworks::chassis"
+      1   name: "roboworks::front_left_tire"
+      1   name: "roboworks::front_right_tire"
+      1   name: "roboworks::imu_link"
+      1   name: "roboworks::laser"
+      1   name: "roboworks::lidar_link_front"
+      1   name: "roboworks::lidar_link_left"
+      1   name: "roboworks::lidar_link_rear"
+      1   name: "roboworks::lidar_link_right"
+      1   name: "roboworks::rear_left_tire"
+      1   name: "roboworks::rear_right_tire"
+     13       value: "roboworks"
+      1       value: "roboworks::base_link"
+      1       value: "roboworks::camera_link"
+      1       value: "roboworks::chassis"
+      1       value: "roboworks::front_left_tire"
+      1       value: "roboworks::front_right_tire"
+      1       value: "roboworks::imu_link"
+      1       value: "roboworks::laser"
+      1       value: "roboworks::lidar_link_front"
+      1       value: "roboworks::lidar_link_left"
+      1       value: "roboworks::lidar_link_rear"
+      1       value: "roboworks::lidar_link_right"
+      1       value: "roboworks::rear_left_tire"
+      1       value: "roboworks::rear_right_tire"
+
+$ timeout 6 gz topic -e -t /model/roboworks/pose -n 300 | grep -E "value: \"(odom_combined|base_link)\"" | sort | uniq -c
+     14       value: "base_link"
+     14       value: "odom_combined"
+pipeline exit=0
+
+$ timeout 6 gz topic -e -t /model/roboworks/pose -n 300 | grep -c "^pose {"
+1730
+
+What STEP 9 shows:
+- Gazebo's PosePublisher publishes link poses named "roboworks::<link>",
+  with parent frame "roboworks", on /model/roboworks/pose (moving links) and
+  /model/roboworks/pose_static (fixed links). The bridge maps both to
+  /tf and /tf_static, turning "::" into "/". That produces the whole
+  "roboworks"-rooted tree (20 frames). The list has link names only, no
+  sensor names.
+- The same /model/roboworks/pose topic also carries odom_combined -> base_link
+  (14 occurrences among ~300 sampled messages). Given the world file
+  (OdometryPublisher with <odom_frame>odom_combined</odom_frame> and
+  <robot_base_frame>base_link</robot_base_frame>), it comes from the
+  OdometryPublisher plugin. That single transform is what joins the robot's
+  links to the "map"-rooted tree.
+- The rest of the "map" tree is inferred from STEP 7 (the /tf and /tf_static
+  publisher lists) plus naming. robot_state_publisher provides base_link ->
+  camera_link, chassis, imu_link, laser, lidar_link_*, wheels and tires
+  (unprefixed URDF link names; wheels at ~20 Hz from /joint_states).
+  static_map_to_odom provides map -> odom_combined. view_frames can't show
+  per-edge authority ('default_authority'), so this split is inference.
+- 1730 "pose {" blocks within 6 s (the -n 300 caps messages, not poses) is
+  consistent with the ~1000 Hz rate view_frames reported for the "roboworks"
+  moving links.
+
+
+====================================================================================
+STEP 10. What in the pipeline references frames (step 5 of the request)
+====================================================================================
+Working directory: ~/ros2_ws/src/robotverseny_gazebo24
+
+$ grep -rn -i -E "cross_modal|scan_filter|scan_filtered" --include="*.py" --include="*.cpp" --include="*.txt" --include="*.xml" --include="*.yaml" --include="*.launch.py" . ; echo "exit=$?"
+  [actual command: identical, without the --include="*.launch.py" (already covered by *.py)]
+exit=1
+
+$ grep -rn -E "my_rgbd_camera|camera_link" --include="*.py" --include="*.cpp" --include="*.yaml" --include="*.rviz" . ; echo "exit=$?"
+robotverseny_bringup/config/robotverseny_bridge.yaml:73:  gz_topic_name: "/world/demo/model/roboworks/link/camera_link/sensor/my_rgbd_camera/image"
+robotverseny_bringup/config/robotverseny_bridge.yaml:78:  gz_topic_name: "/world/demo/model/roboworks/link/camera_link/sensor/my_rgbd_camera/camera_info"
+robotverseny_bringup/config/robotverseny.rviz:74:        camera_link:
+exit=0
+
+$ grep -n -E "frame|scan_topic" robotverseny_bringup/config/slam_params.yaml
+10:    odom_frame: odom_combined
+11:    map_frame: slam_map
+12:    base_frame: base_link
+13:    scan_topic: /scan
+
+$ grep -n -E "frame|lookupTransform|TransformListener|Buffer|canTransform|header" robotverseny_bringup/src/path_and_steering.cpp
+29:        this->declare_parameter<std::string>("pose_frame", "base_link");
+34:        this->declare_parameter<std::string>("map_frame", "odom_combined");
+35:        this->declare_parameter<std::string>("marker_frame", "base_link");
+40:        this->get_parameter("pose_frame", pose_frame);
+44:        this->get_parameter("map_frame", current_map);
+45:        this->get_parameter("marker_frame", marker_frame);
+52:        tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
+53:        tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
+63:        RCLCPP_INFO_STREAM(this->get_logger(), "Frames: " << current_map << " " << pose_frame << " " << marker_frame);
+87:            transformStamped = tf_buffer_->lookupTransform(current_map, pose_frame, tf2::TimePointZero); // TODO: parameterize
+102:        actual_pose.header.stamp = this->now();
+103:        actual_pose.header.frame_id = "map";
+113:            steer_marker.header.frame_id = marker_frame;
+114:            steer_marker.header.stamp = this->now();
+187:        pose.header.stamp = this->now();
+192:            pose.header.frame_id = current_map;
+193:            path.header.frame_id = current_map;
+196:            path.header.stamp = this->now();
+213:    std::string marker_topic, path_topic, pose_frame, marker_frame, cmd_topic;
+226:    std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
+227:    std::shared_ptr<tf2_ros::TransformListener> tf_listener_{nullptr};
+
+$ grep -n -E "frame" robotverseny_bringup/launch/roboworks.launch.py robotverseny_bringup/src/scan_merger.py robotverseny_bringup/src/slam_supervisor.py
+robotverseny_bringup/src/scan_merger.py:59:        out.header.frame_id = 'laser'
+robotverseny_bringup/launch/roboworks.launch.py:119:                {'map_frame': 'odom_combined'},
+robotverseny_bringup/launch/roboworks.launch.py:120:                {'marker_frame': 'laser'},
+
+$ grep -n -E "Class:|Fixed Frame|Topic:|Value: /|Name:" robotverseny_bringup/config/robotverseny.rviz
+  [actual pattern: grep -n -E "Class:|Fixed Frame|^\s+Value: /|Name:" robotverseny_bringup/config/robotverseny.rviz]
+2:  - Class: rviz_common/Displays
+4:    Name: Displays
+13:  - Class: rviz_common/Selection
+14:    Name: Selection
+15:  - Class: rviz_common/Tool Properties
+19:    Name: Tool Properties
+21:  - Class: rviz_common/Views
+24:    Name: Views
+26:  - Class: rviz_common/Time
+28:    Name: Time
+32:  Class: ""
+36:      Class: rviz_default_plugins/Grid
+42:      Name: Grid
+53:      Class: rviz_default_plugins/RobotModel
+62:        Value: /robot_description
+149:      Name: RobotModel
+155:      Class: rviz_default_plugins/Odometry
+173:      Name: odom
+191:        Value: /roboworks/odometry
+200:      Channel Name: intensity
+201:      Class: rviz_default_plugins/LaserScan
+211:      Name: laser
+223:        Value: /scan
+224:      Use Fixed Frame: true
+227:    - Class: rviz_default_plugins/TF
+235:      Name: TF
+243:    - Class: rviz_default_plugins/MarkerArray
+245:      Name: debug marker
+253:        Value: /debug_marker
+257:      Class: rviz_default_plugins/Path
+265:      Name: Path
+281:        Value: /marker_path
+283:    - Class: rviz_default_plugins/Marker
+285:      Name: steering
+294:        Value: /steer_marker
+296:    - Class: rviz_default_plugins/Marker
+298:      Name: Marker
+307:        Value: /debug_marker_right
+309:    - Class: rviz_default_plugins/Marker
+311:      Name: Marker
+320:        Value: /debug_marker_left
+322:    - Class: rviz_default_plugins/Image
+327:      Name: Camera
+334:        Value: /image_raw
+339:      Class: rviz_default_plugins/Map
+343:      Name: Map
+350:        Value: /map
+356:        Value: /map_updates
+362:    Fixed Frame: odom_combined
+364:  Name: root
+366:    - Class: rviz_default_plugins/Interact
+368:    - Class: rviz_default_plugins/MoveCamera
+369:    - Class: rviz_default_plugins/Select
+370:    - Class: rviz_default_plugins/FocusCamera
+371:    - Class: rviz_default_plugins/Measure
+373:    - Class: rviz_default_plugins/SetInitialPose
+382:        Value: /initialpose
+383:    - Class: rviz_default_plugins/SetGoal
+389:        Value: /goal_pose
+390:    - Class: rviz_default_plugins/PublishPoint
+397:        Value: /clicked_point
+400:      Class: rviz_default_plugins/TF
+404:      Class: rviz_default_plugins/ThirdPersonFollower
+418:      Name: Current View
+421:      Target Frame: <Fixed Frame>
+
+$ sed -n 53,56p;70,78p;227,242p;322,338p robotverseny_bringup/config/robotverseny.rviz
+  [actual command: sed -n -e '53,56p' -e '70,78p' -e '227,242p' -e '322,338p' robotverseny_bringup/config/robotverseny.rviz]
+      Class: rviz_default_plugins/RobotModel
+      Collision Enabled: false
+      Description File: ""
+      Description Source: Topic
+        base_link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+        camera_link:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+        chassis:
+    - Class: rviz_default_plugins/TF
+      Enabled: false
+      Filter (blacklist): ""
+      Filter (whitelist): ""
+      Frame Timeout: 15
+      Frames:
+        All Enabled: false
+      Marker Scale: 2
+      Name: TF
+      Show Arrows: true
+      Show Axes: true
+      Show Names: true
+      Tree:
+        {}
+      Update Interval: 0
+      Value: false
+    - Class: rviz_default_plugins/Image
+      Enabled: true
+      Max Value: 1
+      Median window: 5
+      Min Value: 0
+      Name: Camera
+      Normalize Range: true
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /image_raw
+      Value: true
+    - Alpha: 0.699999988079071
+      Binary representation: false
+      Binary threshold: 100
+
+$ ros2 topic list | grep -E "^/roboworks/odometry$|^/debug_marker" ; echo "exit=$?"
+exit=1
+
+
+====================================================================================
+STEP 11. Stop the sim
+====================================================================================
+$ P=$(pgrep -f '^/usr/bin/python3 /opt/ros/humble/bin/ros2 launch robotverseny_bringup roboworks.launch.py ego_move:=false'); echo "launch pid: $P"; kids=$(ps -o pid= --ppid $P | xargs | tr ' ' ','); echo "launch children: $kids"; kill -INT $P; for i in $(seq 1 20); do n=$(ps -o pid= -p $P,$kids 2>/dev/null | wc -l); [ "$n" -eq 0 ] && break; sleep 1; done; echo "launch tree alive: $n"; G=$(pgrep -f '^gz sim' | xargs | tr ' ' ','); echo "gz pids left: ${G:-none}"; if [ -n "$G" ]; then ps -o pid,ppid,lstart,cmd -p $G | cut -c1-120; fi
+launch pid: 13933
+launch children: 13950,13952,13955,13957,13960,14156,14158
+launch tree alive: 0
+gz pids left: 13958,14001,14002
+    PID    PPID                  STARTED CMD
+  13958    1521 Wed Sep 16 15:52:51 2026 gz sim -r -v 1 /home/attiahimself/ros2_ws/install/robotverseny_gazebo/share/rob
+  14001   13958 Wed Sep 16 15:52:52 2026 gz sim server
+  14002   13958 Wed Sep 16 15:52:52 2026 gz sim gui
+
+
+====================================================================================
+STEP 12. Stop the leftover Gazebo and confirm nothing is running
+====================================================================================
+$ kill -INT 13958 14001 14002; for i in $(seq 1 15); do n=$(ps -o pid= -p 13958,14001,14002 | wc -l); [ "$n" -eq 0 ] && break; sleep 1; done; echo "alive after SIGINT: $n"; ...
+alive after SIGINT: 0
+
+$ pgrep -a -f "gz sim"
+14777 /bin/bash -c source /home/attiahimself/.claude/shell-snapshots/snapshot-bash-1789562663275-wo9y57.sh 2>/dev/null || true && shopt -u extglob 2>/dev/null || true && { \builtin unalias -- 'unsetenv'; \builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true && eval 'kill -INT 13958 14001 14002; for i in $(seq 1 15); do n=$(ps -o pid= -p 13958,14001,14002 | wc -l); [ "$n" -eq 0 ] && break; sleep 1; done; echo "alive after SIGINT: $n"; echo; echo '"'"'$ pgrep -a -f "gz sim"'"'"'; pgrep -a -f "gz sim"; echo "exit=$?"; echo; echo '"'"'$ ps -eo pid,comm,args | grep -E "gz sim|ros2 launch|parameter_bridge|scan_merger|robot_state_pub|rviz2" | grep -v -E "grep|shell-snapshots" ; echo "exit=$?"'"'"'; ps -eo pid,comm,args | grep -E "gz sim|ros2 launch|parameter_bridge|scan_merger|robot_state_pub|rviz2" | grep -v -E "grep|shell-snapshots"; echo "exit=$?"' < /dev/null && pwd -P >| /tmp/claude-f055-cwd
+exit=0
+
+$ ps -eo pid,comm,args | grep -E "gz sim|ros2 launch|parameter_bridge|scan_merger|robot_state_pub|rviz2" | grep -v -E "grep|shell-snapshots" ; echo "exit=$?"
+exit=1
+
+The only pgrep match, PID 14777, is again the shell running the command
+itself. The ps check, with that self-match excluded, found no Gazebo, launch,
+bridge, scan_merger, robot_state_publisher or rviz2 process (exit=1 = no
+lines). Nothing is left running.
+
+
+====================================================================================
+ANALYSIS: does the missing frame affect the filter design or any node? (step 5)
+====================================================================================
+A. cross_modal_scan_filter
+   Fact: no code exists (STEP 10: grep for cross_modal|scan_filter|scan_filtered
+   returned exit=1). The request describes a filter that "currently uses
+   hardcoded offsets"; the accurate statement is that the PLANNED v1 design
+   (validation_log_2026-09-01.md, section 4) uses fixed offsets
+   (0.57, 0.0, 0.07, zero rotation) instead of a TF lookup.
+
+   Is that plan affected by the missing frame? No, as long as it keeps these
+   properties:
+   1. The camera-to-LiDAR relationship comes from constants, not from
+      lookupTransform(<something>, image.header.frame_id, ...). Any TF lookup
+      keyed on the image header's frame_id would fail forever with exactly the
+      STEP 6 error ("frame does not exist"). That failure is loud, not silent,
+      if the exception is logged; it becomes silent only if the code swallows
+      the exception.
+   2. The filter doesn't use tf2_ros::MessageFilter (or a similar TF-gated
+      synchronizer) on /image_raw or /camera_info. A MessageFilter waiting for
+      "roboworks/camera_link/my_rgbd_camera" would drop every image, logging at
+      most INFO/DEBUG. That is the realistic "silently broken" case.
+   3. Only the camera's yaw relative to the laser frame matters for bearings.
+      That yaw is 0 in both live sources: TF base_link -> camera_link (control
+      2) and Gazebo's roboworks/base_link -> roboworks/camera_link (control 1),
+      both [0.570, 0.000, 0.070] with identity rotation. The merged scan frame
+      "laser" is a child of base_link in TF, placed at (0,0,0) per the SDF
+      (lines 348-350). I did NOT pull base_link -> laser from TF in this run;
+      that offset is taken from the SDF and the Sep 1 validation. The 0.57 m
+      translation isn't applied in v1 anyway (accepted parallax simplification).
+
+   Two design notes that come out of this:
+   - If a TF-based design is wanted later, the frame to use is "camera_link"
+     (it exists, with correct values), never the header's frame_id.
+     Alternatively, add <gz_frame_id>camera_link</gz_frame_id> to the camera
+     sensor, the same way the LiDARs have it, so the header matches an
+     existing frame. That change was NOT made here.
+   - "camera_link" is a body-convention frame (x forward, per its identity
+     rotation relative to base_link). No z-forward optical frame
+     (camera_link_optical or similar) is anywhere in TF. Any library that
+     assumes the image frame is an optical frame (for example image_geometry
+     plus TF, or projecting a 3D point into pixels with
+     PinholeCameraModel after a TF transform) would need an explicit
+     body-to-optical rotation. The planned formula bearing = atan2(cx - u, fx)
+     works in the body convention directly and was confirmed against ground
+     truth on Sep 1, so it doesn't need an optical frame.
+
+B. SLAM Toolbox
+   Config (STEP 10): odom_frame odom_combined, map_frame slam_map, base_frame
+   base_link, scan_topic /scan. The /scan header frame is "laser" (STEP 7).
+   All of odom_combined, base_link and laser are in the "map" tree
+   (laser -> base_link -> odom_combined -> map). SLAM Toolbox subscribes
+   to no camera topic and never looks up a camera frame. slam_map isn't
+   published by anyone until SLAM Toolbox itself runs and publishes
+   slam_map -> odom_combined; that's expected and has nothing to do with the
+   camera. SLAM Toolbox was not running during this check (slam:=false),
+   so this rests on config only.
+   Verdict: unaffected.
+
+C. robot_state_publisher
+   It subscribes only to /clock, /joint_states and /parameter_events
+   (STEP 7). It publishes TF built from /robot_description link names;
+   camera_link is one of them. It never reads other topics' header frame_ids,
+   so it has no way to depend on "roboworks/camera_link/my_rgbd_camera". It
+   is the reason "camera_link" exists in the "map" tree.
+   Verdict: unaffected.
+
+D. RViz (config-based only; RViz crashed at startup, STEP 2)
+   - Camera display: class rviz_default_plugins/Image on /image_raw (lines
+     322-338). The Image display draws the 2D picture in a panel and doesn't
+     transform it, so the header frame_id doesn't matter to it. The config
+     does NOT contain rviz_default_plugins/Camera, which is the display that
+     overlays 3D scene content and DOES need the image frame_id in TF. If
+     someone adds a Camera display, it will fail with a "no transform"
+     status for this frame.
+   - Fixed Frame: odom_combined (line 362), which exists.
+   - RobotModel: link entries such as camera_link (line 74) are URDF link
+     names resolved from the robot_state_publisher tree, and they exist.
+   - LaserScan display: /scan, frame laser, which exists.
+   - TF display: Enabled: false (line 228), so the second unconnected tree
+     wouldn't be drawn or flagged by default.
+   - Unrelated dead references found in the same config: the Odometry display
+     subscribes to /roboworks/odometry, and the MarkerArray/Marker displays
+     subscribe to /debug_marker, /debug_marker_left and /debug_marker_right.
+     None of those topics exists (STEP 10, exit=1). The odometry is actually
+     published on /odom_combined.
+   Verdict: unaffected by the missing camera frame as configured, with the
+   noted caveat about a Camera display.
+
+E. path_and_steering
+   It uses a TransformListener with lookupTransform(current_map="odom_combined",
+   pose_frame="base_link") (lines 52-53, 87) and publishes markers in frame
+   "laser" (launch lines 119-120) and paths in odom_combined. All of those
+   frames exist.
+   Verdict: unaffected.
+
+F. scan_merger / slam_supervisor / crossing_vehicle_driver
+   scan_merger stamps /scan with frame "laser" and does no TF lookups (it uses
+   its own MOUNTS constants). slam_supervisor has no frame references.
+   crossing_vehicle_driver only publishes Twist.
+   Verdict: unaffected.
+
+G. Is anything silently broken right now?
+   Nothing consumes the camera frame today: 0 subscribers on /image_raw and
+   /camera_info (STEP 7), and no code references the frame (STEP 10). The
+   missing frame is a trap for future code (a TF-keyed filter, a Camera
+   display, a bridged depth point cloud), not a live breakage.
+
+
+====================================================================================
+OBSERVATIONS THAT DON'T FIT THE PLAN (including minor ones)
+====================================================================================
+1. TF has two unconnected trees. "map" (21 frames) comes from
+   robot_state_publisher, static_map_to_odom, and Gazebo's OdometryPublisher
+   (odom_combined -> base_link). "roboworks" (20 frames) comes from Gazebo's
+   PosePublisher through the bridge. The second tree is redundant (same links
+   with a "roboworks/" prefix, different root) and is joined to nothing.
+   Control 3 in STEP 6 proves the split: "Tf has two or more unconnected
+   trees". Its moving links arrive at ~1000 Hz (view_frames rate 1000.201;
+   1730 poses in 6 s), because the PosePublisher sets no <update_frequency>.
+   Every TF listener (path_and_steering now; SLAM Toolbox and RViz when they
+   run) has to process that traffic. Nothing depends on the "roboworks" tree
+   as far as this check found. Not changed.
+
+2. The IMU publishes nothing: no Gazebo-side publisher, and no Imu system in
+   the world (STEP 8). It's unrelated to the frame question, but /imu is dead,
+   and it was bridged and listed as a vehicle sensor in older project notes.
+
+3. The IMU also has no <gz_frame_id>. With no messages, its would-be header
+   frame can't be checked. If the Imu system is added later, check its
+   frame_id then.
+
+4. frame_id conventions: the camera header uses Gazebo's default scoped name
+   "roboworks/camera_link/my_rgbd_camera". That doesn't match either TF
+   spelling of the camera link, "camera_link" or "roboworks/camera_link".
+   The LiDAR headers use their <gz_frame_id> values, which match
+   robot_state_publisher link names.
+
+5. Gazebo-side depth_image and points for my_rgbd_camera exist but aren't
+   bridged (seen in a separate `gz topic -l` run at 15:33 today). If they get
+   bridged later, they would presumably carry the same missing frame_id
+   (unverified), and a PointCloud2 display or consumer would fail to
+   transform them.
+
+6. Gazebo outlived `ros2 launch` shutdown again: 3 out of 3 runs today. After
+   SIGINT to the launch PID, launch reported the "ruby $(which gz) sim"
+   wrapper dead with exit -15, but the real gz sim process (reparented to
+   PID 1521) and its server and GUI kept running until they were SIGINTed by
+   PID (STEP 11-12). A leftover Gazebo is a known cause of two /clock
+   publishers.
+
+7. RViz crashed at startup again: 3 out of 3 runs today, exit 127, snap
+   core20 libpthread symbol lookup error. The likely cause is the snap
+   (VS Code) environment of the shell that launched it; not confirmed. It
+   means no live RViz evidence exists for this report.
+
+8. `pgrep -a -f "gz sim"` always matches the shell running it, so a
+   non-empty result is not proof that Gazebo is running. STEP 12 uses a ps
+   check that excludes that self-match.
+
+9. On shutdown, scan_merger and crossing_vehicle_driver log
+   "[ERROR] ... process has died ... exit code -2": they don't catch
+   KeyboardInterrupt. Harmless.
+
+10. tf2_echo output is rounded to 3 decimals. The camera offset equality
+    (0.570, 0.000, 0.070) is confirmed only to that precision from TF; the
+    SDF value is exactly "0.57 0 0.07 0 0 0".
+
+11. Command labels: in a few places my echoed "$ ..." label differed slightly
+    from the command that actually ran (grep -B2 vs -B1, an extra --include,
+    a regex anchor, the sed syntax). Each spot has an "[actual command: ...]"
+    note, and the recorded output is always from the real command.
