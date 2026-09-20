@@ -1,0 +1,923 @@
+REPEATED TRIALS: RAW SLAM vs FILTERED SLAM (5 PAIRS + 1 CONTROL PAIR)
+=====================================================================
+Project : Cross-Modal Dynamic Point Masking for Robust 2D SLAM (thesis simulation)
+Date    : 2026-09-20 (batch 19:20-20:05 local time)
+Run by  : Claude Code (claude-opus-5), at the project owner's request
+Filter  : commit 87c073f (per-point projection, min_contour_area 30 px^2, depth_tolerance 0.8 m)
+Scenario: unchanged from Validations/slam_raw_vs_filtered_2026-09-20.txt - ego parked at (-9, -0.8)
+          because MOG2 needs a static camera, SUV drives past, SLAM Toolbox with
+          minimum_travel_distance/heading = 0 (identical in every run), scan_topic /scan or
+          /scan_filtered per condition.
+Metrics : unchanged definitions - ghost cells = occupied cells (>=65) in the SUV lane band
+          y in [0.5, 1.1] excluding the west wall (x <= -9.8), split at x = -6.03 m into the
+          camera-visible and camera-blind zones; pose stability of the parked ego; occupied/free/
+          unknown cells; static-feature cell counts.
+
+RESULT SUMMARY
+--------------
+THE EFFECT HOLDS IN EVERY PAIR. Ghost cells in the camera-visible zone:
+  raw       68, 64, 68, 73, 65   (mean 67.6, sd 3.5, range 64-73)
+  filtered  19, 18, 25, 18, 18   (mean 19.6, sd 3.1, range 18-25)
+  reduction from the difference of means: 71.0%
+  per-pair reductions: 72.1%, 71.9%, 63.2%, 75.3%, 72.3%  (mean 71.0%, sd 4.5%, range 63.2-75.3%)
+NO OVERLAP between the two distributions: the smallest raw value (64) is far above the largest
+filtered value (25); every one of the 5 pairs shows a reduction. The single earlier run reported
+66.2% (65 -> 19 in-view) sits inside this range, so it was typical, not a lucky draw.
+POSE STABILITY unchanged and near zero in both conditions: raw 0.020-0.040 m total movement of a
+robot that never moves (mean 0.03), filtered 0.020-0.030 m (mean 0.02); heading change 0.0000 deg in
+all 10 runs. No drift in either condition, so no localization claim either way.
+MAP CELLS: filtered maps are consistently sparser - occupied 358.6 -> 296.6, free 7583.6 -> 7218.2,
+unknown 6583.4 -> 7010.8 (means). Static features are close: north wall 82.2 -> 77.8, south wall
+90.2 -> 84.0, west wall 104.2 -> 102.6, box1 16.0 -> 14.2, box2 7.0 -> 7.0 (box3/box4 are out of LiDAR
+range in every run). Same conclusion as the single-run report: masked returns are inf, contribute no
+ray, so slightly less free space and slightly fewer wall hits accumulate.
+STATISTICS: with n=5 pairs this is descriptive evidence, not a formal significance result. The paired
+t-test gives t = 24.0, p < 0.0001, but it assumes normality on 5 points from one scenario on one
+machine; the Wilcoxon signed-rank test gives p = 0.0625, which is the smallest value attainable at
+n=5 and therefore cannot reach p<0.05 no matter how large the effect. The honest statement is: the
+effect is large (mean difference 48 ghost cells, sd 4.5) and consistent across all pairs, in one
+scenario.
+
+WHAT WENT WRONG IN THE BATCH, AND WHAT WAS DONE (read before the numbers)
+-------------------------------------------------------------------------
+The first attempt at the 10-run batch produced 9 usable runs; t5_filtered failed three times and the
+batch ended with 5 raw and 4 filtered. Both failure modes were in the measurement harness, not in the
+simulation or the filter:
+
+A. map_saver_cli intermittently fails with "Failed to spin map subscription". The recorder's own
+   map.npz and the CSVs were complete in those runs, so the runs were actually usable; the batch
+   discarded them only because the completeness check required map.yaml. That check was too strict:
+   map.pgm/.yaml are a convenience copy, the metrics read map.npz. Affected: t1_raw a1, t2_raw a1,
+   t2_filtered a1, t5_raw a1.
+--- failure mode A: map_saver_cli (from slam_t1_raw_discarded_a1/console.txt) ---
+$ ros2 run nav2_map_server map_saver_cli -f /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_t1_raw/map --ros-args -p use_sim_time:=true
+[WARN] [1789924868.341480269] [map_saver]: Free threshold unspecified. Setting it to default value: 0.250000
+[WARN] [1789924868.341495429] [map_saver]: Occupied threshold unspecified. Setting it to default value: 0.650000
+[ERROR] [1789924870.342506587] [map_saver]: Failed to spin map subscription
+[INFO] [1789924870.343378836] [map_saver]: Destroying
+[ros2run]: Process exited with failure 1
+
+  files present in that discarded run (map.npz and CSVs were fine; only map.pgm/.yaml missing):
+console.txt ego_gt.csv map.npz odom_logger.log odom.txt recorder.log sim.log slam.log slam_pose.csv suv_gt.csv 
+
+B. slam_recorder.py (v1) crashed with an rclpy take-message error, which killed rclpy.spin() and lost
+   the whole run, because v1 accumulated everything in memory and wrote only on SIGINT. Affected:
+   t1_raw a2, t4_filtered a1, t5_filtered a1/a2/a3.
+--- failure mode B: slam_recorder v1 crash (from slam_t5_filtered_discarded_a1/recorder.log) ---
+[INFO] [1789925949.359251265] [slam_recorder]: slam_recorder started, writing to /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_t5_filtered
+[INFO] [1789925958.460736686] [slam_recorder]: /map 208x67 res 0.05000000074505806 origin (-10.012, -1.671)
+Traceback (most recent call last):
+  File "/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_recorder.py", line 74, in <module>
+    main()
+  File "/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_recorder.py", line 67, in main
+    rclpy.spin(node)
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/__init__.py", line 229, in spin
+    executor.spin_once()
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 812, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 809, in _spin_once_impl
+    raise handler.exception()
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/task.py", line 309, in _execute_coroutine_step
+    result = coro.send(None)
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 478, in handler
+    arg = take_from_wait_list(entity)
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 400, in _take_subscription
+    msg_info = sub.handle.take_message(sub.msg_type, sub.raw)
+RuntimeError: Unable to convert call argument to Python object (compile in debug mode for details)
+
+  files present in that discarded run (nothing was saved: v1 held all data in memory until SIGINT):
+console.txt filter.log map.pgm map.yaml odom_logger.log odom.txt recorder.log sim.log slam.log 
+
+Fixes applied before completing the dataset:
+- Recorder v2 writes every CSV row as it arrives and re-saves map.npz on every /map message, and it
+  catches the rclpy RuntimeError and keeps spinning instead of dying. Diff in section 6.
+- The completeness check now requires map.npz + the three CSVs; map.pgm/.yaml are optional.
+- t5_filtered was re-run with v2 and succeeded on the first attempt.
+- Because the last primary run used recorder v2 while t1-t4 used v1, an extra CONTROL PAIR (t6) was
+  run entirely with v2: t6_raw 73 in-view ghost cells, t6_filtered 20, reduction 72.6%. That sits
+  inside the primary range (63.2-75.3%), so the recorder version does not shift the metric. The
+  recorder only observes; it does not touch /scan, the filter or SLAM.
+- Discarded attempts are preserved (slam_t*_discarded_*) rather than deleted, so the failures above
+  can be audited.
+No run was averaged in after a dirty leftover check: every pre- and post-run check in this batch came
+back clean (section 5). No completed run was excluded from the statistics.
+
+
+1. DATASET: EVERY TRIAL
+------------------------
+Interleaved execution order: t1_raw, t1_filtered, t2_raw, t2_filtered, ... so the two members of a
+pair ran back-to-back under the same machine conditions.
+trials found: 5 raw, 5 filtered (pairs: t1, t2, t3, t4, t5)
+
+=== 1. every trial ===
+           trial  ghost  inview  blind  occupied   free  unknown  pose_fin_m  pose_max_m   N/S/W wall  box1/2   SUV t0..t1 (s)  d_last
+     slam_t1_raw     72      68      4       370   7632     6604       0.040       0.040    86/95/104    18/7    0.03..52.80     -7.35
+     slam_t2_raw     67      64      3       352   7592     6595       0.030       0.030    83/87/104    16/7    0.03..52.22     -7.14
+     slam_t3_raw     71      68      3       363   7619     6624       0.025       0.035    83/93/105    16/7    0.03..52.60     -7.19
+     slam_t4_raw     77      73      4       347   7481     6644       0.020       0.020    75/83/104    13/7    0.03..53.89     -7.72
+     slam_t5_raw     68      65      3       361   7594     6450       0.035       0.035    84/93/104    17/7    0.03..52.39     -7.18
+slam_t1_filtered     22      19      3       290   7121     7061       0.020       0.020    75/83/102    13/7    0.03..52.56     -7.26
+slam_t2_filtered     21      18      3       305   7261     6906       0.030       0.030    83/87/103    16/7    0.03..52.53     -7.33
+slam_t3_filtered     29      25      4       308   7347     6951       0.020       0.030    81/84/103    16/7    0.03..53.38     -7.19
+slam_t4_filtered     21      18      3       288   7216     7035       0.020       0.020    75/83/101    13/7    0.03..52.26     -7.12
+slam_t5_filtered     22      18      4       292   7146     7101       0.020       0.020    75/83/104    13/7    0.03..52.33     -7.19
+
+=== 2. per-condition summary ===
+   ghost_inview  raw: mean    67.60  sd   3.51  min   64.00  max   73.00   | filtered: mean    19.60  sd   3.05  min   18.00  max   25.00
+          ghost  raw: mean    71.00  sd   3.94  min   67.00  max   77.00   | filtered: mean    23.00  sd   3.39  min   21.00  max   29.00
+    ghost_blind  raw: mean     3.40  sd   0.55  min    3.00  max    4.00   | filtered: mean     3.40  sd   0.55  min    3.00  max    4.00
+       occupied  raw: mean   358.60  sd   9.13  min  347.00  max  370.00   | filtered: mean   296.60  sd   9.21  min  288.00  max  308.00
+           free  raw: mean  7583.60  sd  59.79  min 7481.00  max 7632.00   | filtered: mean  7218.20  sd  90.95  min 7121.00  max 7347.00
+        unknown  raw: mean  6583.40  sd  76.93  min 6450.00  max 6644.00   | filtered: mean  7010.80  sd  80.31  min 6906.00  max 7101.00
+   pose_final_m  raw: mean     0.03  sd   0.01  min    0.02  max    0.04   | filtered: mean     0.02  sd   0.00  min    0.02  max    0.03
+     pose_max_m  raw: mean     0.03  sd   0.01  min    0.02  max    0.04   | filtered: mean     0.02  sd   0.01  min    0.02  max    0.03
+     north_wall  raw: mean    82.20  sd   4.21  min   75.00  max   86.00   | filtered: mean    77.80  sd   3.90  min   75.00  max   83.00
+     south_wall  raw: mean    90.20  sd   5.02  min   83.00  max   95.00   | filtered: mean    84.00  sd   1.73  min   83.00  max   87.00
+      west_wall  raw: mean   104.20  sd   0.45  min  104.00  max  105.00   | filtered: mean   102.60  sd   1.14  min  101.00  max  104.00
+           box1  raw: mean    16.00  sd   1.87  min   13.00  max   18.00   | filtered: mean    14.20  sd   1.64  min   13.00  max   16.00
+           box2  raw: mean     7.00  sd   0.00  min    7.00  max    7.00   | filtered: mean     7.00  sd   0.00  min    7.00  max    7.00
+
+=== 3. headline metric: ghost cells in the camera-visible zone ===
+  raw      values: [68, 64, 68, 73, 65]
+  filtered values: [19, 18, 25, 18, 18]
+  reduction from the difference of means: (mean_raw 67.6 - mean_filt 19.6) / mean_raw = 71.0%
+  per-pair reductions (trial i raw vs trial i filtered): ['72.1%', '71.9%', '63.2%', '75.3%', '72.3%']
+  per-pair mean 71.0%, sd 4.5%, range 63.2..75.3%
+  pairing method: by trial index. Runs were executed interleaved (t1_raw, t1_filtered, t2_raw, ...),
+  so the two members of a pair ran back-to-back under the same machine load. SUV timing per pair:
+    t1: SUV distance at matching sim times, max |raw-filtered| = 0.022 m over 31 samples
+    t2: SUV distance at matching sim times, max |raw-filtered| = 0.042 m over 31 samples
+    t3: SUV distance at matching sim times, max |raw-filtered| = 0.390 m over 31 samples
+    t4: SUV distance at matching sim times, max |raw-filtered| = 0.217 m over 31 samples
+    t5: SUV distance at matching sim times, max |raw-filtered| = 0.044 m over 31 samples
+
+=== 4. outlier check (per condition, headline metric) ===
+       raw: median 68, IQR 65.0..68.0, Tukey fence 60.5..72.5 -> outliers: [('t4', 73)]
+  filtered: median 18, IQR 18.0..19.0, Tukey fence 16.5..20.5 -> outliers: [('t3', 25)]
+
+=== 5. distribution overlap ===
+  raw min 64  vs filtered max 25  ->  NO overlap
+  every pair shows a reduction: True
+
+=== 6. paired test (descriptive, n=5) ===
+  differences (raw - filtered): [49, 46, 43, 55, 47], mean 48.0, sd 4.5
+  paired t-test:        t = 24.000, p = 0.0000
+  Wilcoxon signed-rank: W = 0.0, p = 0.0625   (with n=5 the smallest attainable p is 0.0625)
+  CAVEAT: n=5 pairs from one scenario on one machine. These are descriptive statistics, not a
+  formal significance result; the Wilcoxon test cannot reach p<0.05 at this sample size at all.
+
+
+2. OUTLIER CHECK AND INVESTIGATION
+-----------------------------------
+The Tukey fences flag two mild outliers: t4_raw (73 in-view ghost cells, high for raw) and
+t3_filtered (25, high for filtered). Neither was dropped. Investigation:
+ghost cells (camera-visible zone) per 2 m of x, and run duration:
+              run  inview   dur_s  d_last  x-histogram from -6 to 2 m (2 m bins)
+           t1_raw      68    52.8   -7.35  [3, 20, 33, 12]
+           t2_raw      64    52.2   -7.14  [4, 19, 31, 10]
+           t3_raw      68    52.6   -7.19  [4, 19, 34, 11]
+           t4_raw      73    53.9   -7.72  [6, 21, 34, 12]
+           t5_raw      65    52.4   -7.18  [4, 19, 31, 11]
+           t6_raw      73    52.6   -7.19  [6, 20, 34, 13]
+      t1_filtered      19    52.6   -7.26  [2, 4, 8, 5]
+      t2_filtered      18    52.5   -7.33  [0, 3, 10, 5]
+      t3_filtered      25    53.4   -7.19  [2, 5, 13, 5]
+      t4_filtered      18    52.3   -7.12  [0, 3, 11, 4]
+      t5_filtered      18    52.3   -7.19  [2, 3, 10, 3]
+      t6_filtered      20    52.2   -7.13  [0, 3, 12, 5]
+
+raw: corr(ghost_inview, run duration) = +0.97; corr(ghost_inview, occupied cells) = -0.30
+filtered: corr(ghost_inview, run duration) = +0.97; corr(ghost_inview, occupied cells) = +0.65
+
+t6 control pair (recorded with the fixed recorder v2):
+  t6_raw inview 73, t6_filtered inview 20, reduction 72.6%
+Reading: ghost-cell count correlates with run duration at +0.97 in BOTH conditions. t4_raw is the
+longest raw run (53.9 s) and t3_filtered the longest filtered run (53.4 s). Longer scenario = more
+sim time with the SUV inside the sensor's view = more scans marking those cells before later
+free-space observations clear them. The per-2 m spatial histograms show the same shape in every run,
+scaled up or down; nothing indicates a detection failure in t3_filtered or a filter malfunction.
+t3 is also the pair with the largest SUV-timing difference between its two runs (0.390 m at matching
+sim times, versus 0.022-0.217 m for the others), which weakens that particular pairing slightly - yet
+t3 still shows a 63.2% reduction.
+DECISION: keep all 5 pairs. Both outliers are explained by scenario duration (real-time-factor
+variation), both lie on the same side as their condition's mean, and excluding them would only make
+the effect look larger (without t3: per-pair mean 72.9%).
+
+
+3. BATCH LOG (every attempt, including the discarded ones)
+-----------------------------------------------------------
+--- t1_raw attempt 1 ---
+t1_raw: MISSING map.yaml
+t1_raw: DISCARDED attempt 1, redoing (evidence kept in slam_t1_raw_discarded_a1)
+--- t1_raw attempt 2 ---
+t1_raw: MISSING map.npz
+t1_raw: MISSING slam_pose.csv
+t1_raw: MISSING ego_gt.csv
+t1_raw: MISSING suv_gt.csv
+t1_raw: DISCARDED attempt 2, redoing (evidence kept in slam_t1_raw_discarded_a2)
+--- t1_raw attempt 3 ---
+   slam_t1_raw: ghost  72 (inview  68, blind  4)  occ  370 free  7632 unk  6604  pose final 0.040 m max 0.040 m  walls N/S/W 86/95/104  ego spread 0.0000/0.0000 m
+--- t1_filtered attempt 1 ---
+slam_t1_filtered: ghost  22 (inview  19, blind  3)  occ  290 free  7121 unk  7061  pose final 0.020 m max 0.020 m  walls N/S/W 75/83/102  ego spread 0.0000/0.0000 m
+--- t2_raw attempt 1 ---
+t2_raw: MISSING map.yaml
+t2_raw: DISCARDED attempt 1, redoing (evidence kept in slam_t2_raw_discarded_a1)
+--- t2_raw attempt 2 ---
+   slam_t2_raw: ghost  67 (inview  64, blind  3)  occ  352 free  7592 unk  6595  pose final 0.030 m max 0.030 m  walls N/S/W 83/87/104  ego spread 0.0000/0.0000 m
+--- t2_filtered attempt 1 ---
+t2_filtered: MISSING map.yaml
+t2_filtered: DISCARDED attempt 1, redoing (evidence kept in slam_t2_filtered_discarded_a1)
+--- t2_filtered attempt 2 ---
+slam_t2_filtered: ghost  21 (inview  18, blind  3)  occ  305 free  7261 unk  6906  pose final 0.030 m max 0.030 m  walls N/S/W 83/87/103  ego spread 0.0000/0.0000 m
+--- t3_raw attempt 1 ---
+   slam_t3_raw: ghost  71 (inview  68, blind  3)  occ  363 free  7619 unk  6624  pose final 0.025 m max 0.035 m  walls N/S/W 83/93/105  ego spread 0.0000/0.0000 m
+--- t3_filtered attempt 1 ---
+slam_t3_filtered: ghost  29 (inview  25, blind  4)  occ  308 free  7347 unk  6951  pose final 0.020 m max 0.030 m  walls N/S/W 81/84/103  ego spread 0.0000/0.0000 m
+--- t4_raw attempt 1 ---
+   slam_t4_raw: ghost  77 (inview  73, blind  4)  occ  347 free  7481 unk  6644  pose final 0.020 m max 0.020 m  walls N/S/W 75/83/104  ego spread 0.0000/0.0000 m
+--- t4_filtered attempt 1 ---
+t4_filtered: MISSING map.npz
+t4_filtered: MISSING map.yaml
+t4_filtered: MISSING slam_pose.csv
+t4_filtered: MISSING ego_gt.csv
+t4_filtered: MISSING suv_gt.csv
+t4_filtered: DISCARDED attempt 1, redoing (evidence kept in slam_t4_filtered_discarded_a1)
+--- t4_filtered attempt 2 ---
+slam_t4_filtered: ghost  21 (inview  18, blind  3)  occ  288 free  7216 unk  7035  pose final 0.020 m max 0.020 m  walls N/S/W 75/83/101  ego spread 0.0000/0.0000 m
+--- t5_raw attempt 1 ---
+t5_raw: MISSING map.yaml
+t5_raw: DISCARDED attempt 1, redoing (evidence kept in slam_t5_raw_discarded_a1)
+--- t5_raw attempt 2 ---
+   slam_t5_raw: ghost  68 (inview  65, blind  3)  occ  361 free  7594 unk  6450  pose final 0.035 m max 0.035 m  walls N/S/W 84/93/104  ego spread 0.0000/0.0000 m
+--- t5_filtered attempt 1 ---
+t5_filtered: MISSING map.npz
+t5_filtered: MISSING slam_pose.csv
+t5_filtered: MISSING ego_gt.csv
+t5_filtered: MISSING suv_gt.csv
+t5_filtered: DISCARDED attempt 1, redoing (evidence kept in slam_t5_filtered_discarded_a1)
+--- t5_filtered attempt 2 ---
+t5_filtered: MISSING map.npz
+t5_filtered: MISSING slam_pose.csv
+t5_filtered: MISSING ego_gt.csv
+t5_filtered: MISSING suv_gt.csv
+t5_filtered: DISCARDED attempt 2, redoing (evidence kept in slam_t5_filtered_discarded_a2)
+--- t5_filtered attempt 3 ---
+t5_filtered: MISSING map.npz
+t5_filtered: MISSING slam_pose.csv
+t5_filtered: MISSING ego_gt.csv
+t5_filtered: MISSING suv_gt.csv
+t5_filtered: DISCARDED attempt 3, redoing (evidence kept in slam_t5_filtered_discarded_a3)
+=== batch complete ===
+--- t5_filtered attempt 1 (recorder v2) ---
+slam_t5_filtered: ghost  22 (inview  18, blind  4)  occ  292 free  7146 unk  7101  pose final 0.020 m max 0.020 m  walls N/S/W 75/83/104  ego spread 0.0000/0.0000 m
+--- t6_raw attempt 1 (recorder v2) ---
+   slam_t6_raw: ghost  77 (inview  73, blind  4)  occ  362 free  7562 unk  6615  pose final 0.030 m max 0.030 m  walls N/S/W 83/87/104  ego spread 0.0000/0.0000 m
+--- t6_filtered attempt 1 (recorder v2) ---
+slam_t6_filtered: ghost  24 (inview  20, blind  4)  occ  277 free  7146 unk  6982  pose final 0.015 m max 0.015 m  walls N/S/W 74/76/96  ego spread 0.0000/0.0000 m
+=== selected runs complete ===
+
+
+4. LEFTOVER-PROCESS CHECKS BEFORE AND AFTER EVERY RUN
+------------------------------------------------------
+Every entry below is a check of cross_modal_scan_filter, slam_toolbox and gz sim. "(none)" means no
+process matched. Checks were taken before each attempt and after each attempt, for all attempts
+including the discarded ones. The tool shell's own command line is excluded from the match so it
+cannot masquerade as a leftover process.
+=== t1_raw [pre-attempt1] 19:20:11 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t1_raw [post-attempt1] 19:21:20 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t1_raw [pre-attempt2] 19:21:28 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t1_raw [post-attempt2] 19:22:36 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t1_raw [pre-attempt3] 19:22:44 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t1_raw [post-attempt3] 19:23:53 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t1_filtered [pre-attempt1] 19:24:01 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t1_filtered [post-attempt1] 19:25:09 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t2_raw [pre-attempt1] 19:25:17 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t2_raw [post-attempt1] 19:26:26 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t2_raw [pre-attempt2] 19:26:34 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t2_raw [post-attempt2] 19:27:41 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t2_filtered [pre-attempt1] 19:27:49 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t2_filtered [post-attempt1] 19:28:57 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t2_filtered [pre-attempt2] 19:29:05 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t2_filtered [post-attempt2] 19:30:12 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t3_raw [pre-attempt1] 19:30:20 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t3_raw [post-attempt1] 19:31:26 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t3_filtered [pre-attempt1] 19:31:34 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t3_filtered [post-attempt1] 19:32:41 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t4_raw [pre-attempt1] 19:32:49 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t4_raw [post-attempt1] 19:33:56 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t4_filtered [pre-attempt1] 19:34:04 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t4_filtered [post-attempt1] 19:35:13 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t4_filtered [pre-attempt2] 19:35:21 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t4_filtered [post-attempt2] 19:36:27 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t5_raw [pre-attempt1] 19:36:35 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t5_raw [post-attempt1] 19:37:43 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t5_raw [pre-attempt2] 19:37:51 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t5_raw [post-attempt2] 19:38:58 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t5_filtered [pre-attempt1] 19:39:07 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t5_filtered [post-attempt1] 19:40:16 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t5_filtered [pre-attempt2] 19:40:24 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t5_filtered [post-attempt2] 19:41:35 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t5_filtered [pre-attempt3] 19:41:43 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t5_filtered [post-attempt3] 19:42:50 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t5_filtered [pre-attempt1] 19:45:04 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t5_filtered [post-attempt1] 19:46:12 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t6_raw [pre-attempt1] 19:46:20 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t6_raw [post-attempt1] 19:47:27 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t6_filtered [pre-attempt1] 19:47:35 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+=== t6_filtered [post-attempt1] 19:48:42 ===
+$ pgrep -a -f cross_modal_scan_filter
+  (none)
+$ pgrep -a -f slam_toolbox
+  (none)
+$ ps ... | grep -E "gz sim"
+  (none)
+
+
+5. SCRIPTS, VERBATIM
+---------------------
+--- batch_trials.sh (the 10-run batch) ---
+#!/bin/bash
+# 5 raw + 5 filtered trials, interleaved (t1_raw, t1_filtered, t2_raw, ...) so each pair runs
+# back-to-back under the same machine conditions. Explicit leftover checks before AND after every run;
+# a dirty check or an incomplete run is discarded and redone (up to 3 attempts).
+S=/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad
+CHECKS=$S/batch_checks.txt; LOG=$S/batch_log.txt
+: > $CHECKS; : > $LOG
+source /opt/ros/humble/setup.bash && source ~/ros2_ws/install/setup.bash
+check() {  # check <label> <phase>; returns 0 = clean, 1 = dirty
+  local EX='shell-snapshots|batch_trials|slam_run|grep'
+  local f s g
+  f=$(pgrep -a -f cross_modal_scan_filter | grep -v -E "$EX"); s=$(pgrep -a -f slam_toolbox | grep -v -E "$EX")
+  g=$(ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "$EX")
+  { echo "=== $1 [$2] $(date '+%T') ==="
+    echo '$ pgrep -a -f cross_modal_scan_filter';  [ -n "$f" ] && echo "$f" || echo "  (none)"
+    echo '$ pgrep -a -f slam_toolbox';             [ -n "$s" ] && echo "$s" || echo "  (none)"
+    echo '$ ps ... | grep -E "gz sim"';            [ -n "$g" ] && echo "$g" || echo "  (none)"
+  } >> $CHECKS 2>&1
+  [ -z "$f" ] && [ -z "$s" ] && [ -z "$g" ]
+}
+for i in 1 2 3 4 5; do
+  for cond in raw filtered; do
+    if [ "$cond" = raw ]; then TOPIC=/scan; USEF=0; else TOPIC=/scan_filtered; USEF=1; fi
+    label=t${i}_${cond}
+    for attempt in 1 2 3; do
+      echo "--- $label attempt $attempt ---" | tee -a $LOG
+      if ! check $label "pre-attempt$attempt"; then
+        echo "$label: DIRTY BEFORE RUN, cleaning up and retrying" | tee -a $LOG
+        pkill -INT -f cross_modal_scan_filter; pkill -INT -f async_slam_toolbox_node; pkill -INT -f "^gz sim"; sleep 5; continue
+      fi
+      $S/slam_run.sh $label $TOPIC $USEF > $S/console_${label}_a${attempt}.txt 2>&1
+      cp $S/console_${label}_a${attempt}.txt $S/slam_$label/console.txt 2>/dev/null
+      ok=1
+      check $label "post-attempt$attempt" || { echo "$label: DIRTY AFTER RUN" | tee -a $LOG; ok=0; }
+      for f in map.npz map.yaml slam_pose.csv ego_gt.csv suv_gt.csv; do
+        [ -s $S/slam_$label/$f ] || { echo "$label: MISSING $f" | tee -a $LOG; ok=0; }
+      done
+      if [ $ok -eq 1 ]; then
+        d=$(tail -1 $S/slam_$label/odom.txt | awk '{print $3}')
+        awk -v d=$d 'BEGIN{exit !(d<=-4.0)}' || { echo "$label: scenario did not complete (last SUV d=$d)" | tee -a $LOG; ok=0; }
+      fi
+      if [ $ok -eq 1 ]; then
+        python3 $S/run_metrics.py $S/slam_$label | tee -a $LOG
+        sleep 8   # let DDS and gz settle before the next run
+        break
+      fi
+      echo "$label: DISCARDED attempt $attempt, redoing (evidence kept in slam_${label}_discarded_a${attempt})" | tee -a $LOG
+      pkill -INT -f cross_modal_scan_filter; pkill -INT -f async_slam_toolbox_node; pkill -INT -f "^gz sim"; sleep 8
+      rm -rf $S/slam_${label}_discarded_a${attempt}
+      mv $S/slam_$label $S/slam_${label}_discarded_a${attempt} 2>/dev/null
+      cp $S/console_${label}_a${attempt}.txt $S/slam_${label}_discarded_a${attempt}/console.txt 2>/dev/null
+    done
+  done
+done
+echo "=== batch complete ===" | tee -a $LOG
+--- run_selected.sh (t5_filtered redo and the t6 control pair; relaxed completeness check) ---
+#!/bin/bash
+# Run specific trials with the same discipline as the batch: leftover checks before and after every
+# run, discard+redo on a dirty check or incomplete data, preserved evidence for discarded attempts.
+# Required files are map.npz + the three CSVs; map.pgm/yaml come from map_saver_cli and are optional
+# (map_saver intermittently fails with "Failed to spin map subscription" and is not used by the metrics).
+S=/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad
+CHECKS=$S/batch_checks.txt; LOG=$S/batch_log.txt
+source /opt/ros/humble/setup.bash && source ~/ros2_ws/install/setup.bash
+check() {
+  local EX='shell-snapshots|batch_trials|slam_run|run_selected|grep'
+  local f s g
+  f=$(pgrep -a -f cross_modal_scan_filter | grep -v -E "$EX"); s=$(pgrep -a -f slam_toolbox | grep -v -E "$EX")
+  g=$(ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "$EX")
+  { echo "=== $1 [$2] $(date '+%T') ==="
+    echo '$ pgrep -a -f cross_modal_scan_filter';  [ -n "$f" ] && echo "$f" || echo "  (none)"
+    echo '$ pgrep -a -f slam_toolbox';             [ -n "$s" ] && echo "$s" || echo "  (none)"
+    echo '$ ps ... | grep -E "gz sim"';            [ -n "$g" ] && echo "$g" || echo "  (none)"
+  } >> $CHECKS 2>&1
+  [ -z "$f" ] && [ -z "$s" ] && [ -z "$g" ]
+}
+for label in "$@"; do
+  case $label in *_raw) TOPIC=/scan; USEF=0;; *) TOPIC=/scan_filtered; USEF=1;; esac
+  for attempt in 1 2 3; do
+    echo "--- $label attempt $attempt (recorder v2) ---" | tee -a $LOG
+    if ! check $label "pre-attempt$attempt"; then
+      echo "$label: DIRTY BEFORE RUN, cleaning and retrying" | tee -a $LOG
+      pkill -INT -f cross_modal_scan_filter; pkill -INT -f async_slam_toolbox_node; pkill -INT -f "^gz sim"; sleep 8; continue
+    fi
+    $S/slam_run.sh $label $TOPIC $USEF > $S/console_${label}_a${attempt}.txt 2>&1
+    cp $S/console_${label}_a${attempt}.txt $S/slam_$label/console.txt 2>/dev/null
+    ok=1
+    check $label "post-attempt$attempt" || { echo "$label: DIRTY AFTER RUN" | tee -a $LOG; ok=0; }
+    for f in map.npz slam_pose.csv ego_gt.csv suv_gt.csv; do
+      [ -s $S/slam_$label/$f ] || { echo "$label: MISSING $f" | tee -a $LOG; ok=0; }
+    done
+    [ $ok -eq 1 ] && { d=$(tail -1 $S/slam_$label/odom.txt | awk '{print $3}'); awk -v d=$d 'BEGIN{exit !(d<=-4.0)}' || { echo "$label: scenario incomplete (last SUV d=$d)" | tee -a $LOG; ok=0; }; }
+    if [ $ok -eq 1 ]; then python3 $S/run_metrics.py $S/slam_$label | tee -a $LOG; sleep 8; break; fi
+    echo "$label: DISCARDED attempt $attempt (evidence in slam_${label}_discarded_v2a${attempt})" | tee -a $LOG
+    pkill -INT -f cross_modal_scan_filter; pkill -INT -f async_slam_toolbox_node; pkill -INT -f "^gz sim"; sleep 8
+    rm -rf $S/slam_${label}_discarded_v2a${attempt}; mv $S/slam_$label $S/slam_${label}_discarded_v2a${attempt} 2>/dev/null
+  done
+done
+echo "=== selected runs complete ===" | tee -a $LOG
+--- run_metrics.py (per-run metrics) ---
+"""Per-run metrics for one SLAM comparison trial, using the established definitions:
+- ghost cells: occupied cells (>=65) in the SUV lane band y in [0.5,1.1], excluding the west wall
+  (x <= -9.8); split at x = -6.03 (SUV distance to camera 2.4 m) into camera-visible and camera-blind.
+- pose stability: SLAM pose of the parked ego relative to its own first estimate.
+- map cells: occupied / free / unknown; static features: wall and box cell counts.
+Writes <run_dir>/metrics.json and prints one summary line.  Usage: run_metrics.py <run_dir>"""
+import csv, json, sys
+import numpy as np
+d = sys.argv[1]
+def load(p):
+    with open(p) as f: return np.array([[float(v) for v in r] for r in list(csv.reader(f))[1:]])
+z = np.load(f'{d}/map.npz'); g = z['data']; res = float(z['resolution'])
+ox, oy = float(z['origin_x']), float(z['origin_y'])
+ys, xs = np.nonzero(g >= 65); wx = ox + (xs + 0.5) * res; wy = oy + (ys + 0.5) * res
+band = (wy >= 0.5) & (wy <= 1.1); wall = wx <= -9.8
+ghost = band & ~wall
+m = dict(run=d.rsplit('/', 1)[-1],
+         occupied=int((g >= 65).sum()), free=int(((g >= 0) & (g < 65)).sum()), unknown=int((g < 0).sum()),
+         band_cells=int(band.sum()), west_wall_in_band=int((band & wall).sum()),
+         ghost=int(ghost.sum()), ghost_inview=int((ghost & (wx >= -6.03)).sum()),
+         ghost_blind=int((ghost & (wx < -6.03)).sum()),
+         map_w=int(g.shape[1]), map_h=int(g.shape[0]), origin=[ox, oy])
+feats = {'north_wall': np.abs(wy - 1.7) <= 0.15, 'south_wall': np.abs(wy + 1.7) <= 0.15,
+         'west_wall': wx <= -9.8, 'east_wall': wx >= 9.8}
+for i, (bx, by) in enumerate([(-6, 1.5), (-2, -1.5), (3, 1.5), (7, -1.5)], 1):
+    feats[f'box{i}'] = (np.abs(wx - bx) <= 0.4) & (np.abs(wy - by) <= 0.25)
+m.update({k: int(v.sum()) for k, v in feats.items()})
+sp = load(f'{d}/slam_pose.csv'); p = sp[:, 1:3] - sp[0, 1:3]; yaw = np.degrees(sp[:, 3] - sp[0, 3])
+n = np.linalg.norm(p, axis=1)
+m.update(pose_samples=len(sp), pose_final_m=float(n[-1]), pose_max_m=float(n.max()),
+         yaw_final_deg=float(yaw[-1]), yaw_max_deg=float(np.abs(yaw).max()),
+         slam_first_pose=[float(sp[0, 1]), float(sp[0, 2]), float(sp[0, 3])])
+ego = load(f'{d}/ego_gt.csv'); nz = ego[~((ego[:, 1] == 0) & (ego[:, 2] == 0))]
+m.update(ego_x_spread=float(nz[:, 1].ptp()), ego_y_spread=float(nz[:, 2].ptp()), ego_samples=len(ego))
+suv = load(f'{d}/suv_gt.csv')
+m.update(suv_samples=len(suv), suv_t0=float(suv[0, 0]), suv_t1=float(suv[-1, 0]),
+         suv_d_first=float(suv[0, 2]), suv_d_last=float(suv[-1, 2]),
+         suv_traj={f'{t:.0f}': float(v) for t, v in zip(suv[::50, 0], suv[::50, 2])})
+json.dump(m, open(f'{d}/metrics.json', 'w'), indent=1)
+print(f"{m['run']:>14}: ghost {m['ghost']:>3} (inview {m['ghost_inview']:>3}, blind {m['ghost_blind']:>2})  "
+      f"occ {m['occupied']:>4} free {m['free']:>5} unk {m['unknown']:>5}  pose final {m['pose_final_m']:.3f} m "
+      f"max {m['pose_max_m']:.3f} m  walls N/S/W {m['north_wall']}/{m['south_wall']}/{m['west_wall']}  "
+      f"ego spread {m['ego_x_spread']:.4f}/{m['ego_y_spread']:.4f} m")
+--- aggregate_trials.py (tables and statistics) ---
+"""Aggregate the 10 trials (5 raw, 5 filtered). Prints: every trial's metrics, per-condition summary
+statistics (mean, sd, range), the headline reduction computed two ways (difference of means, and
+per-pair), an outlier check, a distribution-overlap statement, and a paired test with caveats."""
+import glob, json, statistics as st
+import numpy as np
+from scipy import stats
+S = '/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad'
+import sys
+WANT = sys.argv[1].split(',') if len(sys.argv) > 1 else ['t1', 't2', 't3', 't4', 't5']
+runs = {}
+for p in sorted(glob.glob(f'{S}/slam_t*_*/metrics.json')):
+    if '_discarded_' in p: continue
+    m = json.load(open(p)); runs[m['run']] = m
+pairs = [t for t in WANT if f'slam_{t}_raw' in runs and f'slam_{t}_filtered' in runs]
+raw = [runs[f'slam_{t}_raw'] for t in pairs if f'slam_{t}_raw' in runs]
+filt = [runs[f'slam_{t}_filtered'] for t in pairs if f'slam_{t}_filtered' in runs]
+print(f"trials found: {len(raw)} raw, {len(filt)} filtered (pairs: {', '.join(pairs)})\n")
+
+print("=== 1. every trial ===")
+hdr = f"{'trial':>16} {'ghost':>6} {'inview':>7} {'blind':>6} {'occupied':>9} {'free':>6} {'unknown':>8} {'pose_fin_m':>11} {'pose_max_m':>11} {'N/S/W wall':>12} {'box1/2':>7} {'SUV t0..t1 (s)':>16} {'d_last':>7}"
+print(hdr)
+for m in raw + filt:
+    print(f"{m['run']:>16} {m['ghost']:>6} {m['ghost_inview']:>7} {m['ghost_blind']:>6} {m['occupied']:>9} "
+          f"{m['free']:>6} {m['unknown']:>8} {m['pose_final_m']:>11.3f} {m['pose_max_m']:>11.3f} "
+          f"{str(m['north_wall'])+'/'+str(m['south_wall'])+'/'+str(m['west_wall']):>12} "
+          f"{str(m['box1'])+'/'+str(m['box2']):>7} {m['suv_t0']:>7.2f}..{m['suv_t1']:<7.2f} {m['suv_d_last']:>7.2f}")
+
+def col(rows, k): return [r[k] for r in rows]
+def summ(v): return f"mean {st.mean(v):8.2f}  sd {(st.stdev(v) if len(v)>1 else 0):6.2f}  min {min(v):7.2f}  max {max(v):7.2f}"
+print("\n=== 2. per-condition summary ===")
+for k in ('ghost_inview', 'ghost', 'ghost_blind', 'occupied', 'free', 'unknown', 'pose_final_m', 'pose_max_m',
+          'north_wall', 'south_wall', 'west_wall', 'box1', 'box2'):
+    print(f"  {k:>13}  raw: {summ(col(raw,k))}   | filtered: {summ(col(filt,k))}")
+
+print("\n=== 3. headline metric: ghost cells in the camera-visible zone ===")
+r, f = col(raw, 'ghost_inview'), col(filt, 'ghost_inview')
+print(f"  raw      values: {r}")
+print(f"  filtered values: {f}")
+red_means = 100 * (st.mean(r) - st.mean(f)) / st.mean(r)
+print(f"  reduction from the difference of means: (mean_raw {st.mean(r):.1f} - mean_filt {st.mean(f):.1f}) / mean_raw = {red_means:.1f}%")
+per_pair = [100 * (a - b) / a if a else float('nan') for a, b in zip(r, f)]
+print(f"  per-pair reductions (trial i raw vs trial i filtered): {[f'{v:.1f}%' for v in per_pair]}")
+print(f"  per-pair mean {st.mean(per_pair):.1f}%, sd {st.stdev(per_pair):.1f}%, range {min(per_pair):.1f}..{max(per_pair):.1f}%")
+print("  pairing method: by trial index. Runs were executed interleaved (t1_raw, t1_filtered, t2_raw, ...),")
+print("  so the two members of a pair ran back-to-back under the same machine load. SUV timing per pair:")
+for t, a, b in zip(pairs, raw, filt):
+    ka = set(a['suv_traj']) & set(b['suv_traj'])
+    dd = [abs(a['suv_traj'][k] - b['suv_traj'][k]) for k in ka]
+    print(f"    {t}: SUV distance at matching sim times, max |raw-filtered| = {max(dd):.3f} m over {len(ka)} samples")
+
+print("\n=== 4. outlier check (per condition, headline metric) ===")
+for lab, v in (('raw', r), ('filtered', f)):
+    med = st.median(v); q1, q3 = np.percentile(v, [25, 75]); iqr = q3 - q1
+    lo, hi = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+    out = [(pairs[i], x) for i, x in enumerate(v) if x < lo or x > hi]
+    print(f"  {lab:>8}: median {med}, IQR {q1}..{q3}, Tukey fence {lo:.1f}..{hi:.1f} -> outliers: {out if out else 'none'}")
+
+print("\n=== 5. distribution overlap ===")
+print(f"  raw min {min(r)}  vs filtered max {max(f)}  ->  {'NO overlap' if min(r) > max(f) else 'OVERLAP'}")
+print(f"  every pair shows a reduction: {all(b < a for a, b in zip(r, f))}")
+
+print("\n=== 6. paired test (descriptive, n=5) ===")
+t_stat, t_p = stats.ttest_rel(r, f)
+try:
+    w_stat, w_p = stats.wilcoxon(r, f)
+except Exception as e:
+    w_stat, w_p = float('nan'), float('nan')
+d = np.array(r) - np.array(f)
+print(f"  differences (raw - filtered): {d.tolist()}, mean {d.mean():.1f}, sd {d.std(ddof=1):.1f}")
+print(f"  paired t-test:        t = {t_stat:.3f}, p = {t_p:.4f}")
+print(f"  Wilcoxon signed-rank: W = {w_stat}, p = {w_p:.4f}   (with n=5 the smallest attainable p is 0.0625)")
+print("  CAVEAT: n=5 pairs from one scenario on one machine. These are descriptive statistics, not a")
+print("  formal significance result; the Wilcoxon test cannot reach p<0.05 at this sample size at all.")
+(slam_run.sh, slam_recorder.py, odom_logger.py and the experiment SLAM parameter file are reproduced
+verbatim in Validations/slam_raw_vs_filtered_2026-09-20.txt; only the recorder changed, see below.)
+
+
+6. RECORDER v1 -> v2 DIFF (harness only; not repository code)
+--------------------------------------------------------------
+slam_recorder.py lives in the scratchpad as measurement scaffolding, not in the robotverseny_gazebo24
+package, so there is no code commit for it. It is reproduced here so the change is auditable.
+--- /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_recorder_v1.py	2026-09-20 19:44:22.845165442 +0200
++++ /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_recorder.py	2026-09-20 19:44:22.858165351 +0200
+@@ -21,6 +21,11 @@
+         self.buf = Buffer(); self.listener = TransformListener(self.buf, self)
+         self.slam, self.ego, self.suv = [], [], []
+         self.map_msg = None
++        # write incrementally: an rclpy take_message crash must not cost the whole run
++        self.files = {}
++        for name, hdr in (('slam_pose.csv', 'stamp,x,y,yaw'), ('ego_gt.csv', 'stamp,x,y,yaw'),
++                          ('suv_gt.csv', 'stamp,odom_x,dist_to_camera')):
++            f = open(f'{outdir}/{name}', 'w', buffering=1); f.write(hdr + '\n'); self.files[name] = f
+         self.create_subscription(Odometry, '/odom_combined', self.on_ego, 20)
+         self.create_subscription(Odometry, '/crossing_vehicle/odom', self.on_suv, 20)
+         self.create_subscription(OccupancyGrid, '/map', self.on_map,
+@@ -28,12 +33,17 @@
+                                             reliability=QoSReliabilityPolicy.RELIABLE))
+         self.create_timer(0.1, self.tick)
+     def stamp(self, m): return m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
++    def row(self, name, vals):
++        self.files[name].write(','.join(f'{v:.6f}' for v in vals) + '\n')
+     def on_ego(self, m):
+-        p = m.pose.pose; self.ego.append((self.stamp(m), p.position.x, p.position.y, yaw_of(p.orientation)))
++        p = m.pose.pose; r = (self.stamp(m), p.position.x, p.position.y, yaw_of(p.orientation))
++        self.ego.append(r); self.row('ego_gt.csv', r)
+     def on_suv(self, m):
+-        p = m.pose.pose; self.suv.append((self.stamp(m), p.position.x, 17.43 - p.position.x))
++        p = m.pose.pose; r = (self.stamp(m), p.position.x, 17.43 - p.position.x)
++        self.suv.append(r); self.row('suv_gt.csv', r)
+     def on_map(self, m):
+         self.map_msg = m
++        self.save_map()
+         self.get_logger().info(f'/map {m.info.width}x{m.info.height} res {m.info.resolution} '
+                                f'origin ({m.info.origin.position.x:.3f}, {m.info.origin.position.y:.3f})', once=True)
+     def tick(self):
+@@ -42,14 +52,18 @@
+         except Exception:
+             return
+         tr = t.transform.translation
+-        self.slam.append((t.header.stamp.sec + t.header.stamp.nanosec * 1e-9, tr.x, tr.y, yaw_of(t.transform.rotation)))
++        r = (t.header.stamp.sec + t.header.stamp.nanosec * 1e-9, tr.x, tr.y, yaw_of(t.transform.rotation))
++        self.slam.append(r); self.row('slam_pose.csv', r)
++    def save_map(self):
++        if self.map_msg is None:
++            return
++        m = self.map_msg
++        np.savez(f'{self.outdir}/map.npz', data=np.array(m.data, dtype=np.int8).reshape(m.info.height, m.info.width),
++                 resolution=m.info.resolution, origin_x=m.info.origin.position.x,
++                 origin_y=m.info.origin.position.y, origin_yaw=yaw_of(m.info.origin.orientation),
++                 stamp=self.stamp(m))
+     def save(self):
+-        for name, rows, hdr in (('slam_pose.csv', self.slam, 'stamp,x,y,yaw'),
+-                                ('ego_gt.csv', self.ego, 'stamp,x,y,yaw'),
+-                                ('suv_gt.csv', self.suv, 'stamp,odom_x,dist_to_camera')):
+-            with open(f'{self.outdir}/{name}', 'w') as f:
+-                f.write(hdr + '\n')
+-                for r in rows: f.write(','.join(f'{v:.6f}' for v in r) + '\n')
++        for f in self.files.values(): f.flush()
+         if self.map_msg is not None:
+             m = self.map_msg
+             np.savez(f'{self.outdir}/map.npz', data=np.array(m.data, dtype=np.int8).reshape(m.info.height, m.info.width),
+@@ -63,10 +77,16 @@
+     rclpy.init()
+     node = SlamRecorder(sys.argv[1])
+     node.get_logger().info(f'slam_recorder started, writing to {sys.argv[1]}')
+-    try:
+-        rclpy.spin(node)
+-    except KeyboardInterrupt:
+-        pass
++    # rclpy can raise RuntimeError from take_message under load; keep spinning instead of dying,
++    # and never lose what was already written (CSV rows and map.npz are written as they arrive).
++    while rclpy.ok():
++        try:
++            rclpy.spin(node)
++            break
++        except KeyboardInterrupt:
++            break
++        except RuntimeError as e:
++            node.get_logger().error(f'rclpy take error, continuing: {e}')
+     node.save()
+ 
+ 
+
+
+7. CONCLUSION
+--------------
+- Ghost-point reduction is consistent, not a one-off: 5 of 5 pairs show it, per-pair reductions
+  63.2-75.3% (mean 71.0%), and the raw and filtered distributions do not overlap at all
+  (raw min 64, filtered max 25). The earlier single-run figure of 66.2% was typical.
+- Localization: unchanged and near zero in both conditions across all 10 runs. This scenario still
+  cannot demonstrate a localization benefit, and none is claimed.
+- Map coverage: the filtered map is consistently sparser (occupied -17%, unknown +6% on the means),
+  with static features slightly reduced but present in every run. This is the measured cost of
+  masking with inf.
+- Statistical strength: descriptive. n=5 pairs, one scenario, one machine, one obstacle trajectory
+  shape. The paired t-test's p<0.0001 should not be quoted without its assumptions; the Wilcoxon
+  result (p=0.0625) is at the floor for n=5. More pairs, and ideally more scenarios, are needed
+  before any formal significance claim.
+
+
+8. OBSERVATIONS THAT DON'T FIT THE PLAN
+----------------------------------------
+1. The harness, not the simulator, was the limiting factor: 9 discarded attempts out of 21, all from
+   map_saver flakiness or the recorder crash. Recorder v2 and the relaxed check should remove both.
+2. The rclpy take-message RuntimeError is not understood at root level; it was mitigated
+   (keep spinning, write incrementally) rather than fixed. It appeared under load in 5 attempts.
+3. Ghost-cell count depends on run duration (+0.97). Any future comparison should either fix the
+   scenario duration or normalise ghost counts by it; the current pairing handles it only because
+   paired runs are close in duration.
+4. Pair t3's two runs differ by 0.390 m in SUV distance at matching sim times, an order of magnitude
+   more than the closest pair (0.022 m). The scenario is scripted but not deterministic in timing.
+5. Only box1 and box2 ever appear in the maps; box3 and box4 are beyond LiDAR range from the parked
+   ego in every run, so the static-feature check rests on two boxes and three walls.
+6. The single-run report's numbers (68/23 ghost, 65/19 in-view) were reproduced by the new per-run
+   metrics script before the batch, confirming the metric definitions did not change between reports.
