@@ -1,0 +1,583 @@
+RAW SLAM vs FILTERED SLAM: HEADLINE COMPARISON
+==============================================
+Project : Cross-Modal Dynamic Point Masking for Robust 2D SLAM (thesis simulation)
+Date    : 2026-09-20 (runs 18:40-18:46 local time)
+Run by  : Claude Code (claude-opus-5), at the project owner's request
+Platform: Ubuntu 22.04.5 LTS, ROS 2 Humble, Gazebo Sim 8.15.0 (Harmonic), SLAM Toolbox 2.6.10
+Filter  : commit 87c073f (per-point projection, min_contour_area 30 px^2, depth_tolerance 0.8 m)
+Maps    : Validations/slam_comparison_2026-09-20_raw.pgm / .yaml
+          Validations/slam_comparison_2026-09-20_filtered.pgm / .yaml
+          Validations/slam_comparison_2026-09-20_maps.png  (both maps on one world canvas)
+
+RESULT SUMMARY
+--------------
+GHOST POINTS ....... MEASURABLY FEWER with the filter. Occupied cells on the SUV's traveled lane,
+                     excluding static structure: 68 (raw) -> 23 (filtered), 66.2% fewer. Restricted to
+                     the stretch where the SUV is inside the camera's view, i.e. where the filter can
+                     act at all: 65 -> 19, 70.8% fewer. The remainder (3 raw / 4 filtered) lies where
+                     the SUV is beside the ego and outside the camera view.
+LOCALIZATION ....... NO MEASURABLE DIFFERENCE, and no drift in either run. The ego is stationary
+                     (ground truth exactly x=-9.000000, y=-0.800000 throughout), and the SLAM pose
+                     estimate moved 0.030 m (raw) and 0.020 m (filtered) in total, with 0.0000 deg
+                     heading change. Both are below one map cell (0.05 m); the 0.01 m difference is
+                     not evidence of an improvement.
+MAP QUALITY ........ SLIGHTLY LOWER COVERAGE in the filtered map, not a degradation of the features
+                     themselves: occupied cells 353 -> 293, free 7583 -> 7243, unknown 6603 -> 7070.
+                     Static features are represented comparably (north wall 83 -> 75 cells, south wall
+                     87 -> 83, west wall 104 -> 104, box1 16 -> 13, box2 7 -> 7). Masked returns are
+                     published as inf, and an inf return contributes no ray, so the filtered run traces
+                     slightly less free space. Boxes 3 and 4 are absent from BOTH maps: at 12 m and
+                     16 m from the static ego they are beyond the 10 m LiDAR range.
+HONEST READING ..... The filter does what it is meant to do on the map (fewer ghost cells, clearly
+                     visible in the figure) but this scenario cannot show a localization benefit,
+                     because a stationary ego with a good static-feature view does not drift in the
+                     first place. Calling this a win for localization would be unsupported.
+
+SCENARIO CONSTRAINT THAT SHAPES THE WHOLE EXPERIMENT (read first)
+------------------------------------------------------------------
+MOG2 background subtraction assumes a static camera. With the ego driving, the entire image moves and
+detection collapses, so both runs use ego_move:=false and the ego stays parked at world (-9, -0.8)
+while the SUV drives past. Consequences:
+- "Localization drift along a driven trajectory" cannot be measured here. What is measured instead is
+  whether the moving obstacle corrupts the pose estimate of a stationary robot (it does not, in either
+  run).
+- Ghost points and static-map quality are measured normally.
+- A moving-ego comparison needs ego-motion compensation in the detector (not built), and is the
+  natural next step.
+
+SLAM PARAMETERS: ONE CHANGE, IDENTICAL IN BOTH RUNS
+---------------------------------------------------
+With a stationary robot, SLAM Toolbox's travel thresholds stop it from processing scans at all after
+the first ones, so neither map would accumulate anything. The experiment parameter file is the
+project's slam_params.yaml with only the two travel thresholds zeroed:
+$ diff robotverseny_bringup/config/slam_params.yaml slam_params_experiment.yaml
+26,27c26,27
+<     minimum_travel_distance: 0.1
+<     minimum_travel_heading: 0.1
+---
+>     minimum_travel_distance: 0.0
+>     minimum_travel_heading: 0.0
+Everything else (resolution 0.05, max_laser_range 10.0, minimum_time_interval 0.2, odom_frame
+odom_combined, map_frame slam_map, base_frame base_link, mode mapping) is unchanged and identical in
+both runs. scan_topic is overridden per run: /scan for raw, /scan_filtered for filtered.
+
+
+1. DETERMINISM AND COMPARABILITY OF THE TWO RUNS
+-------------------------------------------------
+Sources checked for randomness or timing dependence:
+- crossing_vehicle_driver.py and ego_vehicle_driver.py publish a constant Twist (linear.x = 0.5) on a
+  fixed 0.05 s timer. No RNG, no seeds, no state.
+$ grep -rn -i -E "random|seed|uniform|noise|gauss" robotverseny_bringup/src/*.py \
+    robotverseny_gazebo/worlds/two_way_road_world.sdf \
+    robotverseny_description/models/roboworks/model.sdf \
+    robotverseny_description/models/crossing_vehicle/model.sdf
+robotverseny_description/models/roboworks/model.sdf:537:              <noise>
+robotverseny_description/models/roboworks/model.sdf:538:                <type>gaussian</type>
+robotverseny_description/models/roboworks/model.sdf:541:              </noise>
+  The only noise block belongs to the IMU sensor, which never publishes (the world has no Imu system
+  plugin). The four gpu_lidar sensors and the camera have no noise blocks.
+- Spawn poses are fixed in the world file (ego -9, -0.8; SUV 9, 0.8, yaw pi).
+NOT fully deterministic: both drivers start on a 3 s wall-clock TimerAction and the real-time factor
+varies with load, so the SUV's position at a given sim time can differ slightly between runs. Each run
+therefore records its own ground truth, and the metrics use it.
+Measured agreement between the two runs (SUV distance to the camera at matching sim times):
+  n = 523 matched samples, max |raw - filtered| = 0.081 m, mean 0.076 m
+Ego ground truth (the ego must not move at all):
+raw     : samples 2663; all-zero samples 52 at integer stamps [1.0, 2.0, 3.0] (separate 1 Hz publisher, ignored)
+          real samples: x -9.000000..-9.000000 (spread 0.000000 m), y -0.800000..-0.800000 (spread 0.000000 m) -> ego is exactly stationary
+filtered: samples 2676; all-zero samples 52 at integer stamps [1.0, 2.0, 3.0] (separate 1 Hz publisher, ignored)
+          real samples: x -9.000000..-9.000000 (spread 0.000000 m), y -0.800000..-0.800000 (spread 0.000000 m) -> ego is exactly stationary
+
+
+2. HARNESS, AND THE ONE RUN THAT WAS DISCARDED
+-----------------------------------------------
+Each run starts the sim, the SUV odometry logger, (for the filtered run) the filter, SLAM Toolbox and
+the recorder as installed executables under job control, and stops each by process group. Before and
+after every run: `ps`/`pgrep` checks for gz sim, cross_modal_scan_filter and slam_toolbox.
+
+DISCARDED: the first raw run produced a map but no trajectory CSVs, because slam_recorder.py defined
+main() without an `if __name__ == "__main__"` guard, so the process exited immediately with an empty
+log ("kill: (-6770) - No such process" when stopping it). This was my scripting bug, not a sim fault.
+The guard was added, the recorder smoke-tested standalone (startup line + save with zero rows), and the
+raw run was repeated from scratch. Only the repeated run is used.
+
+Run scripts, verbatim:
+--- slam_run.sh ---
+#!/bin/bash
+# SLAM comparison run.  Usage: slam_run.sh <label> <scan_topic> <use_filter:0|1>
+# Ego stays still (ego_move:=false) because MOG2 needs a static camera. Everything is started as an
+# installed executable under job control and stopped by process group.
+LABEL=$1; SCAN_TOPIC=$2; USE_FILTER=$3
+S=/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad
+R=$S/slam_$LABEL; rm -rf $R; mkdir -p $R
+FILTER=~/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter
+SLAM=/opt/ros/humble/lib/slam_toolbox/async_slam_toolbox_node
+source /opt/ros/humble/setup.bash && source ~/ros2_ws/install/setup.bash
+echo "[pre] leftovers:"; ps -eo pid,args | grep -E "cross_modal_scan_filter|slam_toolbox|gz sim|ros2 launch|slam_recorder|odom_logger" | grep -v -E "grep|shell-snapshots|slam_run"; echo "  (exit=$? -> 1 means clean)"
+set -m
+ros2 launch robotverseny_bringup roboworks.launch.py ego_move:=false rviz:=false > $R/sim.log 2>&1 &
+LP=$!
+for i in $(seq 1 90); do pgrep -f '^gz sim server' >/dev/null && break; sleep 1; done
+python3 $S/odom_logger.py $R/odom.txt > $R/odom_logger.log 2>&1 &
+OP=$!
+if [ "$USE_FILTER" = "1" ]; then
+  $FILTER --ros-args -p use_sim_time:=true > $R/filter.log 2>&1 &
+  FP=$!
+  echo "[filter] started pid $FP: $(ps -o args= -p $FP | cut -c1-90)"
+else
+  FP=""
+  echo "[filter] NOT started (raw baseline; /scan_filtered is not published in this run)"
+fi
+$SLAM --ros-args --params-file $S/slam_params_experiment.yaml -p use_sim_time:=true -p scan_topic:=$SCAN_TOPIC > $R/slam.log 2>&1 &
+SP=$!
+python3 $S/slam_recorder.py $R > $R/recorder.log 2>&1 &
+RP=$!
+for i in $(seq 1 80); do [ -s $R/odom.txt ] && break; sleep 0.25; done
+sleep 8
+echo "[check] nodes:"; ros2 node list | sort
+echo "[check] SLAM subscribes:"; ros2 node info /slam_toolbox 2>/dev/null | sed -n '/Subscribers/,/Publishers/p' | grep -E "scan|/map|odom" 
+echo "[check] /scan_filtered publishers: $(ros2 topic info /scan_filtered 2>/dev/null | grep -c 'Publisher count: 1')"
+wait_d() { for i in $(seq 1 900); do d=$(tail -1 $R/odom.txt 2>/dev/null | awk '{print $3}'); [ -n "$d" ] && awk -v d=$d -v t=$1 'BEGIN{exit !(d<=t)}' && return; sleep 0.25; done; }
+wait_d -4.0
+echo "[scenario end] SUV odom: $(tail -1 $R/odom.txt)"
+sleep 6   # let the last map update land
+echo '$ ros2 run nav2_map_server map_saver_cli -f '$R'/map --ros-args -p use_sim_time:=true'
+timeout 60 ros2 run nav2_map_server map_saver_cli -f $R/map --ros-args -p use_sim_time:=true 2>&1 | tail -5
+kill -INT -- -$RP; sleep 3; cat $R/recorder.log
+[ -n "$FP" ] && kill -INT -- -$FP
+kill -INT -- -$SP; kill -INT -- -$OP; sleep 3
+kill -INT $LP; for i in $(seq 1 30); do kill -0 $LP 2>/dev/null || break; sleep 1; done; sleep 2
+echo '[post] $ ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "grep|shell-snapshots"'
+ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "grep|shell-snapshots|slam_run"; echo "  (exit=$? -> 1 means none)"
+echo '[post] $ pgrep -a -f cross_modal_scan_filter'; pgrep -a -f cross_modal_scan_filter | grep -v -E "shell-snapshots|slam_run"; echo "  (exit=$? -> 1 means none)"
+echo '[post] $ pgrep -a -f slam_toolbox'; pgrep -a -f slam_toolbox | grep -v -E "shell-snapshots|slam_run"; echo "  (exit=$? -> 1 means none)"
+ls -la $R | grep -E "map|csv"
+--- slam_recorder.py ---
+#!/usr/bin/env python3
+"""Records, for one SLAM run: the SLAM pose estimate (TF slam_map->base_link), the ego ground truth
+(/odom_combined), the SUV ground truth (/crossing_vehicle/odom) and the final /map. Writes CSVs and
+map.npz on SIGINT. Uses sim time."""
+import math, signal, sys
+import numpy as np
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, QoSDurabilityPolicy, QoSReliabilityPolicy
+from rclpy.time import Time
+from nav_msgs.msg import Odometry, OccupancyGrid
+from tf2_ros import Buffer, TransformListener
+
+def yaw_of(q):
+    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+class SlamRecorder(Node):
+    def __init__(self, outdir):
+        super().__init__('slam_recorder')
+        self.outdir = outdir
+        self.buf = Buffer(); self.listener = TransformListener(self.buf, self)
+        self.slam, self.ego, self.suv = [], [], []
+        self.map_msg = None
+        self.create_subscription(Odometry, '/odom_combined', self.on_ego, 20)
+        self.create_subscription(Odometry, '/crossing_vehicle/odom', self.on_suv, 20)
+        self.create_subscription(OccupancyGrid, '/map', self.on_map,
+                                 QoSProfile(depth=1, durability=QoSDurabilityPolicy.TRANSIENT_LOCAL,
+                                            reliability=QoSReliabilityPolicy.RELIABLE))
+        self.create_timer(0.1, self.tick)
+    def stamp(self, m): return m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+    def on_ego(self, m):
+        p = m.pose.pose; self.ego.append((self.stamp(m), p.position.x, p.position.y, yaw_of(p.orientation)))
+    def on_suv(self, m):
+        p = m.pose.pose; self.suv.append((self.stamp(m), p.position.x, 17.43 - p.position.x))
+    def on_map(self, m):
+        self.map_msg = m
+        self.get_logger().info(f'/map {m.info.width}x{m.info.height} res {m.info.resolution} '
+                               f'origin ({m.info.origin.position.x:.3f}, {m.info.origin.position.y:.3f})', once=True)
+    def tick(self):
+        try:
+            t = self.buf.lookup_transform('slam_map', 'base_link', Time())
+        except Exception:
+            return
+        tr = t.transform.translation
+        self.slam.append((t.header.stamp.sec + t.header.stamp.nanosec * 1e-9, tr.x, tr.y, yaw_of(t.transform.rotation)))
+    def save(self):
+        for name, rows, hdr in (('slam_pose.csv', self.slam, 'stamp,x,y,yaw'),
+                                ('ego_gt.csv', self.ego, 'stamp,x,y,yaw'),
+                                ('suv_gt.csv', self.suv, 'stamp,odom_x,dist_to_camera')):
+            with open(f'{self.outdir}/{name}', 'w') as f:
+                f.write(hdr + '\n')
+                for r in rows: f.write(','.join(f'{v:.6f}' for v in r) + '\n')
+        if self.map_msg is not None:
+            m = self.map_msg
+            np.savez(f'{self.outdir}/map.npz', data=np.array(m.data, dtype=np.int8).reshape(m.info.height, m.info.width),
+                     resolution=m.info.resolution, origin_x=m.info.origin.position.x,
+                     origin_y=m.info.origin.position.y, origin_yaw=yaw_of(m.info.origin.orientation),
+                     stamp=self.stamp(m))
+        print(f'saved: slam poses {len(self.slam)}, ego gt {len(self.ego)}, suv gt {len(self.suv)}, '
+              f'map {"yes" if self.map_msg is not None else "NO MAP RECEIVED"}')
+
+def main():
+    rclpy.init()
+    node = SlamRecorder(sys.argv[1])
+    node.get_logger().info(f'slam_recorder started, writing to {sys.argv[1]}')
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    node.save()
+
+
+if __name__ == '__main__':
+    main()
+
+
+3. RUN 1: RAW BASELINE (SLAM Toolbox subscribed to /scan; the filter node was NOT started)
+-------------------------------------------------------------------------------------------
+Console (raw):
+[filter] NOT started (raw baseline; /scan_filtered is not published in this run)
+[check] nodes:
+/crossing_vehicle_driver
+/path_steering_kmph_node
+/robot_state_publisher
+/ros_gz_bridge
+/scan_merger
+/slam_recorder
+/slam_toolbox
+/static_map_to_odom
+/suv_odom_logger
+/transform_listener_impl_5e5bcc2f2500
+/transform_listener_impl_654dc4f254b0
+[check] SLAM subscribes:
+    /map: nav_msgs/msg/OccupancyGrid
+    /scan: sensor_msgs/msg/LaserScan
+[check] /scan_filtered publishers: 0
+[scenario end] SUV odom: 45.968000000 21.486 -4.056
+$ ros2 run nav2_map_server map_saver_cli -f .../slam_raw/map --ros-args -p use_sim_time:=true
+[INFO] [map_io]: Writing map occupancy data to .../slam_raw/map.pgm
+[INFO] [map_io]: Writing map metadata to .../slam_raw/map.yaml
+[INFO] [map_io]: Map saved
+[INFO] [map_saver]: Map saved successfully
+[post] gz sim check -> exit=1 (none); pgrep cross_modal_scan_filter -> exit=1; pgrep slam_toolbox -> exit=1
+
+Recorder log (raw):
+[INFO] [1789922572.028277289] [slam_recorder]: slam_recorder started, writing to /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_raw
+[INFO] [1789922581.784358523] [slam_recorder]: /map 208x67 res 0.05000000074505806 origin (-10.012, -1.671)
+saved: slam poses 527, ego gt 2663, suv gt 1536, map yes
+SLAM Toolbox log (raw):
+[INFO] [1789922571.754442088] [slam_toolbox]: Node using stack size 40000000
+[INFO] [1789922571.775595500] [slam_toolbox]: Using solver plugin solver_plugins::CeresSolver
+[INFO] [1789922571.775784259] [slam_toolbox]: CeresSolver: Using SCHUR_JACOBI preconditioner.
+[WARN] [1789922573.971370700] [slam_toolbox]: minimum laser range setting (0.0 m) exceeds the capabilities of the used Lidar (0.1 m)
+Info: clipped range threshold to be within minimum and maximum range!
+Registering sensor: [Custom Described Lidar]
+[INFO] [1789922629.950837452] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+Saved map metadata (raw):
+image: map.pgm
+mode: trinary
+resolution: 0.05
+origin: [-10, -1.67, 0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.25
+Last SUV odometry sample (sim time, odom x, distance to camera): 55.182000000 26.093 -8.663
+
+
+4. RUN 2: FILTERED (SLAM Toolbox subscribed to /scan_filtered; the filter node running)
+-----------------------------------------------------------------------------------------
+Console (filtered):
+[check] nodes:
+/crossing_vehicle_driver
+/cross_modal_scan_filter
+/path_steering_kmph_node
+/robot_state_publisher
+/ros_gz_bridge
+/scan_merger
+/slam_recorder
+/slam_toolbox
+/static_map_to_odom
+/suv_odom_logger
+/transform_listener_impl_59d2982d44b0
+/transform_listener_impl_5f342c212e90
+[check] SLAM subscribes:
+    /map: nav_msgs/msg/OccupancyGrid
+    /scan_filtered: sensor_msgs/msg/LaserScan
+[check] /scan_filtered publishers: 1
+[scenario end] SUV odom: 46.274000000 21.559 -4.129
+$ ros2 run nav2_map_server map_saver_cli -f .../slam_filtered/map --ros-args -p use_sim_time:=true
+[INFO] [map_io]: Map saved
+[INFO] [map_saver]: Map saved successfully
+[post] gz sim check -> exit=1 (none); pgrep cross_modal_scan_filter -> exit=1; pgrep slam_toolbox -> exit=1
+
+Filter log (filtered run; confirms the committed 30 px^2 default and live intrinsics):
+[INFO] [1789922647.177237899] [cross_modal_scan_filter]: Cross-modal scan filter started: MOG2 history=140 varThreshold=9.0, warmup=20 frames, min contour area=30.0 px^2, sync slop=0.05 s.
+[INFO] [1789922648.164212185] [cross_modal_scan_filter]: Intrinsics from /camera_info: fx=554.3827128226441 cx=320.0
+Traceback (most recent call last):
+  File "/home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter", line 134, in <module>
+    main()
+  File "/home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter", line 128, in main
+    rclpy.spin(node)
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/__init__.py", line 229, in spin
+    executor.spin_once()
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 812, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 801, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(timeout_sec=timeout_sec)
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 784, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 681, in _wait_for_ready_callbacks
+    wait_set.wait(timeout_nsec)
+KeyboardInterrupt
+Recorder log (filtered):
+[INFO] [1789922647.154235401] [slam_recorder]: slam_recorder started, writing to /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_filtered
+[INFO] [1789922656.233735319] [slam_recorder]: /map 208x67 res 0.05000000074505806 origin (-10.012, -1.671)
+saved: slam poses 534, ego gt 2676, suv gt 1543, map yes
+SLAM Toolbox log (filtered):
+[INFO] [1789922646.204563051] [slam_toolbox]: Node using stack size 40000000
+[INFO] [1789922646.225203515] [slam_toolbox]: Using solver plugin solver_plugins::CeresSolver
+[INFO] [1789922646.225389855] [slam_toolbox]: CeresSolver: Using SCHUR_JACOBI preconditioner.
+[WARN] [1789922648.298429774] [slam_toolbox]: minimum laser range setting (0.0 m) exceeds the capabilities of the used Lidar (0.1 m)
+Info: clipped range threshold to be within minimum and maximum range!
+Registering sensor: [Custom Described Lidar]
+[INFO] [1789922705.029415668] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+Saved map metadata (filtered):
+image: map.pgm
+mode: trinary
+resolution: 0.05
+origin: [-10, -1.67, 0]
+negate: 0
+occupied_thresh: 0.65
+free_thresh: 0.25
+Last SUV odometry sample: 55.386000000 26.115 -8.685
+
+
+5. METRICS
+-----------
+Metric script (first pass), verbatim:
+"""Metrics for the raw vs filtered SLAM comparison.
+World frame: ego laser static at (-9, -0.8), yaw 0. slam_map is anchored at the ego's initial pose, so
+world = slam_map + (offset), with offset derived from the recorded SLAM pose at t0 and the known ego pose.
+Occupied cell = occupancy value >= 65 (nav2 convention for 'occupied' after map_saver thresholding).
+Ghost band = SUV lane y in [0.5, 1.1] (contains no static geometry: boxes are at |y|=1.35..1.65,
+walls at |y|=1.65..1.75). Control band = ego lane y in [-1.1, -0.5]."""
+import numpy as np, csv, sys, math
+S = '/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad'
+EGO_W = (-9.0, -0.8)
+BOXES = [(-6, 1.5), (-2, -1.5), (3, 1.5), (7, -1.5)]   # 0.6 x 0.3 footprints
+def load_csv(p):
+    with open(p) as f: return [[float(v) for v in row] for row in list(csv.reader(f))[1:]]
+def cells(run):
+    z = np.load(f'{S}/slam_{run}/map.npz')
+    g = z['data']; res = float(z['resolution']); ox, oy = float(z['origin_x']), float(z['origin_y'])
+    ys, xs = np.nonzero(g >= 65)
+    mx = ox + (xs + 0.5) * res; my = oy + (ys + 0.5) * res     # slam_map coords
+    sp = load_csv(f'{S}/slam_{run}/slam_pose.csv')
+    off = (EGO_W[0] - sp[0][1], EGO_W[1] - sp[0][2])           # slam_map -> world (yaw ~ 0, checked below)
+    return dict(g=g, res=res, wx=mx + off[0], wy=my + off[1], sp=sp, off=off,
+                ego=load_csv(f'{S}/slam_{run}/ego_gt.csv'), suv=load_csv(f'{S}/slam_{run}/suv_gt.csv'),
+                total=int((g >= 65).sum()), unknown=int((g < 0).sum()), free=int(((g >= 0) & (g < 65)).sum()))
+R, F = cells('raw'), cells('filtered')
+
+print("=== 0. run comparability (same scripted SUV trajectory?) ===")
+for lab, d in (('raw', R), ('filtered', F)):
+    t0 = d['suv'][0][0]; print(f"  {lab:8}: SUV samples {len(d['suv'])}, sim time {t0:.2f}..{d['suv'][-1][0]:.2f} s, "
+                               f"distance {d['suv'][0][2]:.2f} -> {d['suv'][-1][2]:.2f} m")
+gr = {round(r[0], 1): r[2] for r in R['suv']}; gf = {round(r[0], 1): r[2] for r in F['suv']}
+common = sorted(set(gr) & set(gf)); diffs = [abs(gr[t] - gf[t]) for t in common]
+print(f"  SUV distance at matching sim times: n={len(common)}, max |raw-filtered| = {max(diffs):.3f} m, "
+      f"mean {np.mean(diffs):.3f} m")
+for lab, d in (('raw', R), ('filtered', F)):
+    e = np.array(d['ego'])[:, 1:3]; print(f"  {lab:8}: ego ground-truth motion over the run: "
+                                          f"max |x| {np.abs(e[:,0]).max():.4f} m, max |y| {np.abs(e[:,1]).max():.4f} m (static ego)")
+
+print("\n=== 1. map frame check (world transform sanity) ===")
+for lab, d in (('raw', R), ('filtered', F)):
+    print(f"  {lab:8}: slam_map->world offset {d['off'][0]:.3f}, {d['off'][1]:.3f} (expect ~ -9.000, -0.800); "
+          f"first SLAM pose ({d['sp'][0][1]:.4f}, {d['sp'][0][2]:.4f}, yaw {d['sp'][0][3]:.4f})")
+    wall_n = d['wy'][(np.abs(d['wy'] - 1.7) <= 0.15)]; wall_s = d['wy'][(np.abs(d['wy'] + 1.7) <= 0.15)]
+    print(f"            occupied cells near north wall y=+1.7: {len(wall_n)} (median y {np.median(wall_n):.3f}), "
+          f"south wall y=-1.7: {len(wall_s)} (median y {np.median(wall_s):.3f})")
+
+print("\n=== 2. ghost points: occupied cells in the SUV lane band (y in [0.5, 1.1]) ===")
+print(f"{'run':>9} {'occupied_total':>14} {'ghost_band':>10} {'control_band(ego lane)':>23}")
+for lab, d in (('raw', R), ('filtered', F)):
+    ghost = (d['wy'] >= 0.5) & (d['wy'] <= 1.1); ctrl = (d['wy'] >= -1.1) & (d['wy'] <= -0.5)
+    d['ghost_xy'] = (d['wx'][ghost], d['wy'][ghost])
+    print(f"{lab:>9} {d['total']:>14} {int(ghost.sum()):>10} {int(ctrl.sum()):>23}")
+for lab, d in (('raw', R), ('filtered', F)):
+    gx, gy = d['ghost_xy']
+    if len(gx): print(f"  {lab}: ghost cells x range {gx.min():.2f}..{gx.max():.2f} m, "
+                      f"x histogram per 2 m: {np.histogram(gx, bins=np.arange(-10, 11, 2))[0].tolist()}")
+    else: print(f"  {lab}: no ghost cells")
+
+print("\n=== 3. localization: SLAM pose of the stationary ego (drift from its own first estimate) ===")
+print(f"{'run':>9} {'samples':>8} {'final dx,dy (m)':>18} {'final |dp| (m)':>15} {'max |dp| (m)':>13} {'final dyaw (deg)':>17} {'max |dyaw| (deg)':>17}")
+for lab, d in (('raw', R), ('filtered', F)):
+    a = np.array(d['sp']); p = a[:, 1:3] - a[0, 1:3]; yaw = np.degrees(a[:, 3] - a[0, 3])
+    n = np.linalg.norm(p, axis=1)
+    print(f"{lab:>9} {len(a):>8} {p[-1,0]:>8.4f},{p[-1,1]:>8.4f} {n[-1]:>15.4f} {n.max():>13.4f} {yaw[-1]:>17.4f} {np.abs(yaw).max():>17.4f}")
+
+print("\n=== 4. static-feature sanity ===")
+print(f"{'feature':>22} {'raw':>7} {'filtered':>9}")
+def count(d, f): return int(f(d['wx'], d['wy']).sum())
+feats = [('north wall |y-1.7|<0.15', lambda x, y: np.abs(y - 1.7) <= 0.15),
+         ('south wall |y+1.7|<0.15', lambda x, y: np.abs(y + 1.7) <= 0.15),
+         ('west wall x<-9.8', lambda x, y: x <= -9.8), ('east wall x>9.8', lambda x, y: x >= 9.8)]
+for i, (bx, by) in enumerate(BOXES, 1):
+    feats.append((f'box{i} ({bx},{by})', lambda x, y, bx=bx, by=by: (np.abs(x - bx) <= 0.4) & (np.abs(y - by) <= 0.25)))
+for name, f in feats: print(f"{name:>22} {count(R, f):>7} {count(F, f):>9}")
+print(f"{'map cells occupied':>22} {R['total']:>7} {F['total']:>9}")
+print(f"{'map cells free':>22} {R['free']:>7} {F['free']:>9}")
+print(f"{'map cells unknown':>22} {R['unknown']:>7} {F['unknown']:>9}")
+
+Output, raw (two lines in it are superseded and corrected below: the "ego ground-truth motion" line
+printed |x| magnitudes rather than a range, and the ghost-band count still included west-wall cells):
+=== 0. run comparability (same scripted SUV trajectory?) ===
+  raw     : SUV samples 1536, sim time 0.03..52.22 s, distance 17.43 -> -7.18 m
+  filtered: SUV samples 1543, sim time 0.03..52.46 s, distance 17.43 -> -7.22 m
+  SUV distance at matching sim times: n=523, max |raw-filtered| = 0.081 m, mean 0.076 m
+  raw     : ego ground-truth motion over the run: max |x| 9.0000 m, max |y| 0.8000 m (static ego)
+  filtered: ego ground-truth motion over the run: max |x| 9.0000 m, max |y| 0.8000 m (static ego)
+
+=== 1. map frame check (world transform sanity) ===
+  raw     : slam_map->world offset 0.000, 0.000 (expect ~ -9.000, -0.800); first SLAM pose (-9.0000, -0.8000, yaw -0.0000)
+            occupied cells near north wall y=+1.7: 83 (median y 1.654), south wall y=-1.7: 87 (median y -1.646)
+  filtered: slam_map->world offset 0.000, 0.000 (expect ~ -9.000, -0.800); first SLAM pose (-9.0000, -0.8000, yaw -0.0000)
+            occupied cells near north wall y=+1.7: 75 (median y 1.654), south wall y=-1.7: 83 (median y -1.646)
+
+=== 2. ghost points: occupied cells in the SUV lane band (y in [0.5, 1.1]) ===
+      run occupied_total ghost_band  control_band(ego lane)
+      raw            353         83                      24
+ filtered            293         38                      24
+  raw: ghost cells x range -9.99..0.71 m, x histogram per 2 m: [17, 1, 5, 18, 32, 10, 0, 0, 0, 0]
+  filtered: ghost cells x range -9.99..0.76 m, x histogram per 2 m: [17, 2, 1, 3, 11, 4, 0, 0, 0, 0]
+
+=== 3. localization: SLAM pose of the stationary ego (drift from its own first estimate) ===
+      run  samples    final dx,dy (m)  final |dp| (m)  max |dp| (m)  final dyaw (deg)  max |dyaw| (deg)
+      raw      527   0.0300,  0.0000          0.0300        0.0300            0.0000            0.0000
+ filtered      534   0.0200,  0.0000          0.0200        0.0200            0.0000            0.0000
+
+=== 4. static-feature sanity ===
+               feature     raw  filtered
+north wall |y-1.7|<0.15      83        75
+south wall |y+1.7|<0.15      87        83
+      west wall x<-9.8     104       104
+       east wall x>9.8       0         0
+         box1 (-6,1.5)      16        13
+        box2 (-2,-1.5)       7         7
+          box3 (3,1.5)       0         0
+         box4 (7,-1.5)       0         0
+    map cells occupied     353       293
+        map cells free    7583      7243
+     map cells unknown    6603      7070
+
+5a. Map frame check
+The first SLAM pose in both runs is exactly (-9.0000, -0.8000, yaw -0.0000), i.e. slam_map coincides
+with the world frame here (odom_combined is world-aligned for this static ego), so the slam_map->world
+offset is (0, 0). Sanity: occupied cells near the north wall have median y = 1.654 m and near the south
+wall median y = -1.646 m, matching the wall inner faces at +-1.65 m (0.1 m thick walls centred at
++-1.7 m).
+
+5b. Ghost points, corrected
+The SUV-lane band y in [0.5, 1.1] also crosses the WEST WALL at x ~ -10.0, which is static structure,
+so cells with x <= -9.8 are excluded. Script, verbatim:
+"""Ghost-cell count, corrected: the SUV-lane band y in [0.5,1.1] also crosses the WEST WALL at
+x ~ -10.0 (wall spans the full road width), so cells with x <= -9.8 are static structure and are
+excluded. Remaining occupied cells in the band lie on the SUV's traveled path and are explained by no
+static feature (boxes are at |y| = 1.35..1.65, walls at |y| >= 1.65 or x <= -9.8 / x >= 9.8).
+Split: SUV inside the camera view (x >= -6.03, i.e. distance to camera >= 2.4 m, the measured distance
+at which the blob leaves the image) vs outside it."""
+import numpy as np
+S='/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad'
+res={}
+for run in ('raw','filtered'):
+    z=np.load(f'{S}/slam_{run}/map.npz'); g=z['data']; r=float(z['resolution'])
+    ys,xs=np.nonzero(g>=65); wx=float(z['origin_x'])+(xs+0.5)*r; wy=float(z['origin_y'])+(ys+0.5)*r
+    band=(wy>=0.5)&(wy<=1.1); wall=wx<=-9.8
+    ghost=band&~wall; inview=ghost&(wx>=-6.03); outview=ghost&(wx<-6.03)
+    res[run]=dict(total=int((g>=65).sum()), band=int(band.sum()), wall_in_band=int((band&wall).sum()),
+                  ghost=int(ghost.sum()), inview=int(inview.sum()), outview=int(outview.sum()),
+                  xs=np.sort(wx[ghost]))
+print(f"{'run':>9} {'occupied':>9} {'band cells':>11} {'west wall in band':>18} {'GHOST cells':>12} {'SUV in view':>12} {'SUV out of view':>16}")
+for run in ('raw','filtered'):
+    d=res[run]; print(f"{run:>9} {d['total']:>9} {d['band']:>11} {d['wall_in_band']:>18} {d['ghost']:>12} {d['inview']:>12} {d['outview']:>16}")
+r,f=res['raw'],res['filtered']
+print(f"\nghost cells: {r['ghost']} -> {f['ghost']}  ({100*(r['ghost']-f['ghost'])/r['ghost']:.1f}% fewer)")
+print(f"  where the filter can act (SUV in camera view): {r['inview']} -> {f['inview']}  ({100*(r['inview']-f['inview'])/r['inview']:.1f}% fewer)")
+print(f"  where the SUV is outside the camera view:      {r['outview']} -> {f['outview']}")
+for run in ('raw','filtered'):
+    d=res[run]; h=np.histogram(d['xs'],bins=np.arange(-10,11,2))[0].tolist()
+    print(f"  {run:8} ghost x range {d['xs'].min():.2f}..{d['xs'].max():.2f} m; per-2 m histogram from -10: {h}")
+Output, raw:
+      run  occupied  band cells  west wall in band  GHOST cells  SUV in view  SUV out of view
+      raw       353          83                 15           68           65                3
+ filtered       293          38                 15           23           19                4
+
+ghost cells: 68 -> 23  (66.2% fewer)
+  where the filter can act (SUV in camera view): 65 -> 19  (70.8% fewer)
+  where the SUV is outside the camera view:      3 -> 4
+  raw      ghost x range -9.74..0.71 m; per-2 m histogram from -10: [2, 1, 5, 18, 32, 10, 0, 0, 0, 0]
+  filtered ghost x range -9.74..0.76 m; per-2 m histogram from -10: [2, 2, 1, 3, 11, 4, 0, 0, 0, 0]
+No other static feature lies in the band: the parked boxes are at |y| = 1.35..1.65 m and the north and
+south walls at |y| >= 1.65 m, all outside y in [0.5, 1.1].
+
+5c. Localization
+From section 5's table: over the whole run the stationary ego's SLAM pose estimate moved 0.0300 m
+(raw, final and maximum identical) and 0.0200 m (filtered), with final and maximum heading change
+0.0000 deg in both. Ground truth motion is exactly zero (section 1). Both errors are below the 0.05 m
+map resolution, so the 0.01 m difference between the runs is not a meaningful improvement.
+
+5d. Static-feature sanity
+From section 5's table: north wall 83 -> 75 cells, south wall 87 -> 83, west wall 104 -> 104,
+box1 (-6, 1.5) 16 -> 13, box2 (-2, -1.5) 7 -> 7, box3 and box4 0 -> 0 (out of LiDAR range from the
+static ego). Totals: occupied 353 -> 293, free 7583 -> 7243, unknown 6603 -> 7070. The filtered map is
+slightly sparser everywhere, consistent with masked returns being published as inf: an inf return
+contributes no endpoint and no ray, so slightly less free space and slightly fewer wall hits are
+accumulated. The static features remain present and in the right places in both maps; this is a
+coverage difference, not a distortion.
+
+
+6. MAPS
+--------
+Raw:      Validations/slam_comparison_2026-09-20_raw.pgm      (+ .yaml)
+Filtered: Validations/slam_comparison_2026-09-20_filtered.pgm (+ .yaml)
+Figure:   Validations/slam_comparison_2026-09-20_maps.png
+The figure paints both maps on one world canvas (0.05 m cells, x -10.3..10.3, y -2.0..2.0): black =
+occupied, white = free, grey = unknown, red = occupied cells in the SUV lane band excluding the west
+wall (the ghost cells counted in 5b), green lines = the band edges y = 0.5 and 1.1 m, blue dot = the
+static ego. The raw panel shows a dense red trail along the SUV's path; the filtered panel shows a
+sparse one.
+
+
+7. CONCLUSION (plainly stated)
+-------------------------------
+- Ghost points: the filtered run has measurably fewer. 68 -> 23 ghost cells overall (66.2% fewer), and
+  65 -> 19 (70.8% fewer) over the stretch where the SUV is inside the camera's field of view. This is
+  the headline result and it is a real, measured improvement in this scenario.
+- Localization: inconclusive by construction. Neither run drifts (0.030 m vs 0.020 m total pose
+  movement for a robot that never moves, no heading change), so this scenario cannot demonstrate a
+  localization benefit. Nothing here supports a claim that the filter improves localization.
+- Map quality: the filtered map keeps the static features but is slightly sparser (occupied
+  353 -> 293, unknown 6603 -> 7070). The filter is not degrading the static map, it is contributing
+  fewer rays; still, an additional cost of masking that should be stated in the thesis.
+- Scope: one scenario, one obstacle, a stationary ego, and a single run per condition. The run-to-run
+  SUV trajectory difference is small (max 0.081 m at matching sim times) but the experiment is not
+  repeated, so these numbers are a single sample per condition, not a statistic.
+
+
+8. OBSERVATIONS THAT DON'T FIT THE PLAN
+----------------------------------------
+1. The ego must be stationary for MOG2, so the headline "localization drift" metric cannot be
+   exercised as intended. Ego-motion compensation in the detector is the prerequisite for that
+   experiment.
+2. SLAM Toolbox needed minimum_travel_distance/heading = 0 to process scans at all from a stationary
+   robot. Applied identically to both runs, but it means these runs use a non-default SLAM
+   configuration.
+3. /odom_combined emits an all-zero pose once per second (52 samples per run at exact integer stamps)
+   alongside the real pose; those samples are excluded in the ground-truth check. Present in both runs.
+4. Masked returns published as inf reduce free-space ray tracing, which is why the filtered map has
+   more unknown cells. A future option is to publish masked returns as range_max+ (or to keep them for
+   ray tracing while excluding them from the pose graph), if the loss of coverage matters.
+5. Ghost cells remain in the filtered map on the stretch where the SUV is outside the camera view
+   (3 raw / 4 filtered); the difference there is noise, not signal.
+6. Boxes 3 and 4 never appear in either map: from the parked ego they are 12 m and 16 m away, beyond
+   the 10 m LiDAR range. They cannot serve as map-quality evidence in this scenario.
+7. The first ghost count (section 5, superseded) included 15 west-wall cells per run in the band; the
+   corrected count in 5b excludes them. Both numbers are shown rather than silently replaced.
