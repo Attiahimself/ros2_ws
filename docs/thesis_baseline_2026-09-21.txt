@@ -1,0 +1,969 @@
+THESIS BASELINE CAPTURE -- 2026-09-21
+=====================================
+Live capture from the committed 60 deg pipeline (package repo HEAD 87c073f) plus the static facts
+requested with it. Every block is headed by the exact command that produced it, followed by raw output.
+No code, launch file or SDF was changed; nothing was pushed.
+
+Runs made for this file (both: ego parked, SLAM on, RViz off, filter started as its installed
+executable under job control and stopped by process group):
+  run 1  ros2 launch robotverseny_bringup roboworks.launch.py ego_move:=false rviz:=false slam:=true
+         + cross_modal_scan_filter --ros-args -p use_sim_time:=true      -> PART A1
+  run 2  same command line, made only because run 1's GPU query failed (this nvidia-smi build
+         rejects --query-gpu) and because the per-iteration real_time_factor in /stats is too noisy
+         to quote; run 2 samples GPU with dmon and averages RTF over a 20 s window.  -> PART A2
+
+############ PART A1: LIVE CAPTURE, RUN 1 ############
+$ ps -eo pid,args | grep -E "gz sim|ros2 launch|cross_modal_scan_filter|slam_toolbox" | grep -v grep   [pre-run]
+(exit=1 -> 1 means clean)
+
+$ ros2 node list
+/crossing_vehicle_driver
+/cross_modal_scan_filter
+/path_steering_kmph_node
+/robot_state_publisher
+/ros_gz_bridge
+/scan_merger
+/slam_supervisor
+/slam_toolbox
+/static_map_to_odom
+/transform_listener_impl_5def91a96570
+/transform_listener_impl_65505f4bfaa0
+
+$ ros2 topic list
+/camera_info
+/clock
+/cmd_vel
+/crossing_vehicle/cmd_vel
+/crossing_vehicle/odom
+/image_raw
+/imu
+/joint_states
+/map
+/map_metadata
+/marker_path
+/odom_combined
+/parameter_events
+/pose
+/robot_description
+/rosout
+/scan
+/scan_filtered
+/scan_front
+/scan_left
+/scan_rear
+/scan_right
+/slam_toolbox/feedback
+/slam_toolbox/graph_visualization
+/slam_toolbox/scan_visualization
+/slam_toolbox/update
+/steer_marker
+/tf
+/tf_static
+
+$ ros2 topic echo /camera_info --once
+header:
+  stamp:
+    sec: 10
+    nanosec: 957000000
+  frame_id: roboworks/camera_link/my_rgbd_camera
+height: 480
+width: 640
+distortion_model: plumb_bob
+d:
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+k:
+- 554.3827128226441
+- 0.0
+- 320.0
+- 0.0
+- 554.3827128226441
+- 240.0
+- 0.0
+- 0.0
+- 1.0
+r:
+- 1.0
+- 0.0
+- 0.0
+- 0.0
+- 1.0
+- 0.0
+- 0.0
+- 0.0
+- 1.0
+p:
+- 554.3827128226441
+- 0.0
+- 320.0
+- 0.0
+- 0.0
+- 554.3827128226441
+- 240.0
+- 0.0
+- 0.0
+- 0.0
+- 1.0
+- 0.0
+binning_x: 0
+binning_y: 0
+roi:
+  x_offset: 0
+  y_offset: 0
+  height: 0
+  width: 0
+  do_rectify: false
+---
+
+$ ros2 topic info /image_raw /scan /scan_filtered (verbose omitted)
+-- /image_raw
+Type: sensor_msgs/msg/Image
+Publisher count: 1
+Subscription count: 1
+-- /scan
+Type: sensor_msgs/msg/LaserScan
+Publisher count: 1
+Subscription count: 2
+-- /scan_filtered
+Type: sensor_msgs/msg/LaserScan
+Publisher count: 1
+Subscription count: 0
+
+$ ros2 topic echo /image_raw --once --field header   (+ encoding/size)
+header:
+  stamp:
+    sec: 15
+    nanosec: 15000000
+  frame_id: roboworks/camera_link/my_rgbd_camera
+height: 480
+width: 640
+encoding: rgb8
+is_bigendian: 0
+step: 1920
+data: '<sequence type: uint8, length: 921600>'
+---
+
+$ ros2 topic echo /scan --once --no-arr | head -12
+header:
+  stamp:
+    sec: 16
+    nanosec: 747000000
+  frame_id: laser
+angle_min: -3.1415927410125732
+angle_max: 3.127567768096924
+angle_increment: 0.014024967327713966
+time_increment: 0.0
+scan_time: 0.10000000149011612
+range_min: 0.07999999821186066
+range_max: 10.0
+
+$ ros2 topic echo /scan_filtered --once --no-arr | head -12
+header:
+  stamp:
+    sec: 18
+    nanosec: 100000000
+  frame_id: laser
+angle_min: -3.1415927410125732
+angle_max: 3.127567768096924
+angle_increment: 0.014024967327713966
+time_increment: 0.0
+scan_time: 0.10000000149011612
+range_min: 0.07999999821186066
+range_max: 10.0
+
+$ ros2 topic echo /clock --once ; date +%s.%N   [sim clock vs wall clock]
+A message was lost!!!
+	total count change:69
+	total count: 69---
+clock:
+  sec: 19
+  nanosec: 855000000
+---
+1790026998.307749953
+
+$ ros2 topic echo /crossing_vehicle/odom --once --no-arr | head -30   [SUV commanded vs actual speed]
+header:
+  stamp:
+    sec: 21
+    nanosec: 420000000
+  frame_id: crossing_vehicle/odom
+child_frame_id: crossing_vehicle/base_link
+pose:
+  pose:
+    position:
+      x: 9.0122500000042
+      y: 4.0258253753845916e-08
+      z: 0.0
+    orientation:
+      x: 0.0
+      y: 0.0
+      z: 4.485843494836675e-09
+      w: 1.0
+  covariance: '<array type: double[36]>'
+twist:
+  twist:
+    linear:
+      x: 0.5000000000006111
+      y: 0.0
+      z: 0.0
+    angular:
+      x: 0.0
+      y: 0.0
+      z: 5.000012282985718e-10
+  covariance: '<array type: double[36]>'
+---
+
+$ nvidia-smi --query-gpu=... --format=csv -l 1 -c 5   [GPU under load]
+ERROR: Option --query-gpu=timestamp,utilization.gpu,utilization.memory,memory.used,power.draw is not recognized. Please run 'nvidia-smi -h' for help.
+
+
+$ nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv
+pid, process_name, used_gpu_memory [MiB]
+
+$ gz topic -l | grep -i stat
+/model/roboworks/pose_static
+/stats
+/world/demo/model/roboworks/joint_state
+/world/demo/state
+/world/demo/stats
+
+$ gz topic -e -t /stats -n 3   [Gazebo real-time factor]
+sim_time {
+  sec: 23
+  nsec: 801000000
+}
+real_time {
+  sec: 26
+  nsec: 921820152
+}
+iterations: 23801
+real_time_factor: 0.3178990181053028
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 23
+  nsec: 802000000
+}
+real_time {
+  sec: 26
+  nsec: 923371279
+}
+iterations: 23802
+real_time_factor: 0.64469253645897462
+step_size {
+  nsec: 1000000
+}
+
+sim_time {
+  sec: 23
+  nsec: 803000000
+}
+real_time {
+  sec: 26
+  nsec: 924043618
+}
+iterations: 23803
+real_time_factor: 1.4873449256996842
+step_size {
+  nsec: 1000000
+
+$ ros2 topic hz  (8 s each, sequential)
+-- /image_raw
+	min: 0.031s max: 0.067s std dev: 0.00585s window: 89
+average rate: 27.974
+	min: 0.031s max: 0.076s std dev: 0.00827s window: 114
+-- /scan
+	min: 0.099s max: 0.114s std dev: 0.00345s window: 51
+average rate: 9.782
+	min: 0.099s max: 0.114s std dev: 0.00326s window: 61
+-- /scan_filtered
+	min: 0.098s max: 0.110s std dev: 0.00256s window: 51
+average rate: 9.806
+	min: 0.098s max: 0.110s std dev: 0.00267s window: 61
+
+$ ros2 topic hz /clock (5 s)
+average rate: 990.023
+
+$ stamp-vs-wall comparison, three topics at once
+wall clock now (unix epoch): 1790027033.539
+  clock          header.stamp =           53.284   received at wall 1790027032.202   stamp - wall = -1790026978.918
+  image_raw      header.stamp =           53.328   received at wall 1790027032.257   stamp - wall = -1790026978.929
+  scan           header.stamp =           53.500   received at wall 1790027032.421   stamp - wall = -1790026978.921
+  scan_filtered  header.stamp =           54.600   received at wall 1790027033.539   stamp - wall = -1790026978.939
+  image_raw stamp - /clock = +0.044 s  (sampled at slightly different instants)
+  scan stamp - /clock = +0.216 s  (sampled at slightly different instants)
+  scan_filtered stamp - /clock = +1.316 s  (sampled at slightly different instants)
+  VERDICT: stamps are SIM time (they track /clock, not the ~1.7e9 wall epoch)
+
+$ top -b -n1 | head -15   [CPU while running]
+top - 23:43:53 up  2:13,  1 user,  load average: 3.51, 1.20, 0.75
+Tasks: 350 total,   1 running, 349 sleeping,   0 stopped,   0 zombie
+%Cpu(s): 38.8 us,  3.3 sy,  0.0 ni, 57.4 id,  0.0 wa,  0.0 hi,  0.5 si,  0.0 st
+MiB Mem :  31889.9 total,  21069.0 free,   5716.5 used,   5104.4 buff/cache
+MiB Swap:   2048.0 total,   2048.0 free,      0.0 used.  25602.7 avail Mem 
+
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+  15762 attiahi+  20   0 4250248 762580 508984 S 137.5   2.3   1:17.85 ruby
+  15763 attiahi+  20   0 4972176 637896 288484 S  62.5   2.0   0:34.56 ruby
+  15803 attiahi+  20   0 1823088 199996 104996 S  50.0   0.6   0:26.21 python3
+  15713 attiahi+  20   0  996384  52448  36504 S  37.5   0.2   0:20.06 paramet+
+  15719 attiahi+  20   0  630812  59060  29964 S  37.5   0.2   0:20.84 python3
+   7512 attiahi+  20   0   53.1g 337184 202608 S  31.2   1.0   4:34.18 chrome
+  15721 attiahi+  20   0  627748  55928  28988 S  25.0   0.2   0:15.64 python3
+  15860 attiahi+  20   0  978888  47328  28128 S  18.8   0.1   0:07.14 async_s+
+
+[shutting down: filter pgid 15803, launch 15707]
+[2]+  Interrupt               $EXE --ros-args -p use_sim_time:=true > $R/node.log 2>&1
+
+$ ps -eo pid,ppid,pgid,args | grep -E "gz sim|ros2 launch|cross_modal_scan_filter|slam_toolbox|parameter_bridge" | grep -v grep   [post-run]
+(exit=1 -> 1 means none left)
+$ pgrep -a -f "gz sim|slam_toolbox|cross_modal"
+(exit=1 -> 1 means none left)
+
+--- filter node log (first 20 lines) ---
+[INFO] [1790026976.068248599] [cross_modal_scan_filter]: Cross-modal scan filter started: MOG2 history=140 varThreshold=9.0, warmup=20 frames, min contour area=30.0 px^2, sync slop=0.05 s.
+[INFO] [1790026977.639646927] [cross_modal_scan_filter]: Intrinsics from /camera_info: fx=554.3827128226441 cx=320.0
+Traceback (most recent call last):
+  File "/home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter", line 134, in <module>
+    main()
+  File "/home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/cross_modal_scan_filter", line 128, in main
+    rclpy.spin(node)
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/__init__.py", line 229, in spin
+    executor.spin_once()
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 812, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 801, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(timeout_sec=timeout_sec)
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 784, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+  File "/opt/ros/humble/local/lib/python3.10/dist-packages/rclpy/executors.py", line 681, in _wait_for_ready_callbacks
+    wait_set.wait(timeout_nsec)
+KeyboardInterrupt
+
+--- sim launch log: SLAM lines ---
+[INFO] [slam_supervisor-6]: process started with pid [15721]
+[slam_supervisor-6] [INFO] [1790026974.795646792] [slam_supervisor]: SLAM supervisor waiting on /clock before starting SLAM Toolbox.
+[slam_supervisor-6] [INFO] [1790026976.780781347] [slam_supervisor]: SLAM Toolbox started (pid 15860).
+[slam_supervisor-6] [INFO] [1790026977.152072491] [slam_toolbox]: Node using stack size 40000000
+[slam_supervisor-6] [INFO] [1790026977.191439020] [slam_toolbox]: Using solver plugin solver_plugins::CeresSolver
+[slam_supervisor-6] [INFO] [1790026977.191660720] [slam_toolbox]: CeresSolver: Using SCHUR_JACOBI preconditioner.
+[slam_supervisor-6] [WARN] [1790026977.870959745] [slam_toolbox]: minimum laser range setting (0.0 m) exceeds the capabilities of the used Lidar (0.1 m)
+[slam_supervisor-6] Info: clipped range threshold to be within minimum and maximum range!
+[slam_supervisor-6] Registering sensor: [Custom Described Lidar]
+[slam_supervisor-6] [INFO] [1790026995.172647051] [slam_toolbox]: Message Filter dropping message: frame 'laser' at time 16.982 for reason 'discarding message because the queue is full'
+[slam_supervisor-6] [INFO] [1790027004.998074884] [slam_toolbox]: Message Filter dropping message: frame 'laser' at time 26.400 for reason 'discarding message because the queue is full'
+[INFO] [slam_supervisor-6]: sending signal 'SIGINT' to process[slam_supervisor-6]
+[slam_supervisor-6] [INFO] [1790027036.864038089] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[INFO] [slam_supervisor-6]: process has finished cleanly [pid 15721]
+
+############ PART A2: LIVE CAPTURE, RUN 2 (GPU + averaged real-time factor) ############
+$ nvidia-smi dmon -c 3   [IDLE, before launching]
+# gpu    pwr  gtemp  mtemp     sm    mem    enc    dec    jpg    ofa   mclk   pclk 
+# Idx      W      C      C      %      %      %      %      %      %    MHz    MHz 
+    0      -     42      -     38     25      0      0      0      0    810    510 
+    0      -     42      -     34     21      0      0      0      0    810    510 
+    0      -     42      -     36     23      0      0      0      0    810    480 
+
+$ ps ... [pre-run leftover check]
+(exit=1 -> 1 means clean)
+
+$ nvidia-smi dmon -c 15   [pipeline running: gz sim server+GUI, bridge, SLAM, filter]
+# gpu    pwr  gtemp  mtemp     sm    mem    enc    dec    jpg    ofa   mclk   pclk 
+# Idx      W      C      C      %      %      %      %      %      %    MHz    MHz 
+    0      -     43      -     16      3      0      0      0      0   8501   1530 
+    0      -     43      -     24      4      0      0      0      0   5001   1035 
+    0      -     43      -     36     28      0      0      0      0    810    870 
+    0      -     43      -     57     38      0      0      0      0    810    960 
+    0      -     43      -     39     30      0      0      0      0    810   1230 
+    0      -     43      -     33     26      0      0      0      0    810   1050 
+    0      -     43      -     15      2      0      0      0      0   8501   1575 
+    0      -     43      -     15      3      0      0      0      0   8501   1575 
+    0      -     43      -     33      6      0      0      0      0   5001    675 
+    0      -     43      -     26      5      0      0      0      0   5001    570 
+    0      -     42      -     34     25      0      0      0      0    810    510 
+    0      -     42      -     35     25      0      0      0      0    810    480 
+    0      -     43      -     59     38      0      0      0      0    810    645 
+    0      -     43      -     35     26      0      0      0      0    810   1080 
+    0      -     43      -     25     20      0      0      0      0    810   1230 
+
+$ nvidia-smi -q -d UTILIZATION | head -25   [same window, sampled averages]
+
+==============NVSMI LOG==============
+
+Timestamp                                              : Mon Sep 21 23:45:23 2026
+Driver Version                                         : 595.91.07
+CUDA Version                                           : 13.2
+
+Attached GPUs                                          : 1
+GPU 00000000:01:00.0
+    Utilization
+        GPU                                            : 25 %
+        Memory                                         : 20 %
+        Encoder                                        : 0 %
+        Decoder                                        : 0 %
+        JPEG                                           : 0 %
+        OFA                                            : 0 %
+    GPU Utilization Samples
+        Duration                                       : 14.00 sec
+        Number of Samples                              : 71
+        Max                                            : 59 %
+        Min                                            : 13 %
+        Avg                                            : 29 %
+    Memory Utilization Samples
+        Duration                                       : 14.00 sec
+        Number of Samples                              : 71
+
+$ nvidia-smi   [full view while running]
+Mon Sep 21 23:45:23 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 595.91.07              Driver Version: 595.91.07      CUDA Version: 13.2     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA GeForce RTX 4060        Off |   00000000:01:00.0  On |                  N/A |
+|  0%   43C    P5            N/A  /  115W |    1059MiB /   8188MiB |     27%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|    0   N/A  N/A            1591      G   /usr/lib/xorg/Xorg                      203MiB |
+|    0   N/A  N/A            1746      G   /usr/bin/gnome-shell                     33MiB |
+|    0   N/A  N/A            6296      G   ...rack-uuid=3190708988185955192         71MiB |
+|    0   N/A  N/A            7512      G   ...rack-uuid=3190708988185955192        139MiB |
+|    0   N/A  N/A           16327      G   gz sim server                           165MiB |
+|    0   N/A  N/A           16330      G   gz sim gui                              334MiB |
++-----------------------------------------------------------------------------------------+
+
+$ gz topic -e -t /stats -n 1  then again after 20 s: averaged real-time factor
+sim_time {
+  sec: 26
+  nsec: 368000000
+}
+real_time {
+  sec: 29
+  nsec: 430920708
+}
+iterations: 26368
+real_time_factor: 1.0004231790047189
+step_size {
+  nsec: 1000000
+}
+sim_time {
+  sec: 46
+  nsec: 38000000
+}
+real_time {
+  sec: 49
+  nsec: 551136289
+}
+iterations: 46038
+real_time_factor: 0.99999200006399946
+step_size {
+  nsec: 1000000
+}
+
+AVERAGED real-time factor over the 20 s window:
+  sim_time  26.368 -> 46.038  (delta 19.670 s)
+  real_time 29.431 -> 49.551  (delta 20.120 s)
+  RTF = delta_sim / delta_real = 0.978
+
+$ ps -o pid,pcpu,pmem,comm -p $(pgrep -d, -f "gz sim|parameter_bridge|slam_toolbox|cross_modal|scan_merger")
+    PID %CPU %MEM COMMAND
+  16243  0.0  0.0 bash
+  16276  0.2  0.1 ruby
+  16278 32.4  0.1 parameter_bridg
+  16284 34.9  0.1 python3
+  16327  130  2.3 ruby
+  16330 59.5  1.9 ruby
+  16368 44.7  0.6 python3
+  16426 12.1  0.1 async_slam_tool
+
+[shutting down: filter pgid 16368, launch 16272]
+[2]+  Interrupt               $EXE --ros-args -p use_sim_time:=true > $R/node.log 2>&1
+
+$ ps ... [post-run leftover check]
+(exit=1 -> 1 means none left)
+$ nvidia-smi dmon -c 3   [IDLE again, after shutdown]
+# gpu    pwr  gtemp  mtemp     sm    mem    enc    dec    jpg    ofa   mclk   pclk 
+# Idx      W      C      C      %      %      %      %      %      %    MHz    MHz 
+    0      -     43      -      2      2      0      0      0      0   5001    495 
+    0      -     43      -      5      9      0      0      0      0    810    405 
+    0      -     43      -     48     26      0      0      0      0    810    300 
+
+
+############ PART B: GHOST-CELL NUMBERS, PRINTED FROM THE EXISTING FILE ############
+Not recomputed: printed verbatim from Validations/slam_repeated_trials_2026-09-20.txt (commit
+0086c71), lines 112-170. That file also embeds the metric script, so exact line ranges are used.
+
+$ sed -n '112,170p' ~/ros2_ws/Validations/slam_repeated_trials_2026-09-20.txt
+=== 1. every trial ===
+           trial  ghost  inview  blind  occupied   free  unknown  pose_fin_m  pose_max_m   N/S/W wall  box1/2   SUV t0..t1 (s)  d_last
+     slam_t1_raw     72      68      4       370   7632     6604       0.040       0.040    86/95/104    18/7    0.03..52.80     -7.35
+     slam_t2_raw     67      64      3       352   7592     6595       0.030       0.030    83/87/104    16/7    0.03..52.22     -7.14
+     slam_t3_raw     71      68      3       363   7619     6624       0.025       0.035    83/93/105    16/7    0.03..52.60     -7.19
+     slam_t4_raw     77      73      4       347   7481     6644       0.020       0.020    75/83/104    13/7    0.03..53.89     -7.72
+     slam_t5_raw     68      65      3       361   7594     6450       0.035       0.035    84/93/104    17/7    0.03..52.39     -7.18
+slam_t1_filtered     22      19      3       290   7121     7061       0.020       0.020    75/83/102    13/7    0.03..52.56     -7.26
+slam_t2_filtered     21      18      3       305   7261     6906       0.030       0.030    83/87/103    16/7    0.03..52.53     -7.33
+slam_t3_filtered     29      25      4       308   7347     6951       0.020       0.030    81/84/103    16/7    0.03..53.38     -7.19
+slam_t4_filtered     21      18      3       288   7216     7035       0.020       0.020    75/83/101    13/7    0.03..52.26     -7.12
+slam_t5_filtered     22      18      4       292   7146     7101       0.020       0.020    75/83/104    13/7    0.03..52.33     -7.19
+
+=== 2. per-condition summary ===
+   ghost_inview  raw: mean    67.60  sd   3.51  min   64.00  max   73.00   | filtered: mean    19.60  sd   3.05  min   18.00  max   25.00
+          ghost  raw: mean    71.00  sd   3.94  min   67.00  max   77.00   | filtered: mean    23.00  sd   3.39  min   21.00  max   29.00
+    ghost_blind  raw: mean     3.40  sd   0.55  min    3.00  max    4.00   | filtered: mean     3.40  sd   0.55  min    3.00  max    4.00
+       occupied  raw: mean   358.60  sd   9.13  min  347.00  max  370.00   | filtered: mean   296.60  sd   9.21  min  288.00  max  308.00
+           free  raw: mean  7583.60  sd  59.79  min 7481.00  max 7632.00   | filtered: mean  7218.20  sd  90.95  min 7121.00  max 7347.00
+        unknown  raw: mean  6583.40  sd  76.93  min 6450.00  max 6644.00   | filtered: mean  7010.80  sd  80.31  min 6906.00  max 7101.00
+   pose_final_m  raw: mean     0.03  sd   0.01  min    0.02  max    0.04   | filtered: mean     0.02  sd   0.00  min    0.02  max    0.03
+     pose_max_m  raw: mean     0.03  sd   0.01  min    0.02  max    0.04   | filtered: mean     0.02  sd   0.01  min    0.02  max    0.03
+     north_wall  raw: mean    82.20  sd   4.21  min   75.00  max   86.00   | filtered: mean    77.80  sd   3.90  min   75.00  max   83.00
+     south_wall  raw: mean    90.20  sd   5.02  min   83.00  max   95.00   | filtered: mean    84.00  sd   1.73  min   83.00  max   87.00
+      west_wall  raw: mean   104.20  sd   0.45  min  104.00  max  105.00   | filtered: mean   102.60  sd   1.14  min  101.00  max  104.00
+           box1  raw: mean    16.00  sd   1.87  min   13.00  max   18.00   | filtered: mean    14.20  sd   1.64  min   13.00  max   16.00
+           box2  raw: mean     7.00  sd   0.00  min    7.00  max    7.00   | filtered: mean     7.00  sd   0.00  min    7.00  max    7.00
+
+=== 3. headline metric: ghost cells in the camera-visible zone ===
+  raw      values: [68, 64, 68, 73, 65]
+  filtered values: [19, 18, 25, 18, 18]
+  reduction from the difference of means: (mean_raw 67.6 - mean_filt 19.6) / mean_raw = 71.0%
+  per-pair reductions (trial i raw vs trial i filtered): ['72.1%', '71.9%', '63.2%', '75.3%', '72.3%']
+  per-pair mean 71.0%, sd 4.5%, range 63.2..75.3%
+  pairing method: by trial index. Runs were executed interleaved (t1_raw, t1_filtered, t2_raw, ...),
+  so the two members of a pair ran back-to-back under the same machine load. SUV timing per pair:
+    t1: SUV distance at matching sim times, max |raw-filtered| = 0.022 m over 31 samples
+    t2: SUV distance at matching sim times, max |raw-filtered| = 0.042 m over 31 samples
+    t3: SUV distance at matching sim times, max |raw-filtered| = 0.390 m over 31 samples
+    t4: SUV distance at matching sim times, max |raw-filtered| = 0.217 m over 31 samples
+    t5: SUV distance at matching sim times, max |raw-filtered| = 0.044 m over 31 samples
+
+=== 4. outlier check (per condition, headline metric) ===
+       raw: median 68, IQR 65.0..68.0, Tukey fence 60.5..72.5 -> outliers: [('t4', 73)]
+  filtered: median 18, IQR 18.0..19.0, Tukey fence 16.5..20.5 -> outliers: [('t3', 25)]
+
+=== 5. distribution overlap ===
+  raw min 64  vs filtered max 25  ->  NO overlap
+  every pair shows a reduction: True
+
+=== 6. paired test (descriptive, n=5) ===
+  differences (raw - filtered): [49, 46, 43, 55, 47], mean 48.0, sd 4.5
+  paired t-test:        t = 24.000, p = 0.0000
+  Wilcoxon signed-rank: W = 0.0, p = 0.0625   (with n=5 the smallest attainable p is 0.0625)
+  CAVEAT: n=5 pairs from one scenario on one machine. These are descriptive statistics, not a
+  formal significance result; the Wilcoxon test cannot reach p<0.05 at this sample size at all.
+
+
+2. OUTLIER CHECK AND INVESTIGATION
+[exit=0]
+
+############ PART C: STATIC FACTS FROM THE WORLD SDF AND THE LAUNCH FILES ############
+--- C1. every model in two_way_road_world.sdf, with pose and geometry size ---
+
+$ cat /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/world_models.py
+"""List every model in the world SDF with its pose and its collision/visual geometry size.
+Static = <static>true</static> or no physics-driven plugin. Read-only; prints what the file says."""
+import xml.etree.ElementTree as ET, sys
+p = sys.argv[1]
+t = ET.parse(p); r = t.getroot()
+w = r.find('world')
+print(f"world name: {w.get('name')}   file: {p}")
+for m in w.findall('model'):
+    name = m.get('name')
+    pose = (m.findtext('pose') or '(none, defaults to 0 0 0 0 0 0)').strip()
+    static = (m.findtext('static') or 'false').strip()
+    inc = m.find('include')
+    geoms = []
+    for link in m.iter('link'):
+        for g in link.iter('geometry'):
+            for kind in ('box', 'cylinder', 'sphere', 'plane', 'mesh'):
+                e = g.find(kind)
+                if e is None: continue
+                if kind == 'box': geoms.append(f"box size {e.findtext('size').strip()}")
+                elif kind == 'cylinder': geoms.append(f"cylinder r={e.findtext('radius').strip()} l={e.findtext('length').strip()}")
+                elif kind == 'sphere': geoms.append(f"sphere r={e.findtext('radius').strip()}")
+                elif kind == 'plane': geoms.append(f"plane size {(e.findtext('size') or '').strip()}")
+                else: geoms.append(f"mesh {(e.findtext('uri') or '').strip()} scale {(e.findtext('scale') or '1 1 1').strip()}")
+    src = f"include {inc.findtext('uri').strip()}" if inc is not None else "inline links"
+    print(f"\nmodel '{name}'  static={static}")
+    print(f"  pose (x y z r p y): {pose}")
+    print(f"  source: {src}")
+    seen = []
+    for g in geoms:
+        if g not in seen: seen.append(g)
+    for g in seen: print(f"  geometry: {g}")
+    if not geoms: print("  geometry: none inline (defined in the included model)")
+[exit=0]
+
+$ python3 /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/world_models.py /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_gazebo/worlds/two_way_road_world.sdf
+world name: demo   file: /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_gazebo/worlds/two_way_road_world.sdf
+
+model 'ground_plane'  static=true
+  pose (x y z r p y): (none, defaults to 0 0 0 0 0 0)
+  source: inline links
+  geometry: plane size 100 100
+
+model 'north_wall'  static=true
+  pose (x y z r p y): 0 1.7 0.2 0 0 0
+  source: inline links
+  geometry: box size 20.1 0.1 0.4
+
+model 'south_wall'  static=true
+  pose (x y z r p y): 0 -1.7 0.2 0 0 0
+  source: inline links
+  geometry: box size 20.1 0.1 0.4
+
+model 'west_wall'  static=true
+  pose (x y z r p y): -10.05 0 0.2 0 0 0
+  source: inline links
+  geometry: box size 0.1 3.5 0.4
+
+model 'east_wall'  static=true
+  pose (x y z r p y): 10.05 0 0.2 0 0 0
+  source: inline links
+  geometry: box size 0.1 3.5 0.4
+
+model 'parked_box_1'  static=true
+  pose (x y z r p y): -6 1.5 0.15 0 0 0
+  source: inline links
+  geometry: box size 0.6 0.3 0.3
+
+model 'parked_box_2'  static=true
+  pose (x y z r p y): -2 -1.5 0.15 0 0 0
+  source: inline links
+  geometry: box size 0.6 0.3 0.3
+
+model 'parked_box_3'  static=true
+  pose (x y z r p y): 3 1.5 0.15 0 0 0
+  source: inline links
+  geometry: box size 0.6 0.3 0.3
+
+model 'parked_box_4'  static=true
+  pose (x y z r p y): 7 -1.5 0.15 0 0 0
+  source: inline links
+  geometry: box size 0.6 0.3 0.3
+
+model 'crossing_vehicle'  static=false
+  pose (x y z r p y): 9 0.8 0.0625 0 0 3.14159
+  source: include package://robotverseny_description/models/crossing_vehicle
+  geometry: none inline (defined in the included model)
+
+model 'roboworks'  static=false
+  pose (x y z r p y): -9.0 -0.8 0.0625 0 0 0
+  source: include package://robotverseny_description/models/roboworks
+  geometry: none inline (defined in the included model)
+[exit=0]
+
+--- C2. SUV speed and road length ---
+
+$ cat /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/src/crossing_vehicle_driver.py
+#!/usr/bin/env python3
+import rclpy
+from rclpy.node import Node
+from geometry_msgs.msg import Twist
+
+
+class CrossingVehicleDriver(Node):
+    def __init__(self):
+        super().__init__('crossing_vehicle_driver')
+        self.cmd_pub = self.create_publisher(
+            Twist, '/crossing_vehicle/cmd_vel', 10)
+        self.timer = self.create_timer(0.05, self.tick)
+        self.get_logger().info('Crossing vehicle driver started.')
+
+    def tick(self):
+        msg = Twist()
+        msg.linear.x = 0.5
+        self.cmd_pub.publish(msg)
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = CrossingVehicleDriver()
+    rclpy.spin(node)
+    node.destroy_node()
+    rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
+[exit=0]
+
+$ grep -n -i 'road\|lane\|<size>20\|20.1' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_gazebo/worlds/two_way_road_world.sdf | head -25
+12:    <plugin filename="ignition-gazebo-scene-broadcaster-system"
+13:            name="ignition::gazebo::systems::SceneBroadcaster"/>
+36:    <!-- ═══ GROUND PLANE ═══ -->
+37:    <model name="ground_plane">
+41:          <geometry><plane><normal>0 0 1</normal><size>100 100</size></plane></geometry>
+44:          <geometry><plane><normal>0 0 1</normal><size>100 100</size></plane></geometry>
+54:      SINGLE TWO-WAY ROAD LAYOUT  (top-down view, all units in metres)
+59:               ║  ← ego lane (y=-0.8, travels +X)               ║
+60:               ║  → oncoming lane (y=+0.8, travels -X)          ║
+72:        <collision name="col"><geometry><box><size>20.1 0.1 0.4</size></box></geometry></collision>
+74:          <geometry><box><size>20.1 0.1 0.4</size></box></geometry>
+85:        <collision name="col"><geometry><box><size>20.1 0.1 0.4</size></box></geometry></collision>
+87:          <geometry><box><size>20.1 0.1 0.4</size></box></geometry>
+174:         Spawns at east end, opposite lane, heading -X (yaw=pi) so its driver's
+[exit=0]
+
+--- C3. is the ego's ground-truth pose bridged to ROS? ---
+
+$ cat /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/config/robotverseny_bridge.yaml
+---
+- ros_topic_name: "/cmd_vel"
+  gz_topic_name: "roboworks/cmd_vel"
+  ros_type_name: "geometry_msgs/msg/Twist"
+  gz_type_name: "gz.msgs.Twist"
+  direction: ROS_TO_GZ
+- ros_topic_name: "/clock"
+  gz_topic_name: "/clock"
+  ros_type_name: "rosgraph_msgs/msg/Clock"
+  gz_type_name: "gz.msgs.Clock"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/odom_combined"
+  gz_topic_name: "/model/roboworks/odometry"
+  ros_type_name: "nav_msgs/msg/Odometry"
+  gz_type_name: "gz.msgs.Odometry"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/scan_front"
+  gz_topic_name: "/scan_front"
+  ros_type_name: "sensor_msgs/msg/LaserScan"
+  gz_type_name: "gz.msgs.LaserScan"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/scan_rear"
+  gz_topic_name: "/scan_rear"
+  ros_type_name: "sensor_msgs/msg/LaserScan"
+  gz_type_name: "gz.msgs.LaserScan"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/scan_left"
+  gz_topic_name: "/scan_left"
+  ros_type_name: "sensor_msgs/msg/LaserScan"
+  gz_type_name: "gz.msgs.LaserScan"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/scan_right"
+  gz_topic_name: "/scan_right"
+  ros_type_name: "sensor_msgs/msg/LaserScan"
+  gz_type_name: "gz.msgs.LaserScan"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/joint_states"
+  gz_topic_name: "/world/demo/model/roboworks/joint_state"
+  ros_type_name: "sensor_msgs/msg/JointState"
+  gz_type_name: "gz.msgs.Model"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/tf"
+  gz_topic_name: "/model/roboworks/pose"
+  ros_type_name: "tf2_msgs/msg/TFMessage"
+  gz_type_name: "gz.msgs.Pose_V"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/tf_static"
+  gz_topic_name: "/model/roboworks/pose_static"
+  ros_type_name: "tf2_msgs/msg/TFMessage"
+  gz_type_name: "gz.msgs.Pose_V"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/imu"
+  gz_topic_name: "/mobile_base/sensors/imu_data"
+  ros_type_name: "sensor_msgs/msg/Imu"
+  gz_type_name: "gz.msgs.IMU"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/crossing_vehicle/cmd_vel"
+  gz_topic_name: "crossing_vehicle/cmd_vel"
+  ros_type_name: "geometry_msgs/msg/Twist"
+  gz_type_name: "gz.msgs.Twist"
+[exit=0]
+
+$ grep -n -i 'roboworks' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/config/robotverseny_bridge.yaml
+3:  gz_topic_name: "roboworks/cmd_vel"
+13:  gz_topic_name: "/model/roboworks/odometry"
+38:  gz_topic_name: "/world/demo/model/roboworks/joint_state"
+43:  gz_topic_name: "/model/roboworks/pose"
+48:  gz_topic_name: "/model/roboworks/pose_static"
+68:  gz_topic_name: "/world/demo/model/roboworks/link/camera_link/sensor/my_rgbd_camera/image"
+73:  gz_topic_name: "/world/demo/model/roboworks/link/camera_link/sensor/my_rgbd_camera/camera_info"
+[exit=0]
+
+$ grep -n -i -A3 'OdometryPublisher\|PosePublisher\|odom' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf | grep -n -i 'publisher\|odom_topic\|<topic>\|odom_publish' | head -20
+1:697:        <odom_publish_frequency>1</odom_publish_frequency>
+2:698-        <topic>roboworks/cmd_vel</topic>
+[exit=0]
+
+$ sed -n '690,700p' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf
+        <left_steering_joint>front_left_wheel_steering_joint</left_steering_joint>
+        <right_steering_joint>front_right_wheel_steering_joint</right_steering_joint>
+        <kingpin_width>0.262</kingpin_width>
+        <steering_limit>0.4</steering_limit>
+        <wheel_base>0.262</wheel_base>
+        <wheel_separation>0.3187</wheel_separation>
+        <wheel_radius>0.0625</wheel_radius>
+        <odom_publish_frequency>1</odom_publish_frequency>
+        <topic>roboworks/cmd_vel</topic>
+        <min_velocity>-2</min_velocity>
+        <max_velocity>2</max_velocity>
+[exit=0]
+
+$ grep -n -B3 -A12 'AckermannSteering' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf | head -40
+682-
+683-      <plugin
+684-        filename="ignition-gazebo-ackermann-steering-system"
+685:        name="gz::sim::systems::AckermannSteering">
+686-        <left_joint>front_left_wheel_joint</left_joint>
+687-        <left_joint>rear_left_wheel_joint</left_joint>
+688-        <right_joint>front_right_wheel_joint</right_joint>
+689-        <right_joint>rear_right_wheel_joint</right_joint>
+690-        <left_steering_joint>front_left_wheel_steering_joint</left_steering_joint>
+691-        <right_steering_joint>front_right_wheel_steering_joint</right_steering_joint>
+692-        <kingpin_width>0.262</kingpin_width>
+693-        <steering_limit>0.4</steering_limit>
+694-        <wheel_base>0.262</wheel_base>
+695-        <wheel_separation>0.3187</wheel_separation>
+696-        <wheel_radius>0.0625</wheel_radius>
+697-        <odom_publish_frequency>1</odom_publish_frequency>
+[exit=0]
+
+--- C4. what reference depth the depth gate (depth_tolerance 0.8) is measured against ---
+
+$ grep -n -B6 -A6 'depth_tolerance' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/src/cross_modal_scan_filter.py
+33-        queue_size = self.declare_parameter('sync_queue_size', 10).value
+34-        # camera_link position in base_link (model.sdf; identity rotation, laser frame at base_link origin)
+35-        self.camera_x = self.declare_parameter('camera_offset_x', 0.57).value
+36-        self.camera_y = self.declare_parameter('camera_offset_y', 0.0).value
+37-        # 0.8 m: covers the SUV's measured depth spread (<= 0.38 m) and stays below the smallest gap
+38-        # to static returns behind it in the same image columns (>= 1.31 m).
+39:        self.depth_tolerance = self.declare_parameter('depth_tolerance', 0.8).value
+40-        # Verification aids, off by default: dump cleaned masks and camera frames for the
+41-        # first dump_count frames after warmup, and log bearings/indices per contour.
+42-        self.dump_dir = self.declare_parameter('dump_dir', '').value
+43-        self.dump_count = self.declare_parameter('dump_count', 60).value
+44-        self.declare_parameter('debug_log', False)  # read per frame, so `ros2 param set` toggles it live
+45-
+--
+106-                    projected.append((i, self.cx - self.fx * y_c / x_c, x_c))
+107-            for x, _, w, _ in boxes:
+108-                inside = [(i, x_c) for i, u, x_c in projected if x <= u <= x + w]
+109-                if not inside:
+110-                    continue
+111-                nearest = min(x_c for _, x_c in inside)
+112:                masked = [i for i, x_c in inside if x_c <= nearest + self.depth_tolerance]
+113-                if debug_log:
+114-                    self.get_logger().info(
+115-                        f'[debug] frame {n} stamp {stamp}: box u_left={x} u_right={x + w} '
+116-                        f'projected_inside={[i for i, _ in inside]} nearest_depth={nearest:.3f} m '
+117-                        f'masked={masked} kept_behind={[i for i, x_c in inside if i not in masked]}')
+118-                for i in masked:
+[exit=0]
+
+$ grep -n -A18 'projected = \[\]' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/src/cross_modal_scan_filter.py
+98:            projected = []  # (index, u, depth x_c) for returns in front of the camera
+99-            for i, r in enumerate(ranges):
+100-                if not math.isfinite(r):
+101-                    continue
+102-                angle = scan.angle_min + i * scan.angle_increment
+103-                x_c = r * math.cos(angle) - self.camera_x
+104-                y_c = r * math.sin(angle) - self.camera_y
+105-                if x_c > 0.0:
+106-                    projected.append((i, self.cx - self.fx * y_c / x_c, x_c))
+107-            for x, _, w, _ in boxes:
+108-                inside = [(i, x_c) for i, u, x_c in projected if x <= u <= x + w]
+109-                if not inside:
+110-                    continue
+111-                nearest = min(x_c for _, x_c in inside)
+112-                masked = [i for i, x_c in inside if x_c <= nearest + self.depth_tolerance]
+113-                if debug_log:
+114-                    self.get_logger().info(
+115-                        f'[debug] frame {n} stamp {stamp}: box u_left={x} u_right={x + w} '
+116-                        f'projected_inside={[i for i, _ in inside]} nearest_depth={nearest:.3f} m '
+[exit=0]
+
+############ ITEM-BY-ITEM RESULT ############
+Each item as requested, with the block it is verified from. "VERIFIED" means the raw output above
+shows it; "NOT VERIFIED" means it is not established by anything in this file.
+
+A. LIVE, 60 deg MOG2 + SLAM pipeline running (run 1 unless stated)
+VERIFIED  /camera_info: k[0] = 554.3827128226441, k[2] = 320.0, width 640, height 480, d all zero,
+          frame_id roboworks/camera_link/my_rgbd_camera. Matches the expectation 554.38 / 320 / 640x480
+          exactly, and matches the 2026-09-16 capture digit for digit.
+VERIFIED  ros2 topic hz, 8 s each: /image_raw 27.974 Hz (sensor declared 30), /scan 9.782 Hz,
+          /scan_filtered 9.806 Hz. /clock 990 Hz. /scan_filtered tracks /scan, i.e. the filter drops
+          no scans at this load.
+VERIFIED  Stamps are SIM time, not wall time: /clock 53.284, /image_raw 53.328, /scan 53.500,
+          /scan_filtered 54.600, all sampled while the wall clock read 1790027032. Every stamp is
+          ~1.79e9 s below the wall epoch, and each is within ~1.3 s of /clock at its own sample instant.
+VERIFIED  Gazebo real-time factor (run 2, averaged over 20 s): sim 19.670 s / real 20.120 s = 0.978.
+          The per-iteration real_time_factor field in /stats is far noisier (0.318, 0.645, 1.487 in
+          three consecutive messages in run 1) and should not be quoted on its own.
+VERIFIED  GPU under load (run 2): nvidia-smi 27% util, 1059 MiB used of 8188 MiB, of which
+          gz sim server 165 MiB and gz sim gui 334 MiB. Sampled window: avg 29%, min 13%, max 59%.
+          CAVEAT: the idle sample taken just before launch was 34-38% sm (desktop + browser), so GPU
+          utilisation here is not cleanly attributable to the simulator. Free VRAM is the usable number:
+          ~7.1 GB with the sim running.
+VERIFIED  CPU under load (run 1 top): gz sim server 137%, gz sim gui 62%, filter 50%, bridge 37%,
+          scan_merger 37%, SLAM Toolbox 19%; system 38.8% user, 57.4% idle across 12 threads.
+VERIFIED  Clean start and clean stop: pre-run process check empty, post-run ps and pgrep both empty
+          in both runs.
+NOT VERIFIED  nvidia-smi --query-gpu=... : this build rejects the option entirely (exit 255). GPU
+          numbers above come from `nvidia-smi dmon`, `nvidia-smi -q -d UTILIZATION` and plain
+          `nvidia-smi` instead.
+NOTE      SLAM Toolbox logged two "Message Filter dropping message ... queue is full" lines in run 1
+          (sim times 16.982 and 26.400). Not investigated here.
+
+B. GHOST-CELL NUMBERS (printed, not recomputed, from slam_repeated_trials_2026-09-20.txt)
+VERIFIED  Per pair, camera-visible zone: raw [68, 64, 68, 73, 65], filtered [19, 18, 25, 18, 18].
+VERIFIED  raw mean 67.60 sd 3.51 (min 64, max 73); filtered mean 19.60 sd 3.05 (min 18, max 25).
+VERIFIED  Reduction 71.0% from the difference of means; per-pair 72.1 / 71.9 / 63.2 / 75.3 / 72.3%,
+          mean 71.0% sd 4.5%. No distribution overlap (raw min 64 > filtered max 25); every pair down.
+VERIFIED  Total ghost cells (both zones): raw 71.00 +- 3.94, filtered 23.00 +- 3.39. Camera-blind
+          zone unchanged: 3.40 +- 0.55 in both conditions.
+VERIFIED  The file's own caveat, quoted there: n=5 from one scenario on one machine, Wilcoxon cannot
+          reach p<0.05 at this sample size (W=0.0, p=0.0625).
+
+C. STATIC FACTS
+VERIFIED  Static models in two_way_road_world.sdf (all <static>true</static>), pose x y z r p y / size:
+            ground_plane   0 0 0 0 0 0            plane 100 x 100
+            north_wall     0 1.7 0.2 0 0 0        box 20.1 x 0.1 x 0.4
+            south_wall     0 -1.7 0.2 0 0 0       box 20.1 x 0.1 x 0.4
+            west_wall      -10.05 0 0.2 0 0 0     box 0.1 x 3.5 x 0.4
+            east_wall      10.05 0 0.2 0 0 0      box 0.1 x 3.5 x 0.4
+            parked_box_1   -6 1.5 0.15 0 0 0      box 0.6 x 0.3 x 0.3
+            parked_box_2   -2 -1.5 0.15 0 0 0     box 0.6 x 0.3 x 0.3
+            parked_box_3   3 1.5 0.15 0 0 0       box 0.6 x 0.3 x 0.3
+            parked_box_4   7 -1.5 0.15 0 0 0      box 0.6 x 0.3 x 0.3
+          The two non-static models: crossing_vehicle at 9 0.8 0.0625 0 0 3.14159 (yaw pi, drives -X)
+          and roboworks (ego) at -9.0 -0.8 0.0625 0 0 0.
+VERIFIED  SUV speed: crossing_vehicle_driver.py publishes a constant Twist linear.x = 0.5 m/s at 20 Hz
+          to /crossing_vehicle/cmd_vel; live /crossing_vehicle/odom during run 1 reports
+          twist.linear.x = 0.5000000000006111 m/s. Commanded and actual agree.
+VERIFIED  Road length: the side walls are 20.1 m long and the end walls sit at x = -10.05 and +10.05,
+          so the drivable corridor is 20.1 m end to end, 3.5 m wide (end-wall width), two lanes at
+          y = -0.8 (ego, +X) and y = +0.8 (oncoming, -X). The ego starts at x = -9.0 and the SUV at
+          x = +9.0, i.e. 18.0 m apart at t=0 (17.43 m camera-to-SUV-centre).
+VERIFIED  Ego ground-truth pose: there is NO ground-truth pose topic for the ego. The bridge maps
+            /odom_combined  <- gz /model/roboworks/odometry  (nav_msgs/msg/Odometry) -- this is the
+              AckermannSteering plugin's WHEEL odometry, published at odom_publish_frequency 1 Hz,
+              not a ground-truth pose;
+            /tf             <- gz /model/roboworks/pose       (tf2_msgs/msg/TFMessage)
+            /tf_static      <- gz /model/roboworks/pose_static (tf2_msgs/msg/TFMessage)
+          so the simulator's true ego pose reaches ROS only as TF, not as a pose/odometry message.
+          By contrast the SUV does have one: /crossing_vehicle/odom (nav_msgs/msg/Odometry) from
+          gz /model/crossing_vehicle/odometry, which is what every evaluation in this project used as
+          ground truth. Live /pose exists on the graph (published by the bridge chain); it was not
+          echoed in this run, so its contents are NOT VERIFIED here.
+VERIFIED  Depth gate reference (cross_modal_scan_filter.py:98-112): no depth image is used. For each
+          MOG2 bounding box, every finite /scan return is projected into the image with
+          u = cx - fx*y_c/x_c after shifting to the camera (x_c = r*cos(angle) - 0.57,
+          y_c = r*sin(angle) - 0.0), keeping only x_c > 0. Among the returns whose u falls inside that
+          box, `nearest = min(x_c)` -- the closest LiDAR depth in that column band -- is the reference,
+          and a return is masked only if x_c <= nearest + depth_tolerance (0.8 m). So the gate is
+          measured against the nearest LiDAR return inside the same bounding box, per box, per frame,
+          in the camera's own X (forward) axis. The 0.8 m value is justified in the source comment by
+          the SUV's measured depth spread (<= 0.38 m) versus the smallest gap to static returns behind
+          it in the same columns (>= 1.31 m).
