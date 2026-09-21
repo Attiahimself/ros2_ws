@@ -1,0 +1,1125 @@
+THESIS PROJECT STATE DUMP
+=========================
+Purpose: a self-contained hand-off for a session with no access to this machine.
+Every section below is headed with the exact command that was run, followed by its raw output and the
+shell exit status. Nothing in this file is a self-report: where something could not be verified, the
+file says so instead of asserting it.
+
+Read-only audit: no code, launch file, SDF or installed model was modified; nothing was pushed; no
+simulator was started (see SECTION 7 for what that leaves unverified).
+
+Contents
+  SECTION 1  revert check on the 100 deg FOV experiment
+  SECTION 2  arithmetic behind the corrections to the 100 deg report (placed after SECTION 6 in
+             this file, because it was captured last)
+             (the corrections themselves: docs/thesis_corrections_2026-09-21.md)
+  SECTION 3  hardware / software readiness for a YOLOv8n node
+  SECTION 4  the interfaces a YOLO node would have to fit
+  SECTION 5  existing evaluation assets
+  SECTION 6  project record: logs, reports, limitations, evidence gaps
+  SECTION 7  live-run items that were NOT captured, and the static/archived stand-ins
+
+
+############ SECTION 1: REVERT CHECK ON THE 100 deg EXPERIMENT ############
+
+$ git -C /home/attiahimself/ros2_ws/src/robotverseny_gazebo24 status
+On branch main
+Your branch is ahead of 'origin/main' by 14 commits.
+  (use "git push" to publish your local commits)
+
+Untracked files:
+  (use "git add <file>..." to include in what will be committed)
+	robotverseny_gazebo/worlds/t_junction_world.sdf
+
+nothing added to commit but untracked files present (use "git add" to track)
+[exit=0]
+
+$ git -C /home/attiahimself/ros2_ws/src/robotverseny_gazebo24 stash list
+stash@{0}: On main: EXPERIMENT: camera horizontal_fov 1.047 -> 1.745 (100 deg). Blind spot 2.43 -> 1.07 m, but far-field masking 63.3% -> 16.3% at 9-5 m, first MOG2 false positives (up to 40 px^2) and 12 wrongly removed static points. Not committed; see Validations/camera_fov_100deg_experiment_2026-09-21.txt
+[exit=0]
+
+$ git -C /home/attiahimself/ros2_ws/src/robotverseny_gazebo24 log --oneline -3
+87c073f fix: lower committed contour area threshold to 30px^2 based on measured SUV contour sizes
+e18f3ad fix: replace angular-sector masking with per-point range-based projection
+de844ad verify: confirm MOG2 detection and angular masking against live topics
+[exit=0]
+
+$ git -C ~/ros2_ws status
+On branch main
+nothing to commit, working tree clean
+[exit=0]
+
+$ git -C ~/ros2_ws stash list
+[exit=0]
+
+$ git -C ~/ros2_ws log --oneline -3
+b3d3591 docs: record the 100 deg camera FOV experiment (measured, not committed)
+27805a8 docs: add narrative project report covering the work after the simulator
+0086c71 docs: repeat the raw vs filtered SLAM comparison over 5 pairs (+1 control pair)
+[exit=0]
+
+$ grep -n 'horizontal_fov' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf
+326:            <horizontal_fov>1.047</horizontal_fov>
+[exit=0]
+
+$ ls ~/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/urdf 2>/dev/null || echo 'no urdf/xacro directory: the vehicle is described by model.sdf only'
+no urdf/xacro directory: the vehicle is described by model.sdf only
+[exit=0]
+
+$ readlink -f ~/ros2_ws/install/robotverseny_description/share/robotverseny_description/models/roboworks/model.sdf
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf
+[exit=0]
+
+$ diff ~/ros2_ws/install/robotverseny_description/share/robotverseny_description/models/roboworks/model.sdf /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf && echo 'installed copy is IDENTICAL to source (it is a symlink)'
+installed copy is IDENTICAL to source (it is a symlink)
+[exit=0]
+
+$ ps -eo pid,ppid,pgid,args | grep -E 'gz sim|ros2 launch|parameter_bridge|slam_toolbox|cross_modal_scan_filter|scan_merger' | grep -v -E 'grep|shell-snapshots'
+[exit=1]
+
+$ pgrep -a -f 'cross_modal_scan_filter|slam_toolbox|gz sim' | grep -v shell-snapshots
+[exit=1]
+
+############ SECTION 3: HARDWARE / SOFTWARE FOR YOLOv8n ############
+
+$ nvidia-smi
+Mon Sep 21 23:29:06 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 595.91.07              Driver Version: 595.91.07      CUDA Version: 13.2     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA GeForce RTX 4060        Off |   00000000:01:00.0  On |                  N/A |
+|  0%   40C    P8            N/A  /  115W |     535MiB /   8188MiB |     15%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|    0   N/A  N/A            1591      G   /usr/lib/xorg/Xorg                      201MiB |
+|    0   N/A  N/A            1746      G   /usr/bin/gnome-shell                     31MiB |
+|    0   N/A  N/A            6296      G   ...rack-uuid=3190708988185955192         68MiB |
+|    0   N/A  N/A            7512      G   ...rack-uuid=3190708988185955192        167MiB |
++-----------------------------------------------------------------------------------------+
+[exit=0]
+
+$ which nvidia-smi nvcc
+/usr/bin/nvidia-smi
+[exit=1]
+
+$ lspci | grep -i -E 'vga|3d|display'
+01:00.0 VGA compatible controller: NVIDIA Corporation Device 2882 (rev a1)
+[exit=0]
+
+$ glxinfo -B 2>/dev/null | grep -E 'OpenGL renderer|OpenGL version' || echo 'glxinfo not installed'
+glxinfo not installed
+[exit=0]
+
+$ cat /proc/cpuinfo | grep 'model name' | head -1
+model name	: AMD Ryzen 5 5500
+[exit=0]
+
+$ nproc
+12
+[exit=0]
+
+$ free -h
+               total        used        free      shared  buff/cache   available
+Mem:            31Gi       5.3Gi        21Gi       157Mi       4.7Gi        25Gi
+Swap:          2.0Gi          0B       2.0Gi
+[exit=0]
+
+$ df -h / /home /tmp | head -5
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p6  249G   40G  196G  17% /
+/dev/nvme0n1p6  249G   40G  196G  17% /
+/dev/nvme0n1p6  249G   40G  196G  17% /
+[exit=0]
+
+$ python3 --version
+Python 3.10.12
+[exit=0]
+
+$ python3 -c "import torch; print('torch', torch.__version__, 'cuda available', torch.cuda.is_available())"
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+ModuleNotFoundError: No module named 'torch'
+[exit=1]
+
+$ python3 -c "import torchvision; print('torchvision', torchvision.__version__)"
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+ModuleNotFoundError: No module named 'torchvision'
+[exit=1]
+
+$ python3 -c "import ultralytics; print('ultralytics', ultralytics.__version__)"
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+ModuleNotFoundError: No module named 'ultralytics'
+[exit=1]
+
+$ python3 -c "import cv2, numpy; print('opencv', cv2.__version__, '| numpy', numpy.__version__)"
+opencv 4.5.4 | numpy 1.21.5
+[exit=0]
+
+$ pip3 list 2>/dev/null | grep -i -E 'torch|ultralytics|opencv|numpy|onnx|tensorrt'
+numpy                                1.21.5
+[exit=0]
+
+$ find ~ /opt /usr/share -maxdepth 4 -name 'yolo*.pt' -o -maxdepth 4 -name 'yolov8*' 2>/dev/null | head
+[exit=0]
+
+$ python3 -c "import urllib.request; urllib.request.urlopen('https://github.com', timeout=8); print('network to github: OK')"
+network to github: OK
+[exit=0]
+
+$ python3 -c "import urllib.request; urllib.request.urlopen('https://pypi.org/simple/ultralytics/', timeout=8); print('network to pypi: OK')"
+network to pypi: OK
+[exit=0]
+
+$ timeout 40 pip3 download ultralytics --no-deps -d /tmp/ultra_test
+Collecting ultralytics
+  Downloading ultralytics-8.4.158-py3-none-any.whl.metadata (46 kB)
+Downloading ultralytics-8.4.158-py3-none-any.whl (1.5 MB)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.5/1.5 MB 7.0 MB/s  0:00:00
+Saved /tmp/ultra_test/ultralytics-8.4.158-py3-none-any.whl
+Successfully downloaded ultralytics
+[exit=0]
+
+$ python3 -c "import urllib.request as u; r=u.urlopen(u.Request('https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.pt', method='HEAD'), timeout=15); print('yolov8n.pt reachable:', r.status, r.headers.get('Content-Length'), 'bytes')"
+yolov8n.pt reachable: 200 6549796 bytes
+[exit=0]
+
+$ rm -rf /tmp/ultra_test && echo 'removed the pip test download (nothing left on disk)'
+removed the pip test download (nothing left on disk)
+[exit=0]
+
+############ SECTION 4: INTERFACES THE YOLO NODE MUST FIT ############
+
+--- 4a. the filter node source as committed (87c073f) ---
+
+$ git -C /home/attiahimself/ros2_ws/src/robotverseny_gazebo24 show 87c073f:robotverseny_bringup/src/cross_modal_scan_filter.py
+#!/usr/bin/env python3
+import math
+import os
+
+import cv2
+import message_filters
+import numpy as np
+import rclpy
+from cv_bridge import CvBridge
+from rclpy.node import Node
+from sensor_msgs.msg import CameraInfo, Image, LaserScan
+
+# Masks LiDAR points that fall inside the camera's view of moving obstacles.
+# MOG2 background subtraction (static camera) finds moving blobs in /image_raw. Every
+# finite /scan return is projected into the image using its own range: the point in the
+# laser frame (base_link origin) is shifted by the camera mounting offset and mapped to
+# u = cx - fx * y_c / x_c, the inverse of the validated bearing model
+# theta = atan2(cx - u, fx). Returns whose u falls inside a blob's bounding box, and
+# that belong to the nearest depth cluster in those columns (so a wall behind the
+# obstacle is kept), are set to inf before republishing on /scan_filtered.
+
+
+class CrossModalScanFilter(Node):
+    def __init__(self):
+        super().__init__('cross_modal_scan_filter')
+        self.warmup_frames = self.declare_parameter('warmup_frames', 20).value
+        # 30 px^2: below the smallest SUV contour once it is inside LiDAR range (38 px^2 at <= 9.98 m;
+        # LiDAR first returns at 9.78 m) and above a lone 6x6 speck (25 px^2) surviving the 5x5 opening.
+        self.min_contour_area = self.declare_parameter('min_contour_area', 30.0).value
+        history = self.declare_parameter('mog2_history', 140).value
+        var_threshold = self.declare_parameter('mog2_var_threshold', 9.0).value
+        slop = self.declare_parameter('sync_slop', 0.05).value
+        queue_size = self.declare_parameter('sync_queue_size', 10).value
+        # camera_link position in base_link (model.sdf; identity rotation, laser frame at base_link origin)
+        self.camera_x = self.declare_parameter('camera_offset_x', 0.57).value
+        self.camera_y = self.declare_parameter('camera_offset_y', 0.0).value
+        # 0.8 m: covers the SUV's measured depth spread (<= 0.38 m) and stays below the smallest gap
+        # to static returns behind it in the same image columns (>= 1.31 m).
+        self.depth_tolerance = self.declare_parameter('depth_tolerance', 0.8).value
+        # Verification aids, off by default: dump cleaned masks and camera frames for the
+        # first dump_count frames after warmup, and log bearings/indices per contour.
+        self.dump_dir = self.declare_parameter('dump_dir', '').value
+        self.dump_count = self.declare_parameter('dump_count', 60).value
+        self.declare_parameter('debug_log', False)  # read per frame, so `ros2 param set` toggles it live
+
+        self.bridge = CvBridge()
+        self.mog2 = cv2.createBackgroundSubtractorMOG2(
+            history=history, varThreshold=var_threshold, detectShadows=False)
+        self.kernel = np.ones((5, 5), np.uint8)
+        self.frames = 0
+        self.fx = None
+        self.cx = None
+
+        self.create_subscription(CameraInfo, '/camera_info', self.on_camera_info, 10)
+        image_sub = message_filters.Subscriber(self, Image, '/image_raw')
+        scan_sub = message_filters.Subscriber(self, LaserScan, '/scan')
+        self.sync = message_filters.ApproximateTimeSynchronizer(
+            [image_sub, scan_sub], queue_size=queue_size, slop=slop)
+        self.sync.registerCallback(self.on_image_scan)
+        self.pub = self.create_publisher(LaserScan, '/scan_filtered', 10)
+[exit=0]
+
+--- 4b. declared ROS parameters with defaults ---
+
+$ grep -n 'declare_parameter' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/src/cross_modal_scan_filter.py
+26:        self.warmup_frames = self.declare_parameter('warmup_frames', 20).value
+29:        self.min_contour_area = self.declare_parameter('min_contour_area', 30.0).value
+30:        history = self.declare_parameter('mog2_history', 140).value
+31:        var_threshold = self.declare_parameter('mog2_var_threshold', 9.0).value
+32:        slop = self.declare_parameter('sync_slop', 0.05).value
+33:        queue_size = self.declare_parameter('sync_queue_size', 10).value
+35:        self.camera_x = self.declare_parameter('camera_offset_x', 0.57).value
+36:        self.camera_y = self.declare_parameter('camera_offset_y', 0.0).value
+39:        self.depth_tolerance = self.declare_parameter('depth_tolerance', 0.8).value
+42:        self.dump_dir = self.declare_parameter('dump_dir', '').value
+43:        self.dump_count = self.declare_parameter('dump_count', 60).value
+44:        self.declare_parameter('debug_log', False)  # read per frame, so `ros2 param set` toggles it live
+[exit=0]
+
+--- 4c. subscriptions and synchroniser ---
+
+$ grep -n -A4 'create_subscription\|message_filters.Subscriber\|ApproximateTimeSynchronizer\|create_publisher' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/src/cross_modal_scan_filter.py
+54:        self.create_subscription(CameraInfo, '/camera_info', self.on_camera_info, 10)
+55:        image_sub = message_filters.Subscriber(self, Image, '/image_raw')
+56:        scan_sub = message_filters.Subscriber(self, LaserScan, '/scan')
+57:        self.sync = message_filters.ApproximateTimeSynchronizer(
+58-            [image_sub, scan_sub], queue_size=queue_size, slop=slop)
+59-        self.sync.registerCallback(self.on_image_scan)
+60:        self.pub = self.create_publisher(LaserScan, '/scan_filtered', 10)
+61-        self.get_logger().info(
+62-            f'Cross-modal scan filter started: MOG2 history={history} '
+63-            f'varThreshold={var_threshold}, warmup={self.warmup_frames} frames, '
+64-            f'min contour area={self.min_contour_area} px^2, sync slop={slop} s.')
+[exit=0]
+
+--- 4d. where MOG2 output enters, and the structure handed to masking ---
+
+$ sed -n '54,107p' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/src/cross_modal_scan_filter.py
+        self.create_subscription(CameraInfo, '/camera_info', self.on_camera_info, 10)
+        image_sub = message_filters.Subscriber(self, Image, '/image_raw')
+        scan_sub = message_filters.Subscriber(self, LaserScan, '/scan')
+        self.sync = message_filters.ApproximateTimeSynchronizer(
+            [image_sub, scan_sub], queue_size=queue_size, slop=slop)
+        self.sync.registerCallback(self.on_image_scan)
+        self.pub = self.create_publisher(LaserScan, '/scan_filtered', 10)
+        self.get_logger().info(
+            f'Cross-modal scan filter started: MOG2 history={history} '
+            f'varThreshold={var_threshold}, warmup={self.warmup_frames} frames, '
+            f'min contour area={self.min_contour_area} px^2, sync slop={slop} s.')
+
+    def on_camera_info(self, msg):
+        if self.fx is None:
+            self.get_logger().info(f'Intrinsics from /camera_info: fx={msg.k[0]} cx={msg.k[2]}')
+        self.fx, self.cx = msg.k[0], msg.k[2]
+
+    def on_image_scan(self, image, scan):
+        frame = self.bridge.imgmsg_to_cv2(image, desired_encoding='bgr8')
+        fg_mask = self.mog2.apply(frame)
+        self.frames += 1
+        if self.frames <= self.warmup_frames or self.fx is None:
+            self.pub.publish(scan)
+            return
+
+        fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_OPEN, self.kernel)
+        fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_CLOSE, self.kernel)
+        contours, _ = cv2.findContours(fg_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        stamp = f'{scan.header.stamp.sec}.{scan.header.stamp.nanosec:09d}'
+        n = self.frames - self.warmup_frames
+        if self.dump_dir and n <= self.dump_count:
+            cv2.imwrite(os.path.join(self.dump_dir, f'{n:03d}_{stamp}_mask.png'), fg_mask)
+            cv2.imwrite(os.path.join(self.dump_dir, f'{n:03d}_{stamp}_frame.jpg'), frame)
+        debug_log = self.get_parameter('debug_log').value
+        if debug_log:
+            areas = sorted((round(cv2.contourArea(c)) for c in contours), reverse=True)
+            self.get_logger().info(
+                f'[debug] frame {n} scan stamp {stamp} image stamp '
+                f'{image.header.stamp.sec}.{image.header.stamp.nanosec:09d}: '
+                f'{len(contours)} contours, areas {areas}')
+
+        ranges = list(scan.ranges)
+        boxes = [cv2.boundingRect(c) for c in contours if cv2.contourArea(c) >= self.min_contour_area]
+        if boxes:
+            projected = []  # (index, u, depth x_c) for returns in front of the camera
+            for i, r in enumerate(ranges):
+                if not math.isfinite(r):
+                    continue
+                angle = scan.angle_min + i * scan.angle_increment
+                x_c = r * math.cos(angle) - self.camera_x
+                y_c = r * math.sin(angle) - self.camera_y
+                if x_c > 0.0:
+                    projected.append((i, self.cx - self.fx * y_c / x_c, x_c))
+            for x, _, w, _ in boxes:
+[exit=0]
+
+--- 4e. SUV (crossing_vehicle) dimensions and plugins from its SDF ---
+
+$ grep -n -E '<size>|<mesh>|<uri>|<scale>|<pose>|AckermannSteering|odom_publish_frequency|<topic>' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/crossing_vehicle/model.sdf | head -40
+6:      <pose>0 0 0 0 0 0</pose>
+11:      <pose>0 0 0 0 0 0</pose>
+24:        <pose>0 0 -0.0625 0 0 -1.57079632679</pose>
+26:          <mesh>
+27:            <scale>0.005 0.005 0.005</scale>
+28:            <uri>package://robotverseny_description/models/crossing_vehicle/meshes/suv.obj</uri>
+33:        <pose>0.17635 0 0 0 0 0</pose>
+34:        <geometry><box><size>0.3865 0.238 0.07</size></box></geometry>
+40:      <pose>0.3187 0.161 0 -1.5707 0 0</pose>
+55:      <pose>0.3187 0.161 0 -1.5707 0 0</pose>
+60:      <pose>0.3187 -0.161 0 -1.5707 0 0</pose>
+75:      <pose>0.3187 -0.161 0 1.5707 0 0</pose>
+80:      <pose>0 0.161 0 -1.5707 0 0</pose>
+95:      <pose>0 0.161 0 -1.5707 0 0</pose>
+100:      <pose>0 -0.161 0 -1.5707 0 0</pose>
+115:      <pose>0 -0.161 0 1.5707 0 0</pose>
+120:      <pose>0.3187 0.131 0 0 0 0</pose>
+128:      <pose>0.3187 -0.131 0 0 0 0</pose>
+187:            name="gz::sim::systems::AckermannSteering">
+199:      <odom_publish_frequency>30</odom_publish_frequency>
+200:      <topic>crossing_vehicle/cmd_vel</topic>
+[exit=0]
+
+$ grep -n -B2 -A6 'crossing_vehicle' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_gazebo/worlds/two_way_road_world.sdf | head -20
+169-    <!-- ═══ DYNAMIC ONCOMING VEHICLE ═══
+170-         Orange roboworks clone — same mesh, Ackermann physics, no sensors.
+171:         Model/node/topic name kept as "crossing_vehicle" for compatibility with
+172:         crossing_vehicle_driver.py and the bridge config — role is now oncoming
+173-         traffic, not a perpendicular crossing.
+174-         Spawns at east end, opposite lane, heading -X (yaw=pi) so its driver's
+175-         constant +X local command drives it west toward the ego vehicle.
+176-    -->
+177:    <model name="crossing_vehicle">
+178-      <self_collide>true</self_collide>
+179-      <pose>9 0.8 0.0625 0 0 3.14159</pose>
+180-      <include merge="true">
+181:        <uri>package://robotverseny_description/models/crossing_vehicle</uri>
+182-      </include>
+183-    </model>
+184-
+185-    <!-- ═══ EGO VEHICLE (roboworks) ═══ -->
+186-    <model name="roboworks">
+187-      <self_collide>true</self_collide>
+[exit=0]
+
+--- 4f. SUV ground-truth odometry bridge entry ---
+
+$ grep -n -A4 'crossing_vehicle/odom' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/config/robotverseny_bridge.yaml
+62:- ros_topic_name: "/crossing_vehicle/odom"
+63:  gz_topic_name: "/model/crossing_vehicle/odometry"
+64-  ros_type_name: "nav_msgs/msg/Odometry"
+65-  gz_type_name: "gz.msgs.Odometry"
+66-  direction: GZ_TO_ROS
+67-- ros_topic_name: "/image_raw"
+[exit=0]
+
+--- 4g. merged scan geometry (scan_merger) ---
+
+$ grep -n -E 'MERGED_SAMPLES|ANGLE_MIN|ANGLE_INCREMENT|RANGE_MIN|RANGE_MAX|frame_id|MOUNTS' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/src/scan_merger.py
+10:MOUNTS = {
+17:MERGED_SAMPLES = 448
+18:ANGLE_MIN = -math.pi
+19:ANGLE_INCREMENT = 2 * math.pi / MERGED_SAMPLES
+20:RANGE_MIN = 0.08
+21:RANGE_MAX = 10.0
+28:        for side in MOUNTS:
+37:        if len(self.latest) < len(MOUNTS):
+40:        ranges = [float('inf')] * MERGED_SAMPLES
+41:        for side, (dx, dy, theta) in MOUNTS.items():
+46:                if RANGE_MIN <= r <= RANGE_MAX:
+52:                    idx = int(round((merged_angle - ANGLE_MIN) / ANGLE_INCREMENT)) % MERGED_SAMPLES
+59:        out.header.frame_id = 'laser'
+60:        out.angle_min = ANGLE_MIN
+61:        out.angle_max = ANGLE_MIN + (MERGED_SAMPLES - 1) * ANGLE_INCREMENT
+62:        out.angle_increment = ANGLE_INCREMENT
+65:        out.range_min = RANGE_MIN
+66:        out.range_max = RANGE_MAX
+[exit=0]
+
+--- 4h. camera sensor block in the vehicle SDF (current, 60 deg) ---
+
+$ sed -n '320,345p' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf
+      <link name="camera_link">
+        <pose>0.57 0 0.07 0 0 0</pose>
+        <sensor name="my_rgbd_camera" type="rgbd_camera">
+          <pose>0 0 0 0 0 0</pose>
+          <update_rate>30</update_rate>
+          <camera>
+            <horizontal_fov>1.047</horizontal_fov>
+            <image>
+              <width>640</width>
+              <height>480</height>
+              <format>R8G8B8</format>
+            </image>
+            <clip>
+              <near>0.1</near>
+              <far>100</far>
+            </clip>
+          </camera>
+          <depth_camera>
+            <clip>
+              <near>0.1</near>
+              <far>10</far>
+            </clip>
+          </depth_camera>
+        </sensor>
+      </link>
+
+[exit=0]
+
+############ SECTION 5: EXISTING EVALUATION ASSETS ############
+
+--- 5a. committed evaluation artefacts (docs repo) ---
+
+$ ls -la /home/attiahimself/ros2_ws/Validations
+total 600
+drwxrwxr-x  2 attiahimself attiahimself   4096 Sep 21 23:14 .
+drwxrwxr-x 10 attiahimself attiahimself   4096 Sep 16 16:26 ..
+-rw-rw-r--  1 attiahimself attiahimself  17554 Sep 21 23:14 camera_fov_100deg_experiment_2026-09-21.txt
+-rw-rw-r--  1 attiahimself attiahimself  72031 Sep 16 16:01 camera_frame_tf_check_2026-09-16.txt
+-rw-rw-r--  1 attiahimself attiahimself  23028 Sep 16 15:43 camera_intrinsics_check_2026-09-16.txt
+-rw-------  1 attiahimself attiahimself   3250 Sep  1 16:24 claude_code_prompt.md
+-rw-rw-r--  1 attiahimself attiahimself  72452 Sep 16 21:06 cross_modal_scan_filter_build_2026-09-16.txt
+-rw-rw-r--  1 attiahimself attiahimself 108086 Sep 16 21:41 masking_effectiveness_fixes_2026-09-16_fixB_sanity.png
+-rw-rw-r--  1 attiahimself attiahimself  91698 Sep 16 21:43 masking_effectiveness_fixes_2026-09-16.txt
+-rw-rw-r--  1 attiahimself attiahimself  14620 Sep 20 18:48 slam_comparison_2026-09-20_filtered.pgm
+-rw-rw-r--  1 attiahimself attiahimself    119 Sep 20 18:48 slam_comparison_2026-09-20_filtered.yaml
+-rw-rw-r--  1 attiahimself attiahimself  41839 Sep 20 18:48 slam_comparison_2026-09-20_maps.png
+-rw-rw-r--  1 attiahimself attiahimself  14553 Sep 20 18:48 slam_comparison_2026-09-20_raw.pgm
+-rw-rw-r--  1 attiahimself attiahimself    119 Sep 20 18:48 slam_comparison_2026-09-20_raw.yaml
+-rw-rw-r--  1 attiahimself attiahimself  36434 Sep 20 18:50 slam_raw_vs_filtered_2026-09-20.txt
+-rw-rw-r--  1 attiahimself attiahimself  48798 Sep 20 19:51 slam_repeated_trials_2026-09-20.txt
+-rw-------  1 attiahimself attiahimself   9078 Sep  1 16:24 validation_log_2026-09-01.md
+-rw-rw-r--  1 attiahimself attiahimself  18884 Sep  1 18:34 validation_results_2026-09-01.pdf
+[exit=0]
+
+$ git -C ~/ros2_ws ls-files | sed 's/^/  tracked: /'
+  tracked: .gitignore
+  tracked: Validations/camera_fov_100deg_experiment_2026-09-21.txt
+  tracked: Validations/camera_frame_tf_check_2026-09-16.txt
+  tracked: Validations/camera_intrinsics_check_2026-09-16.txt
+  tracked: Validations/claude_code_prompt.md
+  tracked: Validations/cross_modal_scan_filter_build_2026-09-16.txt
+  tracked: Validations/masking_effectiveness_fixes_2026-09-16.txt
+  tracked: Validations/masking_effectiveness_fixes_2026-09-16_fixB_sanity.png
+  tracked: Validations/slam_comparison_2026-09-20_filtered.pgm
+  tracked: Validations/slam_comparison_2026-09-20_filtered.yaml
+  tracked: Validations/slam_comparison_2026-09-20_maps.png
+  tracked: Validations/slam_comparison_2026-09-20_raw.pgm
+  tracked: Validations/slam_comparison_2026-09-20_raw.yaml
+  tracked: Validations/slam_raw_vs_filtered_2026-09-20.txt
+  tracked: Validations/slam_repeated_trials_2026-09-20.txt
+  tracked: Validations/validation_log_2026-09-01.md
+  tracked: Validations/validation_results_2026-09-01.pdf
+  tracked: docs/project_report_after_environment_2026-09-21.md
+  tracked: docs/thesis_session_log_2026-08-04.pdf
+  tracked: docs/thesis_session_log_2026-09-01.md
+  tracked: docs/thesis_session_log_2026-09-16.md
+  tracked: docs/thesis_session_log_2026-09-20.md
+  tracked: docs/thesis_session_log_2026-09-21.md
+  tracked: docs/thesis_sim_docs.pdf
+[exit=0]
+
+--- 5b. ephemeral run artefacts still on disk (scratchpad; wiped between sessions, NOT committed) ---
+
+$ ls -d /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_t*_raw /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_t*_filtered /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_* /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_raw /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_filtered 2>/dev/null | head -30
+/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_fov100_thr30
+/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_fov100_thr35
+[exit=0]
+
+$ ls /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_t1_raw 2>/dev/null | tr '\n' ' '
+[exit=0]
+
+$ ls /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/*.py /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/*.sh 2>/dev/null | tr '\n' ' '
+/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/clean_run.sh /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/contour_census.py /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/effect_compare.py /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/fov_check.py /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/odom_logger.py /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/precision_check.py /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/scan_recorder.py [exit=0]
+
+--- 5c. ghost-cell definition, verbatim from the metric script embedded in the repeated-trials report ---
+
+$ sed -n '/Per-run metrics for one SLAM comparison trial/,/Usage: run_metrics.py/p' /home/attiahimself/ros2_ws/Validations/slam_repeated_trials_2026-09-20.txt
+"""Per-run metrics for one SLAM comparison trial, using the established definitions:
+- ghost cells: occupied cells (>=65) in the SUV lane band y in [0.5,1.1], excluding the west wall
+  (x <= -9.8); split at x = -6.03 (SUV distance to camera 2.4 m) into camera-visible and camera-blind.
+- pose stability: SLAM pose of the parked ego relative to its own first estimate.
+- map cells: occupied / free / unknown; static features: wall and box cell counts.
+Writes <run_dir>/metrics.json and prints one summary line.  Usage: run_metrics.py <run_dir>"""
+[exit=0]
+
+$ grep -n -A6 'ghost cells: occupied cells' /home/attiahimself/ros2_ws/Validations/slam_raw_vs_filtered_2026-09-20.txt | head -20
+[exit=0]
+
+--- 5d. 5-pair repeat results (commit 0086c71), verbatim table from the report ---
+
+$ sed -n '/=== 1. every trial ===/,/=== 3. headline/p' /home/attiahimself/ros2_ws/Validations/slam_repeated_trials_2026-09-20.txt
+=== 1. every trial ===
+           trial  ghost  inview  blind  occupied   free  unknown  pose_fin_m  pose_max_m   N/S/W wall  box1/2   SUV t0..t1 (s)  d_last
+     slam_t1_raw     72      68      4       370   7632     6604       0.040       0.040    86/95/104    18/7    0.03..52.80     -7.35
+     slam_t2_raw     67      64      3       352   7592     6595       0.030       0.030    83/87/104    16/7    0.03..52.22     -7.14
+     slam_t3_raw     71      68      3       363   7619     6624       0.025       0.035    83/93/105    16/7    0.03..52.60     -7.19
+     slam_t4_raw     77      73      4       347   7481     6644       0.020       0.020    75/83/104    13/7    0.03..53.89     -7.72
+     slam_t5_raw     68      65      3       361   7594     6450       0.035       0.035    84/93/104    17/7    0.03..52.39     -7.18
+slam_t1_filtered     22      19      3       290   7121     7061       0.020       0.020    75/83/102    13/7    0.03..52.56     -7.26
+slam_t2_filtered     21      18      3       305   7261     6906       0.030       0.030    83/87/103    16/7    0.03..52.53     -7.33
+slam_t3_filtered     29      25      4       308   7347     6951       0.020       0.030    81/84/103    16/7    0.03..53.38     -7.19
+slam_t4_filtered     21      18      3       288   7216     7035       0.020       0.020    75/83/101    13/7    0.03..52.26     -7.12
+slam_t5_filtered     22      18      4       292   7146     7101       0.020       0.020    75/83/104    13/7    0.03..52.33     -7.19
+
+=== 2. per-condition summary ===
+   ghost_inview  raw: mean    67.60  sd   3.51  min   64.00  max   73.00   | filtered: mean    19.60  sd   3.05  min   18.00  max   25.00
+          ghost  raw: mean    71.00  sd   3.94  min   67.00  max   77.00   | filtered: mean    23.00  sd   3.39  min   21.00  max   29.00
+    ghost_blind  raw: mean     3.40  sd   0.55  min    3.00  max    4.00   | filtered: mean     3.40  sd   0.55  min    3.00  max    4.00
+       occupied  raw: mean   358.60  sd   9.13  min  347.00  max  370.00   | filtered: mean   296.60  sd   9.21  min  288.00  max  308.00
+           free  raw: mean  7583.60  sd  59.79  min 7481.00  max 7632.00   | filtered: mean  7218.20  sd  90.95  min 7121.00  max 7347.00
+        unknown  raw: mean  6583.40  sd  76.93  min 6450.00  max 6644.00   | filtered: mean  7010.80  sd  80.31  min 6906.00  max 7101.00
+   pose_final_m  raw: mean     0.03  sd   0.01  min    0.02  max    0.04   | filtered: mean     0.02  sd   0.00  min    0.02  max    0.03
+     pose_max_m  raw: mean     0.03  sd   0.01  min    0.02  max    0.04   | filtered: mean     0.02  sd   0.01  min    0.02  max    0.03
+     north_wall  raw: mean    82.20  sd   4.21  min   75.00  max   86.00   | filtered: mean    77.80  sd   3.90  min   75.00  max   83.00
+     south_wall  raw: mean    90.20  sd   5.02  min   83.00  max   95.00   | filtered: mean    84.00  sd   1.73  min   83.00  max   87.00
+      west_wall  raw: mean   104.20  sd   0.45  min  104.00  max  105.00   | filtered: mean   102.60  sd   1.14  min  101.00  max  104.00
+           box1  raw: mean    16.00  sd   1.87  min   13.00  max   18.00   | filtered: mean    14.20  sd   1.64  min   13.00  max   16.00
+           box2  raw: mean     7.00  sd   0.00  min    7.00  max    7.00   | filtered: mean     7.00  sd   0.00  min    7.00  max    7.00
+
+=== 3. headline metric: ghost cells in the camera-visible zone ===
+print("=== 1. every trial ===")
+hdr = f"{'trial':>16} {'ghost':>6} {'inview':>7} {'blind':>6} {'occupied':>9} {'free':>6} {'unknown':>8} {'pose_fin_m':>11} {'pose_max_m':>11} {'N/S/W wall':>12} {'box1/2':>7} {'SUV t0..t1 (s)':>16} {'d_last':>7}"
+print(hdr)
+for m in raw + filt:
+    print(f"{m['run']:>16} {m['ghost']:>6} {m['ghost_inview']:>7} {m['ghost_blind']:>6} {m['occupied']:>9} "
+          f"{m['free']:>6} {m['unknown']:>8} {m['pose_final_m']:>11.3f} {m['pose_max_m']:>11.3f} "
+          f"{str(m['north_wall'])+'/'+str(m['south_wall'])+'/'+str(m['west_wall']):>12} "
+          f"{str(m['box1'])+'/'+str(m['box2']):>7} {m['suv_t0']:>7.2f}..{m['suv_t1']:<7.2f} {m['suv_d_last']:>7.2f}")
+
+def col(rows, k): return [r[k] for r in rows]
+def summ(v): return f"mean {st.mean(v):8.2f}  sd {(st.stdev(v) if len(v)>1 else 0):6.2f}  min {min(v):7.2f}  max {max(v):7.2f}"
+print("\n=== 2. per-condition summary ===")
+for k in ('ghost_inview', 'ghost', 'ghost_blind', 'occupied', 'free', 'unknown', 'pose_final_m', 'pose_max_m',
+          'north_wall', 'south_wall', 'west_wall', 'box1', 'box2'):
+    print(f"  {k:>13}  raw: {summ(col(raw,k))}   | filtered: {summ(col(filt,k))}")
+
+print("\n=== 3. headline metric: ghost cells in the camera-visible zone ===")
+[exit=0]
+
+$ sed -n '/=== 3. headline metric/,/=== 4. outlier/p' /home/attiahimself/ros2_ws/Validations/slam_repeated_trials_2026-09-20.txt
+=== 3. headline metric: ghost cells in the camera-visible zone ===
+  raw      values: [68, 64, 68, 73, 65]
+  filtered values: [19, 18, 25, 18, 18]
+  reduction from the difference of means: (mean_raw 67.6 - mean_filt 19.6) / mean_raw = 71.0%
+  per-pair reductions (trial i raw vs trial i filtered): ['72.1%', '71.9%', '63.2%', '75.3%', '72.3%']
+  per-pair mean 71.0%, sd 4.5%, range 63.2..75.3%
+  pairing method: by trial index. Runs were executed interleaved (t1_raw, t1_filtered, t2_raw, ...),
+  so the two members of a pair ran back-to-back under the same machine load. SUV timing per pair:
+    t1: SUV distance at matching sim times, max |raw-filtered| = 0.022 m over 31 samples
+    t2: SUV distance at matching sim times, max |raw-filtered| = 0.042 m over 31 samples
+    t3: SUV distance at matching sim times, max |raw-filtered| = 0.390 m over 31 samples
+    t4: SUV distance at matching sim times, max |raw-filtered| = 0.217 m over 31 samples
+    t5: SUV distance at matching sim times, max |raw-filtered| = 0.044 m over 31 samples
+
+=== 4. outlier check (per condition, headline metric) ===
+print("\n=== 3. headline metric: ghost cells in the camera-visible zone ===")
+r, f = col(raw, 'ghost_inview'), col(filt, 'ghost_inview')
+print(f"  raw      values: {r}")
+print(f"  filtered values: {f}")
+red_means = 100 * (st.mean(r) - st.mean(f)) / st.mean(r)
+print(f"  reduction from the difference of means: (mean_raw {st.mean(r):.1f} - mean_filt {st.mean(f):.1f}) / mean_raw = {red_means:.1f}%")
+per_pair = [100 * (a - b) / a if a else float('nan') for a, b in zip(r, f)]
+print(f"  per-pair reductions (trial i raw vs trial i filtered): {[f'{v:.1f}%' for v in per_pair]}")
+print(f"  per-pair mean {st.mean(per_pair):.1f}%, sd {st.stdev(per_pair):.1f}%, range {min(per_pair):.1f}..{max(per_pair):.1f}%")
+print("  pairing method: by trial index. Runs were executed interleaved (t1_raw, t1_filtered, t2_raw, ...),")
+print("  so the two members of a pair ran back-to-back under the same machine load. SUV timing per pair:")
+for t, a, b in zip(pairs, raw, filt):
+    ka = set(a['suv_traj']) & set(b['suv_traj'])
+    dd = [abs(a['suv_traj'][k] - b['suv_traj'][k]) for k in ka]
+    print(f"    {t}: SUV distance at matching sim times, max |raw-filtered| = {max(dd):.3f} m over {len(ka)} samples")
+
+print("\n=== 4. outlier check (per condition, headline metric) ===")
+[exit=0]
+
+--- 5e. what exists for localization drift with a MOVING ego ---
+
+$ grep -rn 'ego_move' /robotverseny_bringup/launch/roboworks.launch.py 2>/dev/null || grep -rn 'ego_move' ~/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/launch/roboworks.launch.py
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/launch/roboworks.launch.py:179:    # speed, starting 3s after the scenario launches. Disable with ego_move:=false
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/launch/roboworks.launch.py:183:        condition=IfCondition(LaunchConfiguration('ego_move')),
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/launch/roboworks.launch.py:196:        DeclareLaunchArgument('ego_move', default_value='true', description='Auto-drive the ego vehicle straight ahead.'),
+[exit=0]
+
+$ grep -n 'static camera\|ego must\|ego_move:=false\|cannot be measured\|ego-motion' /home/attiahimself/ros2_ws/Validations/slam_raw_vs_filtered_2026-09-20.txt | head -10
+38:MOG2 background subtraction assumes a static camera. With the ego driving, the entire image moves and
+39:detection collapses, so both runs use ego_move:=false and the ego stays parked at world (-9, -0.8)
+41:- "Localization drift along a driven trajectory" cannot be measured here. What is measured instead is
+45:- A moving-ego comparison needs ego-motion compensation in the detector (not built), and is the
+85:Ego ground truth (the ego must not move at all):
+108:# Ego stays still (ego_move:=false) because MOG2 needs a static camera. Everything is started as an
+118:ros2 launch robotverseny_bringup roboworks.launch.py ego_move:=false rviz:=false > $R/sim.log 2>&1 &
+567:1. The ego must be stationary for MOG2, so the headline "localization drift" metric cannot be
+[exit=0]
+
+############ SECTION 6: PROJECT RECORD ############
+
+--- 6a. all session logs and reports with dates ---
+
+$ ls -la ~/ros2_ws/docs
+total 656
+drwxrwxr-x  2 attiahimself attiahimself   4096 Sep 21 23:14 .
+drwxrwxr-x 10 attiahimself attiahimself   4096 Sep 16 16:26 ..
+-rw-rw-r--  1 attiahimself attiahimself  13749 Sep 21 21:42 project_report_after_environment_2026-09-21.md
+-rw-rw-r--  1 attiahimself attiahimself 244108 Aug 18 22:27 thesis_session_log_2026-08-04.pdf
+-rw-rw-r--  1 attiahimself attiahimself   6578 Sep  1 12:45 thesis_session_log_2026-09-01.md
+-rw-rw-r--  1 attiahimself attiahimself   8136 Sep 16 21:43 thesis_session_log_2026-09-16.md
+-rw-rw-r--  1 attiahimself attiahimself   7609 Sep 20 19:52 thesis_session_log_2026-09-20.md
+-rw-rw-r--  1 attiahimself attiahimself   4000 Sep 21 23:14 thesis_session_log_2026-09-21.md
+-rw-rw-r--  1 attiahimself attiahimself 370225 Aug 18 22:27 thesis_sim_docs.pdf
+[exit=0]
+
+$ git -C ~/ros2_ws log --format='%h %ad %s' --date=short
+b3d3591 2026-09-21 docs: record the 100 deg camera FOV experiment (measured, not committed)
+27805a8 2026-09-21 docs: add narrative project report covering the work after the simulator
+0086c71 2026-09-20 docs: repeat the raw vs filtered SLAM comparison over 5 pairs (+1 control pair)
+95e86e6 2026-09-20 docs: record the raw vs filtered SLAM comparison and the committed 30px^2 threshold
+a14a960 2026-09-16 docs: record masking effectiveness fixes (threshold study, per-point projection)
+1ca32da 2026-09-16 docs: record cross_modal_scan_filter build and verification
+b81b7f6 2026-09-16 docs: add camera frame TF check report (2026-09-16)
+8abb59b 2026-09-16 docs: add camera intrinsics cross-check report (2026-09-16)
+36d3e64 2026-09-16 chore: track thesis docs and validation records in the workspace repo
+[exit=0]
+
+--- 6b. known-limitations text, verbatim from the latest session logs ---
+
+$ sed -n '/## Remaining limitations/,/^## /p' ~/ros2_ws/docs/thesis_session_log_2026-09-16.md
+### Remaining limitations
+1. **Decision pending:** re-apply the 30 px² threshold (`stash@{0}`) on top of per-point projection. That run removed 63.2% of SUV returns at 9–5 m with 0 static points removed; it would need its own commit and verification.
+2. **Field of view (unchanged, by design):** under ~2.4 m the SUV is outside the 60° camera view while the 360° LiDAR still sees it. That's 0% removed in every configuration (1150+ returns per run). This is a sensor-geometry limit that no camera-driven masking can cover.
+3. **Box-edge leakage:** SUV returns just outside a partial MOG2 box are kept, especially at long range. A small box margin is untested.
+4. **Start timing:** start the filter with the sim. A node started while the SUV is already in view learns it into the MOG2 background.
+
+## Changes this session (all committed locally, nothing pushed)
+[exit=0]
+
+$ sed -n '/Not supported (yet)/,/^---/p' ~/ros2_ws/docs/project_report_after_environment_2026-09-21.md
+**Not supported (yet):**
+1. Any localization or drift improvement. The parked-ego scenario produces no drift in either
+   condition, so the metric is untestable here.
+2. Statistical significance in a formal sense: n = 5 pairs, single scenario.
+3. Anything about a moving ego, other obstacle types, sensor noise, or real hardware.
+
+---
+[exit=0]
+
+$ sed -n '/## 7. Known limitations/,/^---/p' ~/ros2_ws/docs/project_report_after_environment_2026-09-21.md
+## 7. Known limitations and operational notes
+
+- **Static camera required.** MOG2 breaks if the ego moves; ego-motion compensation is the prerequisite
+  for the drift experiment.
+- **Camera field of view.** The SUV leaves the 60° view at ~2.4 m while the 360° LiDAR still sees it,
+  so those returns can never be masked by a camera-driven method.
+- **Box-edge leakage.** SUV returns just outside a partial MOG2 bounding box are kept, mostly at long
+  range. A small box margin is untested.
+- **Ghost counts scale with run duration** (+0.97 correlation). Future comparisons should fix the
+  duration or normalise by it.
+- **Harness pitfalls that cost real runs:** `ros2 run` does not forward SIGINT (orphaned nodes once
+  contaminated three runs), `map_saver_cli` intermittently fails, and a recorder that only writes on
+  shutdown loses whole runs. All three are documented with fixes in the reports.
+
+---
+[exit=0]
+
+--- 6c. which run artefacts are tracked in the docs repo (to show what has NO raw data committed) ---
+
+$ git -C ~/ros2_ws ls-files Validations | cat
+Validations/camera_fov_100deg_experiment_2026-09-21.txt
+Validations/camera_frame_tf_check_2026-09-16.txt
+Validations/camera_intrinsics_check_2026-09-16.txt
+Validations/claude_code_prompt.md
+Validations/cross_modal_scan_filter_build_2026-09-16.txt
+Validations/masking_effectiveness_fixes_2026-09-16.txt
+Validations/masking_effectiveness_fixes_2026-09-16_fixB_sanity.png
+Validations/slam_comparison_2026-09-20_filtered.pgm
+Validations/slam_comparison_2026-09-20_filtered.yaml
+Validations/slam_comparison_2026-09-20_maps.png
+Validations/slam_comparison_2026-09-20_raw.pgm
+Validations/slam_comparison_2026-09-20_raw.yaml
+Validations/slam_raw_vs_filtered_2026-09-20.txt
+Validations/slam_repeated_trials_2026-09-20.txt
+Validations/validation_log_2026-09-01.md
+Validations/validation_results_2026-09-01.pdf
+[exit=0]
+
+$ git -C ~/ros2_ws ls-files | grep -c ''
+24
+[exit=0]
+
+--- 6d. steps reported done whose raw run data is NOT in the docs repo ---
+(cross-check: the reports quote the numbers, but the per-run CSV/mask/scan artefacts live in the
+ session scratchpad, which is wiped between sessions. What survives on disk right now:)
+
+$ ls -la /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad | sed -n '1,40p'
+total 160
+drwx------ 4 attiahimself attiahimself  4096 Sep 21 23:33 .
+drwx------ 4 attiahimself attiahimself  4096 Sep 21 21:41 ..
+-rw-rw-r-- 1 attiahimself attiahimself   100 Sep 21 23:12 checks_fov100_thr30.txt
+-rw-rw-r-- 1 attiahimself attiahimself   100 Sep 21 23:12 checks_fov100_thr35.txt
+-rwxrwxr-x 1 attiahimself attiahimself  3617 Sep 21 23:04 clean_run.sh
+-rw-rw-r-- 1 attiahimself attiahimself  1969 Sep 21 23:05 console_fov100_thr30.txt
+-rw-rw-r-- 1 attiahimself attiahimself  1971 Sep 21 23:11 console_fov100_thr35.txt
+-rw-rw-r-- 1 attiahimself attiahimself  2921 Sep 21 23:04 contour_census.py
+-rw-rw-r-- 1 attiahimself attiahimself  1434 Sep 21 23:33 corr_geom_out.txt
+-rw-rw-r-- 1 attiahimself attiahimself  2453 Sep 21 23:33 corr_geom.py
+-rw-rw-r-- 1 attiahimself attiahimself   859 Sep 21 23:32 corr_last_contour_100.txt
+-rw-rw-r-- 1 attiahimself attiahimself 43487 Sep 21 23:34 dump.txt
+-rw-rw-r-- 1 attiahimself attiahimself  2657 Sep 21 23:04 effect_compare.py
+-rw-rw-r-- 1 attiahimself attiahimself  2081 Sep 21 23:09 fov100_census.txt
+-rw-rw-r-- 1 attiahimself attiahimself  1422 Sep 21 23:08 fov100_intrinsics_bearing.txt
+-rw-rw-r-- 1 attiahimself attiahimself    93 Sep 21 23:12 fov100_K.txt
+-rw-rw-r-- 1 attiahimself attiahimself  1465 Sep 21 23:11 fov100_precision.txt
+-rw-rw-r-- 1 attiahimself attiahimself   524 Sep 21 23:11 fov100_thr35_census.txt
+-rw-rw-r-- 1 attiahimself attiahimself   938 Sep 21 23:11 fov100_thr35_effect.txt
+-rw-rw-r-- 1 attiahimself attiahimself  1262 Sep 21 23:12 fov60_census_table.txt
+-rw-rw-r-- 1 attiahimself attiahimself  2846 Sep 21 23:08 fov_check.py
+-rw-rw-r-- 1 attiahimself attiahimself   237 Sep 21 23:12 fov_final_cleanup.txt
+-rw-rw-r-- 1 attiahimself attiahimself 11046 Sep 21 23:13 fov_report_template.txt
+-rw-rw-r-- 1 attiahimself attiahimself   560 Sep 21 23:04 odom_logger.py
+-rw-rw-r-- 1 attiahimself attiahimself  3049 Sep 21 23:11 precision_check.py
+drwxrwxr-x 3 attiahimself attiahimself  4096 Sep 21 23:05 run_fov100_thr30
+drwxrwxr-x 3 attiahimself attiahimself  4096 Sep 21 23:10 run_fov100_thr35
+-rw-rw-r-- 1 attiahimself attiahimself   916 Sep 21 23:04 scan_recorder.py
+[exit=0]
+
+$ du -sh /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_fov100_thr30 /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_fov100_thr35
+15M	/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_fov100_thr30
+19M	/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_fov100_thr35
+[exit=0]
+
+$ ls ~/ros2_ws/Validations | grep -i 'trial\|pair\|csv' 
+slam_repeated_trials_2026-09-20.txt
+[exit=0]
+
+$ find / -maxdepth 6 -type d -name 'trial_t*' 2>/dev/null | head
+[exit=0]
+
+--- 6e. scripts used to produce the evidence: only reproduced verbatim inside the reports ---
+
+$ grep -c '' ~/ros2_ws/Validations/slam_repeated_trials_2026-09-20.txt ~/ros2_ws/Validations/masking_effectiveness_fixes_2026-09-16.txt ~/ros2_ws/Validations/camera_fov_100deg_experiment_2026-09-21.txt
+/home/attiahimself/ros2_ws/Validations/camera_fov_100deg_experiment_2026-09-21.txt:292
+/home/attiahimself/ros2_ws/Validations/slam_repeated_trials_2026-09-20.txt:923
+/home/attiahimself/ros2_ws/Validations/masking_effectiveness_fixes_2026-09-16.txt:1175
+[exit=0]
+
+$ grep -n 'scan_recorder.py\|slam_recorder.py\|effect_compare.py\|contour_census.py\|precision_check.py' ~/ros2_ws/Validations/*.txt | head -20
+/home/attiahimself/ros2_ws/Validations/slam_raw_vs_filtered_2026-09-20.txt:98:DISCARDED: the first raw run produced a map but no trajectory CSVs, because slam_recorder.py defined
+/home/attiahimself/ros2_ws/Validations/slam_raw_vs_filtered_2026-09-20.txt:133:python3 $S/slam_recorder.py $R > $R/recorder.log 2>&1 &
+/home/attiahimself/ros2_ws/Validations/slam_raw_vs_filtered_2026-09-20.txt:155:--- slam_recorder.py ---
+/home/attiahimself/ros2_ws/Validations/cross_modal_scan_filter_build_2026-09-16.txt:347:python3 $S/scan_recorder.py $R/scan_pairs.json > $R/recorder.log 2>&1 &
+/home/attiahimself/ros2_ws/Validations/cross_modal_scan_filter_build_2026-09-16.txt:386:--- scan_recorder.py ---
+/home/attiahimself/ros2_ws/Validations/slam_repeated_trials_2026-09-20.txt:63:B. slam_recorder.py (v1) crashed with an rclpy take-message error, which killed rclpy.spin() and lost
+/home/attiahimself/ros2_ws/Validations/slam_repeated_trials_2026-09-20.txt:70:  File "/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_recorder.py", line 74, in <module>
+/home/attiahimself/ros2_ws/Validations/slam_repeated_trials_2026-09-20.txt:72:  File "/tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_recorder.py", line 67, in main
+/home/attiahimself/ros2_ws/Validations/slam_repeated_trials_2026-09-20.txt:802:(slam_run.sh, slam_recorder.py, odom_logger.py and the experiment SLAM parameter file are reproduced
+/home/attiahimself/ros2_ws/Validations/slam_repeated_trials_2026-09-20.txt:808:slam_recorder.py lives in the scratchpad as measurement scaffolding, not in the robotverseny_gazebo24
+/home/attiahimself/ros2_ws/Validations/slam_repeated_trials_2026-09-20.txt:811:+++ /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/slam_recorder.py	2026-09-20 19:44:22.858165351 +0200
+/home/attiahimself/ros2_ws/Validations/masking_effectiveness_fixes_2026-09-16.txt:75:Usage: contour_census.py <run_dir>"""
+/home/attiahimself/ros2_ws/Validations/masking_effectiveness_fixes_2026-09-16.txt:1055:--- effect_compare.py ---
+/home/attiahimself/ros2_ws/Validations/masking_effectiveness_fixes_2026-09-16.txt:1060:under 2 m = d < 2 (includes passing/behind).  Usage: effect_compare.py label=run_dir [label=run_dir ...]"""
+/home/attiahimself/ros2_ws/Validations/masking_effectiveness_fixes_2026-09-16.txt:1122:python3 $S/scan_recorder.py $R/scan_pairs.json > $R/recorder.log 2>&1 &
+[exit=0]
+
+$ ls ~/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/src
+crossing_vehicle_driver.py
+cross_modal_scan_filter.py
+ego_vehicle_driver.py
+path_and_steering.cpp
+scan_merger.py
+slam_supervisor.py
+[exit=0]
+
+############ SECTION 2 (SUPPORT): ARITHMETIC BEHIND THE CORRECTIONS ############
+
+$ grep -n 'last SUV contour' ~/ros2_ws/Validations/masking_effectiveness_fixes_2026-09-16.txt ~/ros2_ws/Validations/camera_fov_100deg_experiment_2026-09-21.txt
+/home/attiahimself/ros2_ws/Validations/camera_fov_100deg_experiment_2026-09-21.txt:95:first SUV contour: frame 200 d=7.67 m area 16.0;  last SUV contour: frame 332 d=1.07 m area 30.5 bbox x=0 w=4
+/home/attiahimself/ros2_ws/Validations/camera_fov_100deg_experiment_2026-09-21.txt:122:  last SUV contour (blind spot)     2.43 m            1.07 m
+/home/attiahimself/ros2_ws/Validations/masking_effectiveness_fixes_2026-09-16.txt:97:print(f"first SUV contour: frame {first[0]} d={first[2]:.2f} m area {first[3]};  last SUV contour: frame {last[0]} d={last[2]:.2f} m area {last[3]} bbox x={last[4]} w={last[6]}")
+/home/attiahimself/ros2_ws/Validations/masking_effectiveness_fixes_2026-09-16.txt:112:first SUV contour: frame 127 d=11.68 m area 20.0;  last SUV contour: frame 312 d=2.43 m area 50.5 bbox x=0 w=5
+/home/attiahimself/ros2_ws/Validations/masking_effectiveness_fixes_2026-09-16.txt:251:first SUV contour: frame 122 d=11.83 m area 16.0;  last SUV contour: frame 310 d=2.43 m area 30.0 bbox x=0 w=3
+/home/attiahimself/ros2_ws/Validations/masking_effectiveness_fixes_2026-09-16.txt:688:first SUV contour: frame 127 d=11.68 m area 16.0;  last SUV contour: frame 312 d=2.43 m area 75.5 bbox x=0 w=5
+/home/attiahimself/ros2_ws/Validations/masking_effectiveness_fixes_2026-09-16.txt:852:first SUV contour: frame 123 d=11.86 m area 16.0;  last SUV contour: frame 311 d=2.46 m area 160.0 bbox x=0 w=7
+/home/attiahimself/ros2_ws/Validations/masking_effectiveness_fixes_2026-09-16.txt:1045:Fix B + 30 0/1154). The last SUV contour appears at d ~ 2.43-2.46 m (census "last SUV contour"; the
+[exit=0]
+
+$ cat /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/corr_geom.py
+import math, sys
+M='/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/crossing_vehicle/meshes/suv.obj'
+xs=[];ys=[];zs=[]
+for l in open(M, errors='ignore'):
+    if l.startswith('v '):
+        p=l.split()
+        xs.append(float(p[1]));ys.append(float(p[2]));zs.append(float(p[3]))
+s=0.005
+print(f"mesh {M}")
+print(f"vertices {len(xs)}  raw bbox x[{min(xs):.2f},{max(xs):.2f}] y[{min(ys):.2f},{max(ys):.2f}] z[{min(zs):.2f},{max(zs):.2f}]")
+ex=(max(xs)-min(xs))*s; ey=(max(ys)-min(ys))*s; ez=(max(zs)-min(zs))*s
+print(f"scaled by {s}: extents {ex:.4f} x {ey:.4f} x {ez:.4f} m   (visual pose yaw -1.57079632679 => mesh local x maps to model local y)")
+# after the -90 deg visual yaw, model-local LENGTH = mesh y extent, WIDTH = mesh x extent
+L, W = ey, ex
+print(f"=> model-local length (along travel/depth axis) L = {L:.4f} m ; width W = {W:.4f} m ; half-length {L/2:.4f} m ; half-width {W/2:.4f} m")
+print()
+lat = 1.6  # camera y = -0.8, SUV lane y = +0.8
+for name, fov, meas in (("60 deg (committed)", 1.047, 2.43), ("100 deg (experiment)", 1.745, 1.07)):
+    half = fov/2
+    p_c = lat/math.tan(half)                 # SUV centre leaves the FOV
+    p_w = (lat-W/2)/math.tan(half)           # near-side edge of the body leaves the FOV
+    p_wl = p_w - L/2                         # ... and the centre is L/2 nearer than the far end still in view
+    print(f"{name}: hfov={fov} rad ({math.degrees(fov):.1f} deg), half={math.degrees(half):.1f} deg")
+    print(f"   centre-only model      d = {lat:.2f}/tan({math.degrees(half):.0f}) = {p_c:.3f} m   (measured {meas:.2f} m, overshoot {p_c-meas:+.3f} m)")
+    print(f"   + near-side half-width  d = {lat-W/2:.3f}/tan(...)  = {p_w:.3f} m   (overshoot {p_w-meas:+.3f} m)")
+    print(f"   + half-length in depth  d = {p_w:.3f} - {L/2:.3f}   = {p_wl:.3f} m   (residual {p_wl-meas:+.3f} m)")
+print()
+print(f"SHIFT (the comparable quantity):")
+pc60, pc100 = 1.6/math.tan(1.047/2), 1.6/math.tan(1.745/2)
+print(f"   predicted shift = {pc60:.3f} - {pc100:.3f} = {pc60-pc100:.3f} m")
+print(f"   measured  shift = 2.43 - 1.07 = {2.43-1.07:.3f} m")
+print(f"   difference      = {abs((pc60-pc100)-(2.43-1.07)):.3f} m")
+print()
+print("CORRECTION (b): LiDAR-vs-filter gap at 100 deg")
+print(f"   LiDAR first contact 9.78 m - first camera detection 7.67 m = {9.78-7.67:.2f} m")
+print(f"   change in first-detection range vs 60 deg: 11.68 - 7.67 = {11.68-7.67:.2f} m  <- this is the '4 m'")
+[exit=0]
+
+$ python3 /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/corr_geom.py
+mesh /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/crossing_vehicle/meshes/suv.obj
+vertices 817  raw bbox x[-22.26,21.13] y[-40.72,42.95] z[-0.14,35.80]
+scaled by 0.005: extents 0.2170 x 0.4183 x 0.1797 m   (visual pose yaw -1.57079632679 => mesh local x maps to model local y)
+=> model-local length (along travel/depth axis) L = 0.4183 m ; width W = 0.2170 m ; half-length 0.2092 m ; half-width 0.1085 m
+
+60 deg (committed): hfov=1.047 rad (60.0 deg), half=30.0 deg
+   centre-only model      d = 1.60/tan(30) = 2.772 m   (measured 2.43 m, overshoot +0.342 m)
+   + near-side half-width  d = 1.492/tan(...)  = 2.584 m   (overshoot +0.154 m)
+   + half-length in depth  d = 2.584 - 0.209   = 2.375 m   (residual -0.055 m)
+100 deg (experiment): hfov=1.745 rad (100.0 deg), half=50.0 deg
+   centre-only model      d = 1.60/tan(50) = 1.343 m   (measured 1.07 m, overshoot +0.273 m)
+   + near-side half-width  d = 1.492/tan(...)  = 1.252 m   (overshoot +0.182 m)
+   + half-length in depth  d = 1.252 - 0.209   = 1.043 m   (residual -0.027 m)
+
+SHIFT (the comparable quantity):
+   predicted shift = 2.772 - 1.343 = 1.429 m
+   measured  shift = 2.43 - 1.07 = 1.360 m
+   difference      = 0.069 m
+
+CORRECTION (b): LiDAR-vs-filter gap at 100 deg
+   LiDAR first contact 9.78 m - first camera detection 7.67 m = 2.11 m
+   change in first-detection range vs 60 deg: 11.68 - 7.67 = 4.01 m  <- this is the '4 m'
+[exit=0]
+
+$ sed -n '1,12p' /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/corr_last_contour_100.txt
+first SUV contour: frame 205 d=7.67 m area 16.0;  last SUV contour: frame 337 d=1.08 m area 28.5 bbox x=0 w=4
+frames with SUV d in (1.9, 10.0] m and NO contour: [(159, 9.97), (160, 9.92), (161, 9.87), (162, 9.82), (163, 9.77), (164, 9.71), (165, 9.66), (166, 9.61), (167, 9.58), (168, 9.53), (169, 9.48), (170, 9.43), (171, 9.38), (172, 9.32), (173, 9.27), (174, 9.22), (175, 9.17), (176, 9.12), (177, 9.07), (178, 9.02), (179, 8.97), (180, 8.92), (181, 8.87), (182, 8.81), (183, 8.76), (184, 8.73), (185, 8.68), (186, 8.63), (187, 8.58), (188, 8.53), (189, 8.47), (190, 8.42), (191, 8.37), (192, 8.32), (193, 8.27), (194, 8.22), (195, 8.17), (196, 8.12), (197, 8.07), (198, 8.02), (199, 7.96), (200, 7.91), (201, 7.88), (202, 7.83), (203, 7.78), (204, 7.73), (207, 7.57), (211, 7.37)]
+
+SUV contour area by 0.5 m distance bucket (d = SUV distance to camera):
+[exit=0]
+
+(confound evidence: how many runs each configuration was measured with, and at which threshold)
+
+$ grep -n 'min_contour_area:=\|523 masks\|395 post-warmup\|one run' ~/ros2_ws/Validations/camera_fov_100deg_experiment_2026-09-21.txt | head
+84:395 post-warmup masks. Contour census (a contour counts as the SUV if the SUV's odometry position
+157:inf). Run: filter with -p min_contour_area:=35.0, 523 masks dumped, 538 scan pairs recorded.
+[exit=0]
+
+$ grep -n '9.78\|7.67\|11.68' ~/ros2_ws/Validations/camera_fov_100deg_experiment_2026-09-21.txt | head -20
+15:  - far field collapses: 9-5 m bucket 63.3% -> 16.3%; detection now starts at 7.67 m instead of
+16:    11.68 m, and there is NO detection at 9.78 m where the LiDAR first sees the SUV
+94:smallest SUV contour area anywhere: 16.0  (frame 200, d=7.67 m)
+95:first SUV contour: frame 200 d=7.67 m area 16.0;  last SUV contour: frame 332 d=1.07 m area 30.5 bbox x=0 w=4
+118:  first SUV contour                 11.68 m (20 px^2) 7.67 m (16 px^2)
+119:  contour at 9.78 m (LiDAR first
+144:  smallest real SUV contour  = 16 px^2 (7.67 m)
+195:smallest SUV contour area anywhere: 16.0  (frame 205, d=7.67 m)
+215:  ~76% (60 deg, band 6) to 5.5%. The LiDAR sees the SUV from 9.78 m, so with 100 deg there are roughly
+282:1. Detection floor, not geometry, is the binding constraint. The SUV at 9.78 m is ~9 px^2 at 100 deg,
+[exit=0]
+
+############ SECTION 7: LIVE-RUN ITEMS -- NOT CAPTURED TODAY ############
+The audit asked for live /camera_info, live topic rates + stamp clock source, GPU utilisation and
+Gazebo real-time factor while the current pipeline runs. Starting the simulator needs the owner's
+explicit go (standing rule in this project), which was not given for this audit, so NO sim was
+started. Nothing below is from a run made today. What follows is (a) the static configuration that
+determines those values and (b) the most recent archived measurements, with their dates.
+
+--- 7a. static camera configuration that determines fx/cx/size/rate (current tree, 60 deg) ---
+
+$ sed -n '318,346p' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf
+      </link>
+
+      <link name="camera_link">
+        <pose>0.57 0 0.07 0 0 0</pose>
+        <sensor name="my_rgbd_camera" type="rgbd_camera">
+          <pose>0 0 0 0 0 0</pose>
+          <update_rate>30</update_rate>
+          <camera>
+            <horizontal_fov>1.047</horizontal_fov>
+            <image>
+              <width>640</width>
+              <height>480</height>
+              <format>R8G8B8</format>
+            </image>
+            <clip>
+              <near>0.1</near>
+              <far>100</far>
+            </clip>
+          </camera>
+          <depth_camera>
+            <clip>
+              <near>0.1</near>
+              <far>10</far>
+            </clip>
+          </depth_camera>
+        </sensor>
+      </link>
+
+
+[exit=0]
+
+$ python3 -c "import math; w=640.0; f=1.047; print('expected fx = (w/2)/tan(hfov/2) =', (w/2)/math.tan(f/2)); print('expected cx = w/2 =', w/2)"
+expected fx = (w/2)/tan(hfov/2) = 554.3827128226441
+expected cx = w/2 = 320.0
+[exit=0]
+
+$ grep -n -A6 'image_raw\|/scan\b' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/config/robotverseny_bridge.yaml | head -40
+67:- ros_topic_name: "/image_raw"
+68-  gz_topic_name: "/world/demo/model/roboworks/link/camera_link/sensor/my_rgbd_camera/image"
+69-  ros_type_name: "sensor_msgs/msg/Image"
+70-  gz_type_name: "gz.msgs.Image"
+71-  direction: GZ_TO_ROS
+72-- ros_topic_name: "/camera_info"
+73-  gz_topic_name: "/world/demo/model/roboworks/link/camera_link/sensor/my_rgbd_camera/camera_info"
+[exit=0]
+
+$ grep -rn 'use_sim_time' /home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/launch/roboworks.launch.py | head
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/launch/roboworks.launch.py:80:            {'use_sim_time': True},
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/launch/roboworks.launch.py:95:                    {'use_sim_time': True},
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/launch/roboworks.launch.py:110:            {'use_sim_time': True},
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/launch/roboworks.launch.py:130:                {'use_sim_time': True},
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/launch/roboworks.launch.py:143:        parameters=[{'use_sim_time': True}]
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_bringup/launch/roboworks.launch.py:165:        parameters=[{'use_sim_time': True}],
+[exit=0]
+
+--- 7b. archived live /camera_info at 60 deg (run of 2026-09-16, committed evidence) ---
+
+$ sed -n '/PART 2/,/PART 3/p' ~/ros2_ws/Validations/camera_intrinsics_check_2026-09-16.txt | head -45
+[exit=0]
+
+--- 7c. archived live /camera_info at 100 deg (experiment run of 2026-09-21, NOT the current tree) ---
+
+$ cat /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_fov100_thr35/camera_info.txt
+header:
+  stamp:
+    sec: 4
+    nanosec: 786000000
+  frame_id: roboworks/camera_link/my_rgbd_camera
+height: 480
+width: 640
+distortion_model: plumb_bob
+d:
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+k:
+- 268.6016662897976
+- 0.0
+- 320.0
+- 0.0
+- 268.60166628979766
+- 240.0
+- 0.0
+- 0.0
+- 1.0
+r:
+- 1.0
+- 0.0
+- 0.0
+- 0.0
+- 1.0
+- 0.0
+- 0.0
+- 0.0
+- 1.0
+p:
+- 268.6016662897976
+- 0.0
+- 320.0
+- 0.0
+- 0.0
+- 268.60166628979766
+- 240.0
+- 0.0
+- 0.0
+- 0.0
+[exit=0]
+
+--- 7d. archived topic rates from the 2026-09-21 100 deg run (current pipeline, wider FOV) ---
+
+$ cat /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_fov100_thr35/hz.txt
+WARNING: topic [/scan_filtered] does not appear to be published yet
+average rate: 9.536
+	min: 0.099s max: 0.113s std dev: 0.00376s window: 11
+average rate: 9.696
+	min: 0.099s max: 0.113s std dev: 0.00379s window: 21
+average rate: 9.699
+	min: 0.099s max: 0.117s std dev: 0.00453s window: 31
+[exit=0]
+
+--- 7e. GPU present, but utilisation under load NOT measured today ---
+
+$ nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu --format=csv
+name, memory.used [MiB], memory.total [MiB], utilization.gpu [%]
+NVIDIA GeForce RTX 4060, 439 MiB, 8188 MiB, 19 %
+[exit=0]
+
+$ ps -eo pid,comm | grep -E 'gz|ruby|rviz|slam|python3' | head
+   9877 python3
+[exit=0]
+
+--- 7b (retry). archived live /camera_info at 60 deg (run of 2026-09-16, committed) ---
+
+$ sed -n '176,200p' ~/ros2_ws/Validations/camera_intrinsics_check_2026-09-16.txt
+  stamp:
+    sec: 19
+    nanosec: 900000000
+  frame_id: roboworks/camera_link/my_rgbd_camera
+height: 480
+width: 640
+distortion_model: plumb_bob
+d:
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+k:
+- 554.3827128226441
+- 0.0
+- 320.0
+- 0.0
+- 554.3827128226441
+- 240.0
+- 0.0
+- 0.0
+- 1.0
+r:
+- 1.0
+[exit=0]
+
+$ sed -n '236,242p' ~/ros2_ws/Validations/camera_intrinsics_check_2026-09-16.txt
+Raw K (row-major 3x3, copied from STEP 5):
+  k: [554.3827128226441, 0.0, 320.0, 0.0, 554.3827128226441, 240.0, 0.0, 0.0, 1.0]
+
+  fx = K[0] = 554.3827128226441
+  cx = K[2] = 320.0
+  (also: fy = K[4] = 554.3827128226441, cy = K[5] = 240.0, skew K[1] = 0.0)
+
+[exit=0]
+
+$ grep -n 'image encoding\|encoding\|rgb8\|bgr8' ~/ros2_ws/Validations/*.txt | head
+/home/attiahimself/ros2_ws/Validations/cross_modal_scan_filter_build_2026-09-16.txt:116:        frame = self.bridge.imgmsg_to_cv2(image, desired_encoding='bgr8')
+[exit=0]
