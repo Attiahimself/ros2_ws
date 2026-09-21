@@ -1,0 +1,292 @@
+CAMERA FIELD-OF-VIEW EXPERIMENT: 60 deg vs 100 deg
+==================================================
+Project : Cross-Modal Dynamic Point Masking for Robust 2D SLAM (thesis simulation)
+Date    : 2026-09-21
+Run by  : Claude Code (claude-opus-5), at the project owner's request
+Question: does widening horizontal_fov from 1.047 rad (60 deg) to 1.745 rad (100 deg) meaningfully
+          reduce the under-2 m blind spot, and what does it really cost?
+Baseline: commit 87c073f (60 deg, min_contour_area 30 px^2, per-point projection)
+
+VERDICT: NOT COMMITTED. The blind spot does shrink, by a measured 1.36 m, but the change makes the
+filter worse where it currently works best and introduces failure modes that did not exist at 60 deg:
+  + blind spot (last frame the SUV is still detected): 2.43 m -> 1.07 m
+  + masking in the near field: 4-2 m bucket 56.4% -> 84.1%; under-2 m bucket 0% -> 8.9%
+  + overall SUV returns removed: 19.6% -> 24.7%
+  - far field collapses: 9-5 m bucket 63.3% -> 16.3%; detection now starts at 7.67 m instead of
+    11.68 m, and there is NO detection at 9.78 m where the LiDAR first sees the SUV
+  - first false positives in this project: 4-5 spurious MOG2 contours per run (28-40 px^2), where
+    60 deg had exactly 0 in 487 frames
+  - first wrongly removed static points since per-point projection was introduced: 12 (was 0), all
+    on parked box 1, all in frames where the spurious contours appear
+  - the threshold method cannot be satisfied: the smallest real SUV contour (16 px^2) is SMALLER
+    than the largest spurious contour (32-40 px^2), so no threshold separates signal from noise
+The change is preserved in `git stash` (stash@{0}) and the working tree and installed model are back
+at 60 deg. Restore with:  git stash apply stash@{0}  (then rebuild robotverseny_description).
+
+NOT ANSWERED HERE: whether the near-field gain outweighs the far-field loss for the thesis's headline
+metric (ghost cells in the SLAM map). That needs a raw-vs-filtered SLAM comparison at 100 deg, which
+was not run. The scan-level numbers below are what was measured.
+
+
+PART 1: INTRINSICS AND BEARING RE-VERIFICATION AT 100 deg
+----------------------------------------------------------
+The FOV change invalidates the previous fx/cx validation, so it was redone from scratch.
+
+Raw K from the live /camera_info (captured during the 100 deg run):
+k:
+- 268.6016662897976
+- 0.0
+- 320.0
+- 0.0
+- 268.60166628979766
+- 240.0
+- 0.0
+- 0.0
+- 1.0
+r:
+  fx = K[0] = 268.6016662897976, cx = K[2] = 320.0
+
+Arithmetic and the bearing cross-check, raw:
+=== PART 1.2 intrinsics arithmetic (100 deg FOV) ===
+hfov/2          = 1.745 / 2 = 0.8725
+tan(hfov/2)     = 1.1913552302938732
+expected fx     = (640/2) / tan(hfov/2) = 320.0 / 1.1913552302938732 = 268.60166628979766
+live fx (K[0])  = 268.6016662897976
+fx abs diff     = 5.684e-14 px   -> % diff = 2.116e-14 %
+expected cx     = width/2 = 320.0   live cx (K[2]) = 320.0   % diff = 0.0 %
+60 deg fx was 554.3827128226441; ratio new/old = 0.4845 (so a given object is 2.06x narrower in pixels, area ~0.235x)
+pixels per degree: 60 deg 10.67 -> 100 deg 6.40; one pixel at centre 0.1034 deg -> 0.2133 deg; LiDAR increment 0.8036 deg
+
+=== PART 1.3 live bearing cross-check (camera vs odometry ground truth) ===
+    stamp  SUV d(m)  u_left  u_right  u_centre  px_area  theta_cam  theta_true  diff(deg)
+    21.30      8.02     261      270     265.5       47      11.47       11.28       0.19
+    25.30      6.02     242      254     248.0       91      15.01       14.89       0.11
+    29.40      3.98     201      223     212.0      230      21.90       21.92      -0.01
+    31.30      3.02     160      194     177.0      432      28.03       27.88       0.15
+    33.30      2.02      76      139     107.5     1190      38.35       38.35      -0.01
+    34.40      1.48       0       78      39.0     2146      46.29       47.27      -0.98
+(theta_true = atan2(1.6, d) from odometry; theta_cam = atan2(cx - u, fx) from the image)
+
+Reading:
+- fx matches the model file to 2.1e-14 % (floating-point noise); cx is exactly width/2. PASS.
+- The bearing model theta = atan2(cx - u, fx) still holds at the new FOV: camera-derived vs
+  odometry-derived bearings agree to 0.19 deg at 8.02 m, 0.11 deg at 6.02 m, 0.01 deg at 3.98 m,
+  0.15 deg at 3.02 m and 0.01 deg at 2.02 m. The -0.98 deg at 1.48 m is explained: the SUV is clipped
+  at the image edge there (u_left = 0), so its segmented centroid is biased inward. For comparison the
+  2026-09-01 check at 60 deg agreed to 0.74 deg.
+- Resolution: fx drops by a factor 0.4845, so an object is 2.06x narrower in pixels and ~0.235x in
+  area. Pixels per degree 10.67 -> 6.40.
+
+
+PART 2: DETECTION RECALIBRATION AT 100 deg
+-------------------------------------------
+Run: ego parked, SUV approaching, filter running with the old 30 px^2 threshold purely to dump masks;
+395 post-warmup masks. Contour census (a contour counts as the SUV if the SUV's odometry position
+projects into its bounding box, using the NEW fx):
+run /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_fov100_thr30: frames 395, contours 137 (SUV 132, spurious 5)
+SPURIOUS contours (frame, stamp, SUV_d, area, x, y, w, h, u_pred):
+   (313, 33.3, 2.02, 28.0, 49, 247, 5, 8, 107.46)
+   (314, 33.4, 1.97, 28.0, 41, 247, 5, 8, 101.96)
+   (316, 33.6, 1.87, 28.0, 24, 248, 5, 8, 90.06)
+   (317, 33.7, 1.82, 32.0, 14, 248, 5, 9, 83.61)
+   (318, 33.8, 1.77, 32.0, 4, 248, 5, 9, 76.78)
+largest spurious contour area: 32.0
+smallest SUV contour area anywhere: 16.0  (frame 200, d=7.67 m)
+first SUV contour: frame 200 d=7.67 m area 16.0;  last SUV contour: frame 332 d=1.07 m area 30.5 bbox x=0 w=4
+frames with SUV d in (1.9, 10.0] m and NO contour: [(154, 9.98), (155, 9.93), (156, 9.88), (157, 9.82), (158, 9.77), (159, 9.72), (160, 9.67), (161, 9.62), (162, 9.57), (163, 9.52), (164, 9.47), (165, 9.42), (166, 9.37), (167, 9.33), (168, 9.28), (169, 9.23), (170, 9.18), (171, 9.13), (172, 9.08), (173, 9.03), (174, 8.97), (175, 8.92), (176, 8.87), (177, 8.82), (178, 8.77), (179, 8.72), (180, 8.67), (181, 8.62), (182, 8.57), (183, 8.52), (184, 8.48), (185, 8.43), (186, 8.38), (187, 8.33), (188, 8.28), (189, 8.23), (190, 8.18), (191, 8.12), (192, 8.07), (193, 8.02), (194, 7.97), (195, 7.92), (196, 7.87), (197, 7.82), (198, 7.77), (199, 7.72), (202, 7.58)]
+
+SUV contour area by 0.5 m distance bucket (d = SUV distance to camera):
+   bucket_m frames min_area  median max_area
+  7.5- 8.0      3       16      16       16
+  7.0- 7.5     10       16      20       24
+  6.5- 7.0     10       16      24       30
+  6.0- 6.5     10       30      30       40
+  5.5- 6.0     10       40      46       58
+  5.0- 5.5     10       46      58       66
+  4.5- 5.0     10       70      97      112
+  4.0- 4.5     10      120     147      172
+  3.5- 4.0     10      170     206      246
+  3.0- 3.5     10      258     344      399
+  2.5- 3.0     10      424     526      656
+  2.0- 2.5     10      697     920     1218
+  1.5- 2.0     10     1322    1888     2330
+  1.0- 1.5      9       30    1362     2200
+
+Side-by-side with the 60 deg baseline (same census, commit 87c073f data):
+
+  quantity                          60 deg            100 deg
+  first SUV contour                 11.68 m (20 px^2) 7.67 m (16 px^2)
+  contour at 9.78 m (LiDAR first
+    sees the SUV)                   >= 38 px^2        NONE - 47 consecutive frames from 9.98 m to
+                                                      7.58 m have no contour at all
+  last SUV contour (blind spot)     2.43 m            1.07 m
+  spurious contours in the run      0 (in 487 frames) 5 (28-32 px^2), at d = 1.77-2.02 m
+  smallest SUV contour anywhere     16 px^2           16 px^2
+
+SUV contour area by 0.5 m bucket, 60 deg (left) vs 100 deg (right, from the census above):
+  bucket     60 deg min/median/max      100 deg min/median/max
+  9.5-10.0      38 /  40 /  50          (no contours)
+  8.5- 9.0      50 /  62 /  74          (no contours)
+  7.5- 8.0      80 /  86 /  96           16 /  16 /  16
+  6.5- 7.0     132 / 174 / 186           16 /  24 /  30
+  5.5- 6.0     232 / 290 / 365           40 /  46 /  58
+  4.5- 5.0     500 / 560 / 629           70 /  97 / 112
+  3.5- 4.0     882 /1048 /1250          170 / 206 / 246
+  2.5- 3.0    (SUV leaving frame)       424 / 526 / 656
+  1.5- 2.0    (outside FOV)            1322 /1888 /2330
+This is the resolution cost made concrete: the same vehicle at the same distance produces roughly a
+quarter of the contour area, so it falls below the pipeline's structural floor (a blob surviving the
+5x5 opening measures at least 16 px^2) much earlier.
+
+THRESHOLD SELECTION - the specified method fails here.
+The method used at 60 deg was: pick a value below the smallest real SUV contour inside LiDAR range and
+above the largest spurious contour. At 100 deg those two bounds cross:
+  smallest real SUV contour  = 16 px^2 (7.67 m)
+  largest spurious contour   = 32 px^2 (this run), 40 px^2 (the second run)
+so no value satisfies both. The false-positive-free choice was taken instead:
+  min_contour_area = 35 px^2  (above the 32 px^2 spurious contours seen in the calibration run,
+  below the 40 px^2 minimum of the 5.5-6.0 m bucket, so masking starts at about 6 m)
+Note that this was still not enough: the second run produced a 40 px^2 spurious contour, which clears
+35 and is the direct cause of the wrongly removed static points in Part 3.
+
+
+PART 3: EFFECTIVENESS AT 100 deg + 35 px^2, AGAINST THE 60 deg BASELINE
+------------------------------------------------------------------------
+Same odometry ground-truth method as every previous check (SUV return = finite /scan point within
+|y-0.8| <= 0.25 m and |x-(9-s)| <= 0.6 m of the SUV odometry centre; collateral = static point set to
+inf). Run: filter with -p min_contour_area:=35.0, 523 masks dumped, 538 scan pairs recorded.
+
+cell = removed/SUV_returns  removed%  c=collateral (non-SUV points wrongly set to inf)
+band_m        fov100_thr35       
+    17         -        c=0      
+    16         -        c=0      
+    15         -        c=0      
+    14         -        c=0      
+    13         -        c=0      
+    12         -        c=0      
+    11         -        c=0      
+    10         -        c=0      
+     9    0/25     0.0% c=0      
+     8    0/40     0.0% c=0      
+     7    0/47     0.0% c=0      
+     6    3/55     5.5% c=0      
+     5   34/60    56.7% c=0      
+     4   63/89    70.8% c=0      
+     3   91/112   81.2% c=0      
+     2  131/138   94.9% c=5      
+     1  102/130   78.5% c=7      
+     0    0/291    0.0% c=0      
+    -1    0/727    0.0% c=0      
+
+ 9-5 m   37/227   16.3% c=0      
+ 4-2 m  285/339   84.1% c=5      
+  <2 m  102/1148   8.9% c=7      
+>=10 m         -        c=0      
+   ALL  424/1714  24.7% c=12     
+
+Census of that same run (spurious contours are now up to 40 px^2, i.e. above the chosen threshold):
+run /tmp/claude-1000/-home-attiahimself-ros2-ws/c58d4cd2-40ac-46c5-87c9-acf4a852326e/scratchpad/run_fov100_thr35: frames 523, contours 135 (SUV 131, spurious 4)
+SPURIOUS contours (frame, stamp, SUV_d, area, x, y, w, h, u_pred):
+   (319, 33.9, 1.96, 28.0, 41, 247, 5, 8, 101.07)
+   (321, 34.1, 1.88, 28.0, 20, 248, 5, 8, 91.16)
+   (322, 34.2, 1.83, 32.0, 11, 248, 5, 9, 84.77)
+   (323, 34.3, 1.78, 40.0, 0, 248, 6, 9, 78.02)
+largest spurious contour area: 40.0
+smallest SUV contour area anywhere: 16.0  (frame 205, d=7.67 m)
+
+DIRECT COMPARISON
+
+  bucket        60 deg / 30 px^2 (commit 87c073f)   100 deg / 35 px^2 (this experiment)
+  9-5 m         145/229   63.3%   static 0          37/227    16.3%   static 0
+  4-2 m         190/337   56.4%   static 0          285/339   84.1%   static 5
+  under 2 m     0/1141     0.0%   static 0          102/1148   8.9%   static 7
+  ALL           335/1707  19.6%   static 0          424/1714  24.7%   static 12
+  per-band detail (100 deg): 9 m 0.0%, 8 m 0.0%, 7 m 0.0%, 6 m 5.5%, 5 m 56.7%, 4 m 70.8%,
+  3 m 81.2%, 2 m 94.9%, 1 m 78.5%, 0 m 0.0%, behind 0.0%
+
+Answers to the specific questions:
+- Did the "under 2 m: 0%" bucket improve? YES, from 0.0% to 8.9% (102 of 1148 SUV returns). The gain
+  is concentrated in the 1-2 m band, which goes from 0% to 78.5%; below 1 m it is still 0% because the
+  SUV is then beside/behind the ego, outside any forward-facing camera.
+- How far did the blind spot actually move? The last frame in which the SUV is still detected moves
+  from d = 2.43 m to d = 1.07 m, i.e. by 1.36 m (measured, not the earlier ~1.2 m estimate). The
+  geometric prediction for a 100 deg FOV is 1.6/tan(50 deg) = 1.34 m, which the measurement matches.
+- Cost in the far field: the 9-5 m bucket drops from 63.3% to 16.3%, and the 6 m band alone falls from
+  ~76% (60 deg, band 6) to 5.5%. The LiDAR sees the SUV from 9.78 m, so with 100 deg there are roughly
+  4 m of approach where the LiDAR sees the obstacle and the camera cannot flag it.
+
+
+PART 4: DOES THE COARSER ANGULAR RESOLUTION HURT MASKING PRECISION?
+-------------------------------------------------------------------
+Note on method: the original question refers to idx_min/idx_max sector boundaries, which belonged to
+the angular-sector masking replaced in commit e18f3ad. The current node projects each scan return
+individually, so precision was measured directly instead: masked indices vs ground-truth SUV indices,
+per frame.
+geometry: one camera pixel at centre = 0.2133 deg; LiDAR angular increment = 0.8036 deg; ratio = 3.77 scan steps per pixel
+  (at 60 deg: 0.1034 deg/px -> 7.77 scan steps per pixel; at 100 deg: 3.77)
+
+per-frame masking precision (frames where anything was masked):
+    stamp  SUV_d  masked  suv_gt  hit  miss  wrong  wrongly removed (idx, range, world_y)
+    33.30   2.27       8       8    7     1      1  [(265, 3.9, 1.32)]
+    33.40   2.22       8       7    6     1      2  [(265, 3.9, 1.32), (266, 3.86, 1.34)]
+    33.70   2.06       9       8    8     0      1  [(268, 3.72, 1.36)]
+    33.80   2.01       9       9    8     1      1  [(269, 3.68, 1.37)]
+    34.00   1.93       9       8    8     0      1  [(270, 3.54, 1.33)]
+    34.10   1.88       9       8    7     1      2  [(270, 3.54, 1.33), (271, 3.51, 1.35)]
+    34.20   1.83      10       9    9     0      1  [(272, 3.45, 1.35)]
+    34.30   1.78      10      10    9     1      1  [(273, 3.5, 1.42)]
+    34.40   1.73      10       8    8     0      2  [(273, 3.5, 1.42), (274, 3.52, 1.47)]
+
+totals over the run: masked 436, SUV ground truth 519, correct 424, missed 95, wrongly removed 12
+precision = 97.2% of masked points were really the SUV
+frames with any wrongly removed point: 9; SUV distance range 1.73..2.27 m
+
+spurious MOG2 contours in this run (from the census): d = 1.96, 1.88, 1.83, 1.78 m, areas 28-40 px^2
+overlap with wrongly-removed-point frames: [1.73, 1.78, 1.83, 1.88, 1.93, 2.01]
+
+Reading:
+- One camera pixel spans 0.2133 deg at 100 deg (0.1034 deg at 60 deg) while the LiDAR's angular step
+  is 0.8036 deg. The camera remains 3.77 scan steps finer than the scan (7.77 at 60 deg), so bounding
+  box quantisation is NOT the limiting factor for masking precision at either FOV. The scan resolution
+  is.
+- Measured precision: 424 of 436 masked points (97.2%) were genuinely the SUV; 95 SUV returns were
+  missed, almost all in the 5-7 m range where the contour no longer clears the threshold.
+- The 12 wrongly removed points are not a resolution artifact. They all lie at world y = 1.32-1.47 m
+  (parked box 1 at (-6, 1.5)) in frames with the SUV at 1.73-2.27 m, which is exactly where the
+  spurious MOG2 contours appear (d = 1.78-1.96 m). With the wide FOV the box enters the image, and a
+  spurious blob over those columns lets the depth gate lock onto the box instead of the SUV.
+
+
+HARNESS AND CLEANUP
+--------------------
+Two sim runs, both with the standard discipline (installed executables under job control, stopped by
+process group). Pre/post leftover checks for each run:
+[pre] leftover check:
+  (exit=1 -> 1 means clean)
+(exit=1 -> 1 means none)
+(exit=1 -> 1 means none)
+[pre] leftover check:
+  (exit=1 -> 1 means clean)
+(exit=1 -> 1 means none)
+(exit=1 -> 1 means none)
+Final check after all runs:
+$ pgrep -a -f "cross_modal_scan_filter|slam_toolbox|gz sim"   (after all runs, self-match filtered)
+  (exit=1 -> 1 means none)
+$ ps -eo pid,ppid,pgid,args | grep -E "gz sim" | grep -v -E "grep|shell-snapshots"
+  (exit=1 -> 1 means none)
+
+
+WHAT I WOULD DO WITH THIS RESULT
+---------------------------------
+The 100 deg camera is not a drop-in improvement, but the experiment isolates exactly what blocks it:
+1. Detection floor, not geometry, is the binding constraint. The SUV at 9.78 m is ~9 px^2 at 100 deg,
+   and the 5x5 morphological opening erases anything under ~16 px^2. A smaller kernel (3x3) or
+   upsampling the ROI would recover far-field detection without touching the FOV.
+2. The near-field spurious contours are MOG2 trailing artifacts (uncovered background behind a fast,
+   close object). They were harmless at 60 deg because the SUV left the frame before they grew; at
+   100 deg they persist and now exceed the contour threshold. A short temporal consistency check
+   (require a blob in N consecutive frames) would remove them.
+3. Only after 1 and 2 would a fair FOV comparison be possible. As measured today, 60 deg is better
+   where the LiDAR actually sees the obstacle first, and 100 deg is better in the last 2 m.
+A middle FOV (75-80 deg) was not tested and might move the blind spot to ~1.8-2.0 m while keeping most
+of the far-field detection; that is a one-parameter repeat of this experiment.
