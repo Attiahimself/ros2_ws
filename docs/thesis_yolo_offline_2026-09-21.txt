@@ -1,0 +1,1742 @@
+OFFLINE YOLOv8n DETECTABILITY TEST + EGO POSE / ODOMETRY FACTS
+==============================================================
+One simulator run served both parts: ego parked (ego_move:=false), SLAM on, RViz off,
+cross_modal_scan_filter NOT running, 60 deg camera unchanged. Nothing in the world, launch files,
+SDFs, bridge config or node code was modified; nothing was pushed.
+
+  run command : ros2 launch robotverseny_bringup roboworks.launch.py ego_move:=false rviz:=false slam:=true
+  recorder    : scripts/record_yolo_dataset.py  (system python3 + rclpy)
+  monitor     : a read-only TF/SLAM monitor, reproduced verbatim in PART 1
+  dataset     : ~/thesis_data/yolo_offline/run1  (OUTSIDE both git repos, not committed)
+  evaluation  : scripts/eval_yolov8n_offline.py, in ~/venvs/yolo_eval (isolated, no ROS)
+
+Every block below is headed by the exact command that produced it, followed by raw output.
+
+############ PART 1: EGO POSE AND ODOMETRY, READ-ONLY ############
+
+--- 1a. the full sim-run transcript for PART 1 (node list, TF publishers, params, rates) ---
+$ ps -eo pid,args | grep -E "gz sim|ros2 launch|cross_modal|slam_toolbox" | grep -v grep   [pre-run]
+(exit=1 -> 1 means clean)
+launch wall epoch: 1790162809.474960959
+
+$ python3 ~/ros2_ws/scripts/record_yolo_dataset.py ~/thesis_data/yolo_offline/run1   [background]
+
+$ ros2 node list
+/crossing_vehicle_driver
+/path_steering_kmph_node
+/robot_state_publisher
+/ros_gz_bridge
+/scan_merger
+/slam_supervisor
+/slam_toolbox
+/static_map_to_odom
+/tf_slam_monitor
+/transform_listener_impl_55856c173ad0
+/transform_listener_impl_5f98b86157f0
+/yolo_dataset_recorder
+
+$ ros2 topic info /tf --verbose
+Type: tf2_msgs/msg/TFMessage
+
+Publisher count: 4
+
+Node name: ros_gz_bridge
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: PUBLISHER
+GID: 01.0f.d9.92.53.17.69.6d.00.00.00.00.00.00.1b.03.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: robot_state_publisher
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: PUBLISHER
+GID: 01.0f.d9.92.55.17.65.a3.00.00.00.00.00.00.13.03.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: slam_toolbox
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: PUBLISHER
+GID: 01.0f.d9.92.d8.17.1a.4e.00.00.01.00.00.00.18.03.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: slam_toolbox
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: PUBLISHER
+GID: 01.0f.d9.92.d8.17.1a.4e.00.00.01.00.00.00.28.03.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Subscription count: 5
+
+Node name: transform_listener_impl_55856c173ad0
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.d9.92.0f.18.a8.53.00.00.00.00.00.00.16.04.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: yolo_dataset_recorder
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.d9.92.5e.18.8f.b7.00.00.00.00.00.00.13.04.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: tf_slam_monitor
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.d9.92.5f.18.fc.16.00.00.00.00.00.00.12.04.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: tf_slam_monitor
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.d9.92.5f.18.fc.16.00.00.00.00.00.00.14.04.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: transform_listener_impl_5f98b86157f0
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.d9.92.d8.17.1a.4e.00.00.01.00.00.00.16.04.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+
+$ ros2 topic info /tf_static --verbose
+Type: tf2_msgs/msg/TFMessage
+
+Publisher count: 3
+
+Node name: ros_gz_bridge
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: PUBLISHER
+GID: 01.0f.d9.92.53.17.69.6d.00.00.00.00.00.00.1c.03.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: TRANSIENT_LOCAL
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: robot_state_publisher
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: PUBLISHER
+GID: 01.0f.d9.92.55.17.65.a3.00.00.00.00.00.00.14.03.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: TRANSIENT_LOCAL
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: static_map_to_odom
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: PUBLISHER
+GID: 01.0f.d9.92.57.17.50.a2.00.00.00.00.00.00.13.03.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: TRANSIENT_LOCAL
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Subscription count: 5
+
+Node name: transform_listener_impl_55856c173ad0
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.d9.92.0f.18.a8.53.00.00.00.00.00.00.17.04.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: TRANSIENT_LOCAL
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: yolo_dataset_recorder
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.d9.92.5e.18.8f.b7.00.00.00.00.00.00.14.04.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: tf_slam_monitor
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.d9.92.5f.18.fc.16.00.00.00.00.00.00.13.04.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: TRANSIENT_LOCAL
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: tf_slam_monitor
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.d9.92.5f.18.fc.16.00.00.00.00.00.00.15.04.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: transform_listener_impl_5f98b86157f0
+Node namespace: /
+Topic type: tf2_msgs/msg/TFMessage
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.d9.92.d8.17.1a.4e.00.00.01.00.00.00.17.04.00.00.00.00.00.00.00.00
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: TRANSIENT_LOCAL
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+
+$ ros2 node info /slam_toolbox | sed -n "/Publishers/,/Service Servers/p"
+  Publishers:
+    /map: nav_msgs/msg/OccupancyGrid
+    /map_metadata: nav_msgs/msg/MapMetaData
+    /parameter_events: rcl_interfaces/msg/ParameterEvent
+    /pose: geometry_msgs/msg/PoseWithCovarianceStamped
+    /rosout: rcl_interfaces/msg/Log
+    /slam_toolbox/graph_visualization: visualization_msgs/msg/MarkerArray
+    /slam_toolbox/scan_visualization: sensor_msgs/msg/LaserScan
+    /slam_toolbox/update: visualization_msgs/msg/InteractiveMarkerUpdate
+    /tf: tf2_msgs/msg/TFMessage
+  Service Servers:
+
+$ ros2 node info /ros_gz_bridge | sed -n "/Publishers/,/Service Servers/p"
+  Publishers:
+    /camera_info: sensor_msgs/msg/CameraInfo
+    /clock: rosgraph_msgs/msg/Clock
+    /crossing_vehicle/odom: nav_msgs/msg/Odometry
+    /image_raw: sensor_msgs/msg/Image
+    /imu: sensor_msgs/msg/Imu
+    /joint_states: sensor_msgs/msg/JointState
+    /odom_combined: nav_msgs/msg/Odometry
+    /parameter_events: rcl_interfaces/msg/ParameterEvent
+    /rosout: rcl_interfaces/msg/Log
+    /scan_front: sensor_msgs/msg/LaserScan
+    /scan_left: sensor_msgs/msg/LaserScan
+    /scan_rear: sensor_msgs/msg/LaserScan
+    /scan_right: sensor_msgs/msg/LaserScan
+    /tf: tf2_msgs/msg/TFMessage
+    /tf_static: tf2_msgs/msg/TFMessage
+  Service Servers:
+
+$ ros2 node info /robot_state_publisher | sed -n "/Publishers/,/Service Servers/p"
+  Publishers:
+    /parameter_events: rcl_interfaces/msg/ParameterEvent
+    /robot_description: std_msgs/msg/String
+    /rosout: rcl_interfaces/msg/Log
+    /tf: tf2_msgs/msg/TFMessage
+    /tf_static: tf2_msgs/msg/TFMessage
+  Service Servers:
+
+$ ros2 param get /slam_toolbox minimum_travel_distance / minimum_travel_heading / odom_frame / base_frame / map_frame / mode / minimum_time_interval / transform_timeout
+  minimum_travel_distance = Double value is: 0.1
+  minimum_travel_heading = Double value is: 0.1
+  odom_frame = String value is: odom_combined
+  base_frame = String value is: base_link
+  map_frame = String value is: slam_map
+  mode = String value is: mapping
+  minimum_time_interval = Double value is: 0.2
+  transform_timeout = Double value is: 0.3
+  scan_topic = String value is: /scan
+  use_sim_time = Boolean value is: True
+
+$ ros2 topic hz /crossing_vehicle/odom (8 s)
+average rate: 28.931
+	min: 0.032s max: 0.044s std dev: 0.00179s window: 178
+
+$ ros2 topic echo /crossing_vehicle/odom --once --no-arr | head -6   [frame ids]
+header:
+  stamp:
+    sec: 30
+    nanosec: 634000000
+  frame_id: crossing_vehicle/odom
+child_frame_id: crossing_vehicle/base_link
+
+$ ros2 topic hz /tf (8 s)
+average rate: 992.646
+
+$ ros2 topic hz /odom_combined (12 s)
+average rate: 49.945
+
+$ ros2 run tf2_ros tf2_echo slam_map base_link (2 samples)
+[INFO] [1790162865.723421181] [tf2_echo]: Waiting for transform slam_map ->  base_link: Invalid frame ID "slam_map" passed to canTransform argument target_frame - frame does not exist
+At time 51.880000000
+- Translation: [-9.000, -0.800, 0.000]
+- Rotation: in Quaternion (xyzw) [-0.000, 0.000, -0.000, 1.000]
+- Rotation: in RPY (radian) [-0.000, 0.000, -0.000]
+- Rotation: in RPY (degree) [-0.000, 0.000, -0.000]
+- Matrix:
+  1.000  0.000  0.000 -9.000
+ -0.000  1.000  0.000 -0.800
+ -0.000 -0.000  1.000  0.000
+  0.000  0.000  0.000  1.000
+At time 52.860000000
+- Translation: [-9.000, -0.800, 0.000]
+- Rotation: in Quaternion (xyzw) [-0.000, 0.000, -0.000, 1.000]
+- Rotation: in RPY (radian) [-0.000, 0.000, -0.000]
+- Rotation: in RPY (degree) [-0.000, 0.000, -0.000]
+- Matrix:
+  1.000  0.000  0.000 -9.000
+
+[waiting for the recorder to finish the pass]
+recorder exit=0
+monitor exit=0
+
+[shutting down launch 5965]
+
+$ ps ... [post-run leftover check]
+(exit=1 -> 1 means none left)
+
+--- recorder log ---
+recorder: writing to /home/attiahimself/thesis_data/yolo_offline/run1, stopping when SUV odom x <= -10.5
+  saved 100 frames, SUV x = 3.24, wall 4 s
+  saved 200 frames, SUV x = 4.92, wall 7 s
+  saved 300 frames, SUV x = 6.59, wall 10 s
+  saved 400 frames, SUV x = 8.25, wall 14 s
+  saved 500 frames, SUV x = 9.90, wall 17 s
+  saved 600 frames, SUV x = 11.59, wall 21 s
+  saved 700 frames, SUV x = 13.24, wall 24 s
+  saved 800 frames, SUV x = 14.94, wall 27 s
+  saved 900 frames, SUV x = 16.62, wall 31 s
+  saved 1000 frames, SUV x = 18.32, wall 34 s
+  saved 1100 frames, SUV x = 19.98, wall 38 s
+  saved 1200 frames, SUV x = 21.65, wall 41 s
+  saved 1300 frames, SUV x = 23.33, wall 45 s
+  saved 1400 frames, SUV x = 24.98, wall 48 s
+  saved 1500 frames, SUV x = 26.67, wall 51 s
+  saved 1600 frames, SUV x = 28.40, wall 55 s
+  saved 1700 frames, SUV x = 30.13, wall 58 s
+  saved 1800 frames, SUV x = 31.83, wall 62 s
+  saved 1900 frames, SUV x = 33.53, wall 65 s
+  saved 2000 frames, SUV x = 35.26, wall 69 s
+  saved 2100 frames, SUV x = 36.98, wall 72 s
+  saved 2200 frames, SUV x = 38.70, wall 76 s
+  saved 2300 frames, SUV x = 40.38, wall 79 s
+  saved 2400 frames, SUV x = 42.06, wall 83 s
+  saved 2500 frames, SUV x = 43.76, wall 86 s
+  saved 2600 frames, SUV x = 45.48, wall 90 s
+  saved 2700 frames, SUV x = 47.14, wall 93 s
+  saved 2800 frames, SUV x = 48.84, wall 96 s
+  saved 2900 frames, SUV x = 50.53, wall 100 s
+  saved 3000 frames, SUV x = 52.21, wall 103 s
+  saved 3100 frames, SUV x = 53.88, wall 107 s
+  saved 3200 frames, SUV x = 55.56, wall 110 s
+  saved 3300 frames, SUV x = 57.24, wall 113 s
+  saved 3400 frames, SUV x = 58.92, wall 117 s
+  saved 3500 frames, SUV x = 60.59, wall 120 s
+  saved 3600 frames, SUV x = 62.31, wall 124 s
+  saved 3700 frames, SUV x = 64.01, wall 127 s
+  saved 3800 frames, SUV x = 65.66, wall 131 s
+  saved 3900 frames, SUV x = 67.36, wall 134 s
+  saved 4000 frames, SUV x = 69.06, wall 137 s
+  saved 4100 frames, SUV x = 70.74, wall 141 s
+  saved 4200 frames, SUV x = 72.45, wall 144 s
+  saved 4300 frames, SUV x = 74.14, wall 148 s
+  saved 4400 frames, SUV x = 75.84, wall 151 s
+  saved 4500 frames, SUV x = 77.50, wall 155 s
+  saved 4600 frames, SUV x = 79.22, wall 158 s
+  saved 4700 frames, SUV x = 80.97, wall 162 s
+  saved 4800 frames, SUV x = 82.68, wall 165 s
+  saved 4900 frames, SUV x = 84.38, wall 169 s
+  saved 5000 frames, SUV x = 86.10, wall 172 s
+  saved 5100 frames, SUV x = 87.78, wall 176 s
+  saved 5200 frames, SUV x = 89.52, wall 179 s
+  saved 5300 frames, SUV x = 91.28, wall 183 s
+  saved 5400 frames, SUV x = 92.98, wall 186 s
+  saved 5500 frames, SUV x = 94.70, wall 190 s
+  saved 5600 frames, SUV x = 96.43, wall 193 s
+  saved 5700 frames, SUV x = 98.10, wall 197 s
+  saved 5800 frames, SUV x = 99.79, wall 200 s
+  saved 5900 frames, SUV x = 101.48, wall 203 s
+  saved 6000 frames, SUV x = 103.28, wall 207 s
+  saved 6100 frames, SUV x = 104.99, wall 211 s
+  saved 6200 frames, SUV x = 106.68, wall 214 s
+  saved 6300 frames, SUV x = 108.39, wall 218 s
+  saved 6400 frames, SUV x = 110.11, wall 221 s
+  saved 6500 frames, SUV x = 111.77, wall 224 s
+  saved 6600 frames, SUV x = 113.49, wall 228 s
+  saved 6700 frames, SUV x = 115.21, wall 231 s
+  saved 6800 frames, SUV x = 116.87, wall 235 s
+  saved 6900 frames, SUV x = 118.59, wall 238 s
+  saved 7000 frames, SUV x = 120.35, wall 242 s
+  saved 7100 frames, SUV x = 122.09, wall 245 s
+  saved 7200 frames, SUV x = 123.75, wall 249 s
+  saved 7300 frames, SUV x = 125.47, wall 252 s
+  saved 7400 frames, SUV x = 127.15, wall 256 s
+  saved 7500 frames, SUV x = 128.82, wall 259 s
+  saved 7600 frames, SUV x = 130.57, wall 263 s
+  saved 7700 frames, SUV x = 132.25, wall 266 s
+  saved 7800 frames, SUV x = 134.00, wall 270 s
+  saved 7900 frames, SUV x = 135.73, wall 273 s
+  saved 8000 frames, SUV x = 137.43, wall 277 s
+  saved 8100 frames, SUV x = 139.13, wall 280 s
+  saved 8200 frames, SUV x = 140.83, wall 284 s
+  saved 8300 frames, SUV x = 142.51, wall 287 s
+  saved 8400 frames, SUV x = 144.26, wall 291 s
+  saved 8500 frames, SUV x = 145.98, wall 294 s
+  saved 8600 frames, SUV x = 147.69, wall 298 s
+recorder: 300 s wall timeout, stopping
+recorder: 8670 frames saved, 1 dropped before the first odom sample, 8669 odom samples
+
+--- queue full warnings, with wall timestamps, from the launch log ---
+launch wall epoch was 1790162809.474960959
+
+--- dataset summary ---
+ego_tf_check.txt
+frames
+frames.csv
+odom_samples.csv
+frames: 8670
+index,png,image_stamp_sim_s,suv_x,suv_y,suv_yaw,odom_t_before,odom_t_after,interp_fraction
+0,00000.png,5.709000,1.537250,0.000000,0.000000,5.678000,5.712000,0.9118
+1,00001.png,5.743000,1.554250,0.000000,0.000000,5.712000,5.746000,0.9118
+8668,08668.png,300.334000,148.849705,0.107797,0.000840,300.322000,300.356000,0.3529
+8669,08669.png,300.367000,148.866205,0.107811,0.000840,300.356000,300.390000,0.3235
+72M	/home/attiahimself/thesis_data/yolo_offline/run1
+
+--- ego tf check ---
+Ego pose used for the ground truth is the constant spawn pose from the world SDF:
+  roboworks <pose>-9.0 -0.8 0.0625 0 0 0</pose>  (ego_move:=false, so it never moves)
+Every (topic, parent, child) seen while recording, with message count and last translation:
+  tf         base_link            -> front_left_wheel_steering_link   count 5879   last xyz (0.3187, 0.1310, 0.0000)
+  tf         base_link            -> front_right_wheel_steering_link  count 5879   last xyz (0.3187, -0.1310, 0.0000)
+  tf         base_link            -> rear_left_wheel                  count 5879   last xyz (0.0000, 0.1610, 0.0000)
+  tf         base_link            -> rear_right_wheel                 count 5879   last xyz (0.0000, -0.1610, 0.0000)
+  tf         front_left_wheel_steering_link -> front_left_wheel                 count 5879   last xyz (0.0000, 0.0300, 0.0000)
+  tf         front_right_wheel_steering_link -> front_right_wheel                count 5879   last xyz (0.0000, -0.0300, 0.0000)
+  tf         odom_combined        -> base_link                        count 14665  last xyz (-9.0000, -0.8000, 0.0000)
+  tf         roboworks            -> roboworks/front_left_wheel       count 293471 last xyz (0.3187, 0.1610, 0.0000)
+  tf         roboworks            -> roboworks/front_left_wheel_steering_link count 293471 last xyz (0.3187, 0.1310, -0.0000)
+  tf         roboworks            -> roboworks/front_right_wheel      count 293471 last xyz (0.3187, -0.1610, 0.0000)
+  tf         roboworks            -> roboworks/front_right_wheel_steering_link count 293471 last xyz (0.3187, -0.1310, 0.0000)
+  tf         roboworks            -> roboworks/rear_left_wheel        count 293471 last xyz (0.0000, 0.1610, 0.0000)
+  tf         roboworks            -> roboworks/rear_right_wheel       count 293471 last xyz (-0.0000, -0.1610, 0.0000)
+  tf         slam_map             -> odom_combined                    count 5985   last xyz (-0.0000, 0.0000, -0.0000)
+  tf_static  roboworks            -> roboworks/base_link              count 295    last xyz (0.0000, 0.0000, 0.0000)
+  tf_static  roboworks            -> roboworks/camera_link            count 295    last xyz (0.5700, 0.0000, 0.0700)
+  tf_static  roboworks            -> roboworks/chassis                count 295    last xyz (-0.0000, 0.0000, 0.0000)
+  tf_static  roboworks            -> roboworks/front_left_tire        count 295    last xyz (0.3187, 0.1610, 0.0000)
+  tf_static  roboworks            -> roboworks/front_right_tire       count 295    last xyz (0.3187, -0.1610, 0.0000)
+  tf_static  roboworks            -> roboworks/imu_link               count 295    last xyz (0.2500, 0.0000, 0.0940)
+  tf_static  roboworks            -> roboworks/laser                  count 295    last xyz (-0.0000, 0.0000, 0.0000)
+  tf_static  roboworks            -> roboworks/lidar_link_front       count 295    last xyz (0.4200, -0.0000, 0.0500)
+  tf_static  roboworks            -> roboworks/lidar_link_left        count 295    last xyz (0.1760, 0.1800, 0.0500)
+  tf_static  roboworks            -> roboworks/lidar_link_rear        count 295    last xyz (-0.0800, 0.0000, 0.0500)
+  tf_static  roboworks            -> roboworks/lidar_link_right       count 295    last xyz (0.1760, -0.1800, 0.0500)
+  tf_static  roboworks            -> roboworks/rear_left_tire         count 295    last xyz (0.0000, 0.1610, 0.0000)
+  tf_static  roboworks            -> roboworks/rear_right_tire        count 295    last xyz (-0.0000, -0.1610, 0.0000)
+
+--- 1b. the read-only monitor script used above ---
+
+$ cat tf_slam_monitor.py
+"""Read-only monitor that runs for the whole SUV pass alongside the recorder.
+Counts every (parent, child) pair on /tf and /tf_static and turns the counts into rates, and samples
+the SLAM pose (slam_map -> base_link, and odom_combined -> base_link) once a second while the ego is
+parked. Prints one raw report at the end. Usage: tf_slam_monitor.py <seconds>"""
+import sys, time, math
+import rclpy
+from rclpy.node import Node
+from tf2_msgs.msg import TFMessage
+from nav_msgs.msg import Odometry
+import tf2_ros
+
+dur = float(sys.argv[1]) if len(sys.argv) > 1 else 90.0
+rclpy.init()
+node = Node('tf_slam_monitor')
+node.set_parameters([rclpy.parameter.Parameter('use_sim_time', rclpy.Parameter.Type.BOOL, True)])
+buf = tf2_ros.Buffer(cache_time=rclpy.duration.Duration(seconds=30))
+lis = tf2_ros.TransformListener(buf, node, spin_thread=False)
+
+counts, first_t, last_t = {}, {}, {}
+odom_count = [0]
+odom_frames = set()
+
+def tf_cb(msg, topic):
+    for tr in msg.transforms:
+        k = (topic, tr.header.frame_id, tr.child_frame_id)
+        t = time.time()
+        counts[k] = counts.get(k, 0) + 1
+        first_t.setdefault(k, t)
+        last_t[k] = t
+
+node.create_subscription(TFMessage, '/tf', lambda m: tf_cb(m, '/tf'), 10)
+node.create_subscription(TFMessage, '/tf_static', lambda m: tf_cb(m, '/tf_static'), 10)
+node.create_subscription(Odometry, '/crossing_vehicle/odom',
+                         lambda m: (odom_count.__setitem__(0, odom_count[0] + 1),
+                                    odom_frames.add((m.header.frame_id, m.child_frame_id))), 10)
+
+samples = []
+t0 = time.time()
+next_sample = t0
+while rclpy.ok() and time.time() - t0 < dur:
+    rclpy.spin_once(node, timeout_sec=0.05)
+    if time.time() >= next_sample:
+        next_sample += 1.0
+        row = {'wall': time.time() - t0}
+        for parent, child, key in (('slam_map', 'base_link', 'slam'), ('odom_combined', 'base_link', 'odom')):
+            try:
+                tr = buf.lookup_transform(parent, child, rclpy.time.Time())
+                q = tr.transform.rotation
+                row[key] = (tr.header.stamp.sec + tr.header.stamp.nanosec * 1e-9,
+                            tr.transform.translation.x, tr.transform.translation.y,
+                            math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)))
+            except Exception as e:
+                row[key] = ('ERR', str(e)[:70])
+        samples.append(row)
+
+elapsed = time.time() - t0
+print(f'=== monitor window: {elapsed:.1f} s wall ===')
+print('(topic, parent -> child): messages, rate over the window, last-seen gap')
+for k in sorted(counts):
+    c = counts[k]
+    span = max(last_t[k] - first_t[k], 1e-9)
+    rate = (c - 1) / span if c > 1 else 0.0
+    print(f'  {k[0]:<10} {k[1]:<16} -> {k[2]:<34} count {c:<7} rate {rate:8.2f} Hz  '
+          f'(first {first_t[k]-t0:6.1f} s, last {last_t[k]-t0:6.1f} s)')
+print(f'\n/crossing_vehicle/odom: {odom_count[0]} messages in {elapsed:.1f} s = '
+      f'{odom_count[0]/elapsed:.2f} Hz, (frame_id, child_frame_id) = {sorted(odom_frames)}')
+
+print(f'\nSLAM pose samples while the ego is parked ({len(samples)} samples, 1 Hz):')
+print(f"{'wall_s':>7} {'slam_stamp':>11} {'slam_x':>9} {'slam_y':>9} {'slam_yaw':>9}   "
+      f"{'odom_stamp':>11} {'odom_x':>9} {'odom_y':>9} {'odom_yaw':>9}")
+ok = [s for s in samples if s['slam'][0] != 'ERR']
+for s in samples:
+    a, b = s['slam'], s['odom']
+    sa = f"{a[0]:11.3f} {a[1]:9.4f} {a[2]:9.4f} {a[3]:9.4f}" if a[0] != 'ERR' else f"{'ERR':>11} {a[1][:28]:>29}"
+    sb = f"{b[0]:11.3f} {b[1]:9.4f} {b[2]:9.4f} {b[3]:9.4f}" if b[0] != 'ERR' else f"{'ERR':>11} {b[1][:28]:>29}"
+    print(f'{s["wall"]:7.1f} {sa}   {sb}')
+if len(ok) >= 2:
+    f, l = ok[0]['slam'], ok[-1]['slam']
+    dx, dy = l[1] - f[1], l[2] - f[2]
+    print(f'\nslam_map -> base_link FIRST: stamp {f[0]:.3f} x {f[1]:.4f} y {f[2]:.4f} yaw {f[3]:.4f}')
+    print(f'slam_map -> base_link LAST : stamp {l[0]:.3f} x {l[1]:.4f} y {l[2]:.4f} yaw {l[3]:.4f}')
+    print(f'displacement over the pass: dx {dx:+.4f} m, dy {dy:+.4f} m, |d| {math.hypot(dx,dy):.4f} m, '
+          f'dyaw {l[3]-f[3]:+.4f} rad')
+    xs = [s['slam'][1] for s in ok]; ys = [s['slam'][2] for s in ok]; yw = [s['slam'][3] for s in ok]
+    print(f'range over all samples: x {min(xs):.4f}..{max(xs):.4f} ({max(xs)-min(xs):.4f} m), '
+          f'y {min(ys):.4f}..{max(ys):.4f} ({max(ys)-min(ys):.4f} m), '
+          f'yaw {min(yw):.4f}..{max(yw):.4f} ({max(yw)-min(yw):.4f} rad)')
+node.destroy_node(); rclpy.shutdown()
+
+--- 1c. monitor output: every (parent, child) pair with its rate, and the SLAM pose over the pass ---
+
+$ python3 tf_slam_monitor.py 60
+=== monitor window: 60.0 s wall ===
+(topic, parent -> child): messages, rate over the window, last-seen gap
+  /tf        base_link        -> front_left_wheel_steering_link     count 1176    rate    19.61 Hz  (first    0.0 s, last   60.0 s)
+  /tf        base_link        -> front_right_wheel_steering_link    count 1176    rate    19.61 Hz  (first    0.0 s, last   60.0 s)
+  /tf        base_link        -> rear_left_wheel                    count 1176    rate    19.61 Hz  (first    0.0 s, last   60.0 s)
+  /tf        base_link        -> rear_right_wheel                   count 1176    rate    19.61 Hz  (first    0.0 s, last   60.0 s)
+  /tf        front_left_wheel_steering_link -> front_left_wheel                   count 1176    rate    19.61 Hz  (first    0.0 s, last   60.0 s)
+  /tf        front_right_wheel_steering_link -> front_right_wheel                  count 1176    rate    19.61 Hz  (first    0.0 s, last   60.0 s)
+  /tf        odom_combined    -> base_link                          count 2941    rate    49.02 Hz  (first    0.0 s, last   60.0 s)
+  /tf        roboworks        -> roboworks/front_left_wheel         count 58819   rate   980.33 Hz  (first    0.0 s, last   60.0 s)
+  /tf        roboworks        -> roboworks/front_left_wheel_steering_link count 58819   rate   980.33 Hz  (first    0.0 s, last   60.0 s)
+  /tf        roboworks        -> roboworks/front_right_wheel        count 58819   rate   980.33 Hz  (first    0.0 s, last   60.0 s)
+  /tf        roboworks        -> roboworks/front_right_wheel_steering_link count 58819   rate   980.33 Hz  (first    0.0 s, last   60.0 s)
+  /tf        roboworks        -> roboworks/rear_left_wheel          count 58819   rate   980.33 Hz  (first    0.0 s, last   60.0 s)
+  /tf        roboworks        -> roboworks/rear_right_wheel         count 58819   rate   980.33 Hz  (first    0.0 s, last   60.0 s)
+  /tf        slam_map         -> odom_combined                      count 1200    rate    20.00 Hz  (first    0.0 s, last   60.0 s)
+  /tf_static roboworks        -> roboworks/base_link                count 59      rate     0.98 Hz  (first    0.7 s, last   59.9 s)
+  /tf_static roboworks        -> roboworks/camera_link              count 59      rate     0.98 Hz  (first    0.7 s, last   59.9 s)
+  /tf_static roboworks        -> roboworks/chassis                  count 59      rate     0.98 Hz  (first    0.7 s, last   59.9 s)
+  /tf_static roboworks        -> roboworks/front_left_tire          count 59      rate     0.98 Hz  (first    0.7 s, last   59.9 s)
+  /tf_static roboworks        -> roboworks/front_right_tire         count 59      rate     0.98 Hz  (first    0.7 s, last   59.9 s)
+  /tf_static roboworks        -> roboworks/imu_link                 count 59      rate     0.98 Hz  (first    0.7 s, last   59.9 s)
+  /tf_static roboworks        -> roboworks/laser                    count 59      rate     0.98 Hz  (first    0.7 s, last   59.9 s)
+  /tf_static roboworks        -> roboworks/lidar_link_front         count 59      rate     0.98 Hz  (first    0.7 s, last   59.9 s)
+  /tf_static roboworks        -> roboworks/lidar_link_left          count 59      rate     0.98 Hz  (first    0.7 s, last   59.9 s)
+  /tf_static roboworks        -> roboworks/lidar_link_rear          count 59      rate     0.98 Hz  (first    0.7 s, last   59.9 s)
+  /tf_static roboworks        -> roboworks/lidar_link_right         count 59      rate     0.98 Hz  (first    0.7 s, last   59.9 s)
+  /tf_static roboworks        -> roboworks/rear_left_tire           count 59      rate     0.98 Hz  (first    0.7 s, last   59.9 s)
+  /tf_static roboworks        -> roboworks/rear_right_tire          count 59      rate     0.98 Hz  (first    0.7 s, last   59.9 s)
+
+/crossing_vehicle/odom: 1730 messages in 60.0 s = 28.83 Hz, (frame_id, child_frame_id) = [('crossing_vehicle/odom', 'crossing_vehicle/base_link')]
+
+SLAM pose samples while the ego is parked (61 samples, 1 Hz):
+ wall_s  slam_stamp    slam_x    slam_y  slam_yaw    odom_stamp    odom_x    odom_y  odom_yaw
+    0.0         ERR  "slam_map" passed to lookupT           ERR  "odom_combined" passed to lo
+    1.0       6.300   -9.0000   -0.8000   -0.0000         6.300   -9.0000   -0.8000   -0.0000
+    2.0       7.260   -9.0000   -0.8000   -0.0000         7.260   -9.0000   -0.8000   -0.0000
+    3.0       8.220   -9.0000   -0.8000   -0.0000         8.220   -9.0000   -0.8000   -0.0000
+    4.0       9.220   -9.0000   -0.8000   -0.0000         9.220   -9.0000   -0.8000   -0.0000
+    5.0      10.200   -9.0000   -0.8000   -0.0000        10.200   -9.0000   -0.8000   -0.0000
+    6.0      11.160   -9.0000   -0.8000   -0.0000        11.160   -9.0000   -0.8000   -0.0000
+    7.0      12.160   -9.0000   -0.8000   -0.0000        12.160   -9.0000   -0.8000   -0.0000
+    8.0      13.140   -9.0000   -0.8000   -0.0000        13.140   -9.0000   -0.8000   -0.0000
+    9.0      14.100   -9.0000   -0.8000   -0.0000        14.100   -9.0000   -0.8000   -0.0000
+   10.0      15.080   -9.0000   -0.8000   -0.0000        15.080   -9.0000   -0.8000   -0.0000
+   11.0      16.080   -9.0000   -0.8000   -0.0000        16.080   -9.0000   -0.8000   -0.0000
+   12.0      17.040   -9.0000   -0.8000   -0.0000        17.040   -9.0000   -0.8000   -0.0000
+   13.0      18.020   -9.0000   -0.8000   -0.0000        18.020   -9.0000   -0.8000   -0.0000
+   14.0      19.020   -9.0000   -0.8000   -0.0000        19.020   -9.0000   -0.8000   -0.0000
+   15.0      20.000   -9.0000   -0.8000   -0.0000        20.000   -9.0000   -0.8000   -0.0000
+   16.0      20.940   -9.0000   -0.8000   -0.0000        20.940   -9.0000   -0.8000   -0.0000
+   17.0      21.940   -9.0000   -0.8000   -0.0000        21.940   -9.0000   -0.8000   -0.0000
+   18.0      22.940   -9.0000   -0.8000   -0.0000        22.940   -9.0000   -0.8000   -0.0000
+   19.0      23.900   -9.0000   -0.8000   -0.0000        23.900   -9.0000   -0.8000   -0.0000
+   20.0      24.880   -9.0000   -0.8000   -0.0000        24.880   -9.0000   -0.8000   -0.0000
+   21.0      25.880   -9.0000   -0.8000   -0.0000        25.880   -9.0000   -0.8000   -0.0000
+   22.0      26.860   -9.0000   -0.8000   -0.0000        26.860   -9.0000   -0.8000   -0.0000
+   23.0      27.840   -9.0000   -0.8000   -0.0000        27.840   -9.0000   -0.8000   -0.0000
+   24.0      28.840   -9.0000   -0.8000   -0.0000        28.840   -9.0000   -0.8000   -0.0000
+   25.0      29.820   -9.0000   -0.8000   -0.0000        29.820   -9.0000   -0.8000   -0.0000
+   26.0      30.780   -9.0000   -0.8000   -0.0000        30.780   -9.0000   -0.8000   -0.0000
+   27.0      31.780   -9.0000   -0.8000   -0.0000        31.780   -9.0000   -0.8000   -0.0000
+   28.0      32.760   -9.0000   -0.8000   -0.0000        32.760   -9.0000   -0.8000   -0.0000
+   29.0      33.720   -9.0000   -0.8000   -0.0000        33.720   -9.0000   -0.8000   -0.0000
+   30.0      34.700   -9.0000   -0.8000   -0.0000        34.700   -9.0000   -0.8000   -0.0000
+   31.0      35.700   -9.0000   -0.8000   -0.0000        35.700   -9.0000   -0.8000   -0.0000
+   32.0      36.660   -9.0000   -0.8000   -0.0000        36.660   -9.0000   -0.8000   -0.0000
+   33.0      37.640   -9.0000   -0.8000   -0.0000        37.640   -9.0000   -0.8000   -0.0000
+   34.0      38.620   -9.0000   -0.8000   -0.0000        38.620   -9.0000   -0.8000   -0.0000
+   35.0      39.620   -9.0000   -0.8000   -0.0000        39.620   -9.0000   -0.8000   -0.0000
+   36.0      40.580   -9.0000   -0.8000   -0.0000        40.580   -9.0000   -0.8000   -0.0000
+   37.0      41.580   -9.0000   -0.8000   -0.0000        41.580   -9.0000   -0.8000   -0.0000
+   38.0      42.560   -9.0000   -0.8000   -0.0000        42.560   -9.0000   -0.8000   -0.0000
+   39.0      43.520   -9.0000   -0.8000   -0.0000        43.520   -9.0000   -0.8000   -0.0000
+   40.0      44.500   -9.0000   -0.8000   -0.0000        44.500   -9.0000   -0.8000   -0.0000
+   41.0      45.500   -9.0000   -0.8000   -0.0000        45.500   -9.0000   -0.8000   -0.0000
+   42.0      46.480   -9.0000   -0.8000   -0.0000        46.480   -9.0000   -0.8000   -0.0000
+   43.0      47.440   -9.0000   -0.8000   -0.0000        47.440   -9.0000   -0.8000   -0.0000
+   44.0      48.440   -9.0000   -0.8000   -0.0000        48.440   -9.0000   -0.8000   -0.0000
+   45.0      49.420   -9.0000   -0.8000   -0.0000        49.420   -9.0000   -0.8000   -0.0000
+   46.0      50.380   -9.0000   -0.8000   -0.0000        50.380   -9.0000   -0.8000   -0.0000
+   47.0      51.380   -9.0000   -0.8000   -0.0000        51.380   -9.0000   -0.8000   -0.0000
+   48.0      52.380   -9.0000   -0.8000   -0.0000        52.380   -9.0000   -0.8000   -0.0000
+   49.0      53.340   -9.0000   -0.8000   -0.0000        53.340   -9.0000   -0.8000   -0.0000
+   50.0      54.300   -9.0000   -0.8000   -0.0000        54.300   -9.0000   -0.8000   -0.0000
+   51.0      55.300   -9.0000   -0.8000   -0.0000        55.300   -9.0000   -0.8000   -0.0000
+   52.0      56.300   -9.0000   -0.8000   -0.0000        56.300   -9.0000   -0.8000   -0.0000
+   53.0      57.240   -9.0000   -0.8000   -0.0000        57.240   -9.0000   -0.8000   -0.0000
+   54.0      58.240   -9.0000   -0.8000   -0.0000        58.240   -9.0000   -0.8000   -0.0000
+   55.0      59.240   -9.0000   -0.8000   -0.0000        59.240   -9.0000   -0.8000   -0.0000
+   56.0      60.200   -9.0000   -0.8000   -0.0000        60.200   -9.0000   -0.8000   -0.0000
+   57.0      61.180   -9.0000   -0.8000   -0.0000        61.180   -9.0000   -0.8000   -0.0000
+   58.0      62.180   -9.0000   -0.8000   -0.0000        62.180   -9.0000   -0.8000   -0.0000
+   59.0      63.140   -9.0000   -0.8000   -0.0000        63.140   -9.0000   -0.8000   -0.0000
+   60.0      64.120   -9.0000   -0.8000   -0.0000        64.120   -9.0000   -0.8000   -0.0000
+
+slam_map -> base_link FIRST: stamp 6.300 x -9.0000 y -0.8000 yaw -0.0000
+slam_map -> base_link LAST : stamp 64.120 x -9.0000 y -0.8000 yaw -0.0000
+displacement over the pass: dx +0.0000 m, dy +0.0000 m, |d| 0.0000 m, dyaw +0.0000 rad
+range over all samples: x -9.0000..-9.0000 (0.0000 m), y -0.8000..-0.8000 (0.0000 m), yaw -0.0000..-0.0000 (0.0000 rad)
+
+--- 1d. where odom_combined -> base_link comes from: the world SDF, not a ROS node ---
+
+$ sed -n "193,209p" robotverseny_gazebo/worlds/two_way_road_world.sdf
+      <plugin filename="ignition-gazebo-joint-state-publisher-system"
+              name="ignition::gazebo::systems::JointStatePublisher"/>
+
+      <plugin filename="ignition-gazebo-pose-publisher-system"
+              name="ignition::gazebo::systems::PosePublisher">
+        <publish_link_pose>true</publish_link_pose>
+        <use_pose_vector_msg>true</use_pose_vector_msg>
+        <static_publisher>true</static_publisher>
+        <static_update_frequency>1</static_update_frequency>
+      </plugin>
+
+      <plugin filename="ignition-gazebo-odometry-publisher-system"
+              name="ignition::gazebo::systems::OdometryPublisher">
+        <odom_frame>odom_combined</odom_frame>
+        <robot_base_frame>base_link</robot_base_frame>
+      </plugin>
+    </model>
+
+$ grep -n -A20 "AckermannSteering" robotverseny_description/models/roboworks/model.sdf   [ego plugin, the only one in the model]
+685:        name="gz::sim::systems::AckermannSteering">
+686-        <left_joint>front_left_wheel_joint</left_joint>
+687-        <left_joint>rear_left_wheel_joint</left_joint>
+688-        <right_joint>front_right_wheel_joint</right_joint>
+689-        <right_joint>rear_right_wheel_joint</right_joint>
+690-        <left_steering_joint>front_left_wheel_steering_joint</left_steering_joint>
+691-        <right_steering_joint>front_right_wheel_steering_joint</right_steering_joint>
+692-        <kingpin_width>0.262</kingpin_width>
+693-        <steering_limit>0.4</steering_limit>
+694-        <wheel_base>0.262</wheel_base>
+695-        <wheel_separation>0.3187</wheel_separation>
+696-        <wheel_radius>0.0625</wheel_radius>
+697-        <odom_publish_frequency>1</odom_publish_frequency>
+698-        <topic>roboworks/cmd_vel</topic>
+699-        <min_velocity>-2</min_velocity>
+700-        <max_velocity>2</max_velocity>
+701-        <min_acceleration>-0.1</min_acceleration>
+702-        <max_acceleration>0.1</max_acceleration>
+703-      </plugin>
+704-    </model>
+705-</sdf>
+
+$ grep -n -A16 "AckermannSteering" robotverseny_description/models/crossing_vehicle/model.sdf   [SUV plugin]
+187:            name="gz::sim::systems::AckermannSteering">
+188-      <left_joint>front_left_wheel_joint</left_joint>
+189-      <left_joint>rear_left_wheel_joint</left_joint>
+190-      <right_joint>front_right_wheel_joint</right_joint>
+191-      <right_joint>rear_right_wheel_joint</right_joint>
+192-      <left_steering_joint>front_left_wheel_steering_joint</left_steering_joint>
+193-      <right_steering_joint>front_right_wheel_steering_joint</right_steering_joint>
+194-      <kingpin_width>0.262</kingpin_width>
+195-      <steering_limit>0.4</steering_limit>
+196-      <wheel_base>0.262</wheel_base>
+197-      <wheel_separation>0.3187</wheel_separation>
+198-      <wheel_radius>0.0625</wheel_radius>
+199-      <odom_publish_frequency>30</odom_publish_frequency>
+200-      <topic>crossing_vehicle/cmd_vel</topic>
+201-      <min_velocity>-2</min_velocity>
+202-      <max_velocity>2</max_velocity>
+203-      <min_acceleration>-0.1</min_acceleration>
+
+$ grep -rn "noise\|slip\|Noise" robotverseny_description/models/roboworks/model.sdf robotverseny_description/models/crossing_vehicle/model.sdf robotverseny_gazebo/worlds/two_way_road_world.sdf
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf:537:              <noise>
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf:541:              </noise>
+[exit=0 -> 1 means no match anywhere]
+
+--- 1e. slam_toolbox parameter file as committed ---
+
+$ cat robotverseny_bringup/config/slam_params.yaml
+slam_toolbox:
+  ros__parameters:
+    solver_plugin: solver_plugins::CeresSolver
+    ceres_linear_solver: SPARSE_NORMAL_CHOLESKY
+    ceres_preconditioner: SCHUR_JACOBI
+    ceres_trust_strategy: LEVENBERG_MARQUARDT
+    ceres_dogleg_type: TRADITIONAL_DOGLEG
+    ceres_loss_function: None
+
+    odom_frame: odom_combined
+    map_frame: slam_map
+    base_frame: base_link
+    scan_topic: /scan
+
+    mode: mapping
+
+    use_sim_time: true
+
+    resolution: 0.05
+    max_laser_range: 10.0
+    minimum_time_interval: 0.2
+    transform_timeout: 0.3
+    tf_buffer_duration: 5.0
+    stack_size_to_use: 40000000
+
+    minimum_travel_distance: 0.1
+    minimum_travel_heading: 0.1
+
+--- 1f. the two 'queue is full' warnings ---
+
+This run produced ZERO such warnings:
+$ grep -c "queue is full" <this run sim.log>
+0
+
+The two warnings asked about are from the 2026-09-21 baseline run, quoted from the committed file
+docs/thesis_baseline_2026-09-21.txt (lines 350-359):
+[slam_supervisor-6] [INFO] [1790026974.795646792] [slam_supervisor]: SLAM supervisor waiting on /clock before starting SLAM Toolbox.
+[slam_supervisor-6] [INFO] [1790026976.780781347] [slam_supervisor]: SLAM Toolbox started (pid 15860).
+[slam_supervisor-6] [INFO] [1790026995.172647051] [slam_toolbox]: Message Filter dropping message: frame 'laser' at time 16.982 for reason 'discarding message because the queue is full'
+[slam_supervisor-6] [INFO] [1790027004.998074884] [slam_toolbox]: Message Filter dropping message: frame 'laser' at time 26.400 for reason 'discarding message because the queue is full'
+
+Times (sim time is printed inside the message; wall time is the log prefix; that run did not log
+its own launch epoch, so "since launch" is derived from the supervisor line offset measured in
+today's run, 0.871 s, and is marked as derived):
+  warning: sim time  16.982 s | wall 1790026995.173 | ~21.25 s after launch (derived)
+  warning: sim time  26.400 s | wall 1790027004.998 | ~31.07 s after launch (derived)
+  gap between the two: wall 9.825 s, sim 9.418 s
+  derived launch wall epoch of that run: 1790026973.925
+
+############ PART 2a: RECORDING ONE SUV PASS ############
+
+$ cat scripts/record_yolo_dataset.py
+#!/usr/bin/env python3
+"""Record one full SUV pass for the offline YOLOv8n detectability test.
+
+Run with the SYSTEM python3 (ROS 2 Humble rclpy, OpenCV 4.5.4). Ego parked, 60 deg camera,
+cross_modal_scan_filter NOT running: this records the raw camera stream only.
+
+Writes, outside both git repos:
+  <out_dir>/frames/<index>.png   every /image_raw frame, as received, BGR
+  <out_dir>/frames.csv           index, png, image sim stamp, SUV x/y/yaw linearly interpolated
+                                 from /crossing_vehicle/odom at that exact stamp
+  <out_dir>/ego_tf_check.txt     the /tf and /tf_static transforms that carry the ego pose, so the
+                                 constant spawn pose used as the ego pose can be checked against TF
+  <out_dir>/odom_samples.csv     every raw /crossing_vehicle/odom sample (stamp, x, y, yaw)
+
+Flat script, no function definitions: subscriptions use lambdas that only append to lists, and all
+work happens in the loop below.  Usage: record_yolo_dataset.py <out_dir> [stop_suv_x]
+"""
+import sys, os, csv, math, time
+import numpy as np
+import cv2
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import Image
+from nav_msgs.msg import Odometry
+from tf2_msgs.msg import TFMessage
+
+out_dir = sys.argv[1]
+stop_suv_x = float(sys.argv[2]) if len(sys.argv) > 2 else -10.5
+os.makedirs(os.path.join(out_dir, 'frames'), exist_ok=True)
+
+rclpy.init()
+node = Node('yolo_dataset_recorder')
+images = []
+odoms = []
+tfs = []
+node.create_subscription(Image, '/image_raw', lambda m: images.append(m), qos_profile_sensor_data)
+node.create_subscription(Odometry, '/crossing_vehicle/odom', lambda m: odoms.append(m), qos_profile_sensor_data)
+node.create_subscription(TFMessage, '/tf', lambda m: tfs.append(('tf', m)), 10)
+node.create_subscription(TFMessage, '/tf_static', lambda m: tfs.append(('tf_static', m)), 10)
+
+rows = []          # one per saved frame
+odom_rows = []     # every odom sample, in arrival order
+tf_seen = {}       # (topic, parent, child) -> (count, last translation)
+saved = 0
+skipped_no_odom = 0
+t_start = time.time()
+last_suv_x = None
+print(f'recorder: writing to {out_dir}, stopping when SUV odom x <= {stop_suv_x}', flush=True)
+
+while rclpy.ok():
+    rclpy.spin_once(node, timeout_sec=0.05)
+
+    while odoms:
+        m = odoms.pop(0)
+        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        q = m.pose.pose.orientation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        odom_rows.append((t, m.pose.pose.position.x, m.pose.pose.position.y, yaw))
+        last_suv_x = m.pose.pose.position.x
+
+    while tfs:
+        topic, m = tfs.pop(0)
+        for tr in m.transforms:
+            key = (topic, tr.header.frame_id, tr.child_frame_id)
+            prev = tf_seen.get(key, (0, None))
+            tf_seen[key] = (prev[0] + 1,
+                            (tr.transform.translation.x, tr.transform.translation.y, tr.transform.translation.z))
+
+    # save images only once an odom sample exists on each side of the image stamp, so the SUV pose
+    # is always interpolated and never extrapolated
+    while images:
+        if len(odom_rows) < 2:
+            break
+        m = images[0]
+        ts = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        if ts < odom_rows[0][0]:
+            images.pop(0)
+            skipped_no_odom += 1
+            continue
+        if ts > odom_rows[-1][0]:
+            break
+        images.pop(0)
+        j = 0
+        while j < len(odom_rows) - 1 and odom_rows[j + 1][0] < ts:
+            j += 1
+        t0, x0, y0, a0 = odom_rows[j]
+        t1, x1, y1, a1 = odom_rows[j + 1]
+        f = 0.0 if t1 == t0 else (ts - t0) / (t1 - t0)
+        sx = x0 + f * (x1 - x0)
+        sy = y0 + f * (y1 - y0)
+        da = a1 - a0
+        while da > math.pi:
+            da -= 2 * math.pi
+        while da < -math.pi:
+            da += 2 * math.pi
+        sa = a0 + f * da
+        arr = np.frombuffer(m.data, dtype=np.uint8).reshape(m.height, m.width, 3)
+        bgr = arr[:, :, ::-1] if m.encoding == 'rgb8' else arr
+        name = f'{saved:05d}.png'
+        cv2.imwrite(os.path.join(out_dir, 'frames', name), bgr)
+        rows.append((saved, name, f'{ts:.6f}', f'{sx:.6f}', f'{sy:.6f}', f'{sa:.6f}',
+                     f'{t0:.6f}', f'{t1:.6f}', f'{f:.4f}'))
+        saved += 1
+        if saved % 100 == 0:
+            print(f'  saved {saved} frames, SUV x = {sx:.2f}, wall {time.time() - t_start:.0f} s', flush=True)
+
+    if last_suv_x is not None and last_suv_x <= stop_suv_x:
+        print(f'recorder: SUV odom x {last_suv_x:.2f} <= {stop_suv_x}, stopping', flush=True)
+        break
+    if time.time() - t_start > 300:
+        print('recorder: 300 s wall timeout, stopping', flush=True)
+        break
+
+with open(os.path.join(out_dir, 'frames.csv'), 'w', newline='') as fh:
+    w = csv.writer(fh)
+    w.writerow(['index', 'png', 'image_stamp_sim_s', 'suv_x', 'suv_y', 'suv_yaw',
+                'odom_t_before', 'odom_t_after', 'interp_fraction'])
+    w.writerows(rows)
+
+with open(os.path.join(out_dir, 'odom_samples.csv'), 'w', newline='') as fh:
+    w = csv.writer(fh)
+    w.writerow(['stamp_sim_s', 'suv_x', 'suv_y', 'suv_yaw'])
+    for r in odom_rows:
+        w.writerow([f'{r[0]:.6f}', f'{r[1]:.6f}', f'{r[2]:.6f}', f'{r[3]:.6f}'])
+
+with open(os.path.join(out_dir, 'ego_tf_check.txt'), 'w') as fh:
+    fh.write('Ego pose used for the ground truth is the constant spawn pose from the world SDF:\n')
+    fh.write('  roboworks <pose>-9.0 -0.8 0.0625 0 0 0</pose>  (ego_move:=false, so it never moves)\n')
+    fh.write('Every (topic, parent, child) seen while recording, with message count and last translation:\n')
+    for k in sorted(tf_seen):
+        c, t = tf_seen[k]
+        fh.write(f'  {k[0]:<10} {k[1]:<20} -> {k[2]:<32} count {c:<6} last xyz '
+                 f'({t[0]:.4f}, {t[1]:.4f}, {t[2]:.4f})\n')
+
+print(f'recorder: {saved} frames saved, {skipped_no_odom} dropped before the first odom sample, '
+      f'{len(odom_rows)} odom samples', flush=True)
+node.destroy_node()
+rclpy.shutdown()
+
+$ python3 scripts/record_yolo_dataset.py ~/thesis_data/yolo_offline/run1   [recorder log]
+recorder: writing to /home/attiahimself/thesis_data/yolo_offline/run1, stopping when SUV odom x <= -10.5
+  saved 100 frames, SUV x = 3.24, wall 4 s
+  saved 200 frames, SUV x = 4.92, wall 7 s
+  saved 300 frames, SUV x = 6.59, wall 10 s
+  saved 400 frames, SUV x = 8.25, wall 14 s
+  saved 500 frames, SUV x = 9.90, wall 17 s
+  saved 600 frames, SUV x = 11.59, wall 21 s
+  saved 700 frames, SUV x = 13.24, wall 24 s
+  saved 800 frames, SUV x = 14.94, wall 27 s
+  saved 900 frames, SUV x = 16.62, wall 31 s
+  saved 1000 frames, SUV x = 18.32, wall 34 s
+  saved 1100 frames, SUV x = 19.98, wall 38 s
+  saved 1200 frames, SUV x = 21.65, wall 41 s
+  saved 1300 frames, SUV x = 23.33, wall 45 s
+  saved 1400 frames, SUV x = 24.98, wall 48 s
+  saved 1500 frames, SUV x = 26.67, wall 51 s
+  saved 1600 frames, SUV x = 28.40, wall 55 s
+  saved 1700 frames, SUV x = 30.13, wall 58 s
+  saved 1800 frames, SUV x = 31.83, wall 62 s
+  saved 1900 frames, SUV x = 33.53, wall 65 s
+  saved 2000 frames, SUV x = 35.26, wall 69 s
+  saved 2100 frames, SUV x = 36.98, wall 72 s
+  saved 2200 frames, SUV x = 38.70, wall 76 s
+  saved 2300 frames, SUV x = 40.38, wall 79 s
+  saved 2400 frames, SUV x = 42.06, wall 83 s
+  saved 2500 frames, SUV x = 43.76, wall 86 s
+  saved 2600 frames, SUV x = 45.48, wall 90 s
+  saved 2700 frames, SUV x = 47.14, wall 93 s
+  saved 2800 frames, SUV x = 48.84, wall 96 s
+  saved 2900 frames, SUV x = 50.53, wall 100 s
+  saved 3000 frames, SUV x = 52.21, wall 103 s
+  saved 3100 frames, SUV x = 53.88, wall 107 s
+  saved 3200 frames, SUV x = 55.56, wall 110 s
+  saved 3300 frames, SUV x = 57.24, wall 113 s
+  saved 3400 frames, SUV x = 58.92, wall 117 s
+  saved 3500 frames, SUV x = 60.59, wall 120 s
+  saved 3600 frames, SUV x = 62.31, wall 124 s
+  saved 3700 frames, SUV x = 64.01, wall 127 s
+  saved 3800 frames, SUV x = 65.66, wall 131 s
+  saved 3900 frames, SUV x = 67.36, wall 134 s
+  saved 4000 frames, SUV x = 69.06, wall 137 s
+  saved 4100 frames, SUV x = 70.74, wall 141 s
+  saved 4200 frames, SUV x = 72.45, wall 144 s
+  saved 4300 frames, SUV x = 74.14, wall 148 s
+  saved 4400 frames, SUV x = 75.84, wall 151 s
+  saved 4500 frames, SUV x = 77.50, wall 155 s
+  saved 4600 frames, SUV x = 79.22, wall 158 s
+  saved 4700 frames, SUV x = 80.97, wall 162 s
+  saved 4800 frames, SUV x = 82.68, wall 165 s
+  saved 4900 frames, SUV x = 84.38, wall 169 s
+  saved 5000 frames, SUV x = 86.10, wall 172 s
+  saved 5100 frames, SUV x = 87.78, wall 176 s
+  saved 5200 frames, SUV x = 89.52, wall 179 s
+  saved 5300 frames, SUV x = 91.28, wall 183 s
+  saved 5400 frames, SUV x = 92.98, wall 186 s
+  saved 5500 frames, SUV x = 94.70, wall 190 s
+  saved 5600 frames, SUV x = 96.43, wall 193 s
+  saved 5700 frames, SUV x = 98.10, wall 197 s
+  saved 5800 frames, SUV x = 99.79, wall 200 s
+  saved 5900 frames, SUV x = 101.48, wall 203 s
+  saved 6000 frames, SUV x = 103.28, wall 207 s
+  saved 6100 frames, SUV x = 104.99, wall 211 s
+  saved 6200 frames, SUV x = 106.68, wall 214 s
+  saved 6300 frames, SUV x = 108.39, wall 218 s
+  saved 6400 frames, SUV x = 110.11, wall 221 s
+  saved 6500 frames, SUV x = 111.77, wall 224 s
+  saved 6600 frames, SUV x = 113.49, wall 228 s
+  saved 6700 frames, SUV x = 115.21, wall 231 s
+  saved 6800 frames, SUV x = 116.87, wall 235 s
+  saved 6900 frames, SUV x = 118.59, wall 238 s
+  saved 7000 frames, SUV x = 120.35, wall 242 s
+  saved 7100 frames, SUV x = 122.09, wall 245 s
+  saved 7200 frames, SUV x = 123.75, wall 249 s
+  saved 7300 frames, SUV x = 125.47, wall 252 s
+  saved 7400 frames, SUV x = 127.15, wall 256 s
+  saved 7500 frames, SUV x = 128.82, wall 259 s
+  saved 7600 frames, SUV x = 130.57, wall 263 s
+  saved 7700 frames, SUV x = 132.25, wall 266 s
+  saved 7800 frames, SUV x = 134.00, wall 270 s
+  saved 7900 frames, SUV x = 135.73, wall 273 s
+  saved 8000 frames, SUV x = 137.43, wall 277 s
+  saved 8100 frames, SUV x = 139.13, wall 280 s
+  saved 8200 frames, SUV x = 140.83, wall 284 s
+  saved 8300 frames, SUV x = 142.51, wall 287 s
+  saved 8400 frames, SUV x = 144.26, wall 291 s
+  saved 8500 frames, SUV x = 145.98, wall 294 s
+  saved 8600 frames, SUV x = 147.69, wall 298 s
+recorder: 300 s wall timeout, stopping
+recorder: 8670 frames saved, 1 dropped before the first odom sample, 8669 odom samples
+
+$ ls -la ~/thesis_data/yolo_offline/run1 ; du -sh
+total 1324
+drwxrwxr-x 3 attiahimself attiahimself   4096 Sep 23 13:31 .
+drwxrwxr-x 3 attiahimself attiahimself   4096 Sep 23 13:43 ..
+-rw-rw-r-- 1 attiahimself attiahimself   3477 Sep 23 13:31 ego_tf_check.txt
+drwxrwxr-x 2 attiahimself attiahimself 266240 Sep 23 13:31 frames
+-rw-rw-r-- 1 attiahimself attiahimself 720966 Sep 23 13:31 frames.csv
+-rw-rw-r-- 1 attiahimself attiahimself 346366 Sep 23 13:31 odom_samples.csv
+72M	/home/attiahimself/thesis_data/yolo_offline/run1
+
+$ head -4 ~/thesis_data/yolo_offline/run1/frames.csv ; tail -2
+index,png,image_stamp_sim_s,suv_x,suv_y,suv_yaw,odom_t_before,odom_t_after,interp_fraction
+0,00000.png,5.709000,1.537250,0.000000,0.000000,5.678000,5.712000,0.9118
+1,00001.png,5.743000,1.554250,0.000000,0.000000,5.712000,5.746000,0.9118
+2,00002.png,5.776000,1.570750,0.000000,0.000000,5.746000,5.780000,0.8824
+...
+8668,08668.png,300.334000,148.849705,0.107797,0.000840,300.322000,300.356000,0.3529
+8669,08669.png,300.367000,148.866205,0.107811,0.000840,300.356000,300.390000,0.3235
+
+$ head -4 ~/thesis_data/yolo_offline/run1/odom_samples.csv
+stamp_sim_s,suv_x,suv_y,suv_yaw
+5.678000,1.521750,0.000000,0.000000
+5.712000,1.538750,0.000000,0.000000
+5.746000,1.555750,0.000000,0.000000
+
+$ cat ~/thesis_data/yolo_offline/run1/ego_tf_check.txt
+Ego pose used for the ground truth is the constant spawn pose from the world SDF:
+  roboworks <pose>-9.0 -0.8 0.0625 0 0 0</pose>  (ego_move:=false, so it never moves)
+Every (topic, parent, child) seen while recording, with message count and last translation:
+  tf         base_link            -> front_left_wheel_steering_link   count 5879   last xyz (0.3187, 0.1310, 0.0000)
+  tf         base_link            -> front_right_wheel_steering_link  count 5879   last xyz (0.3187, -0.1310, 0.0000)
+  tf         base_link            -> rear_left_wheel                  count 5879   last xyz (0.0000, 0.1610, 0.0000)
+  tf         base_link            -> rear_right_wheel                 count 5879   last xyz (0.0000, -0.1610, 0.0000)
+  tf         front_left_wheel_steering_link -> front_left_wheel                 count 5879   last xyz (0.0000, 0.0300, 0.0000)
+  tf         front_right_wheel_steering_link -> front_right_wheel                count 5879   last xyz (0.0000, -0.0300, 0.0000)
+  tf         odom_combined        -> base_link                        count 14665  last xyz (-9.0000, -0.8000, 0.0000)
+  tf         roboworks            -> roboworks/front_left_wheel       count 293471 last xyz (0.3187, 0.1610, 0.0000)
+  tf         roboworks            -> roboworks/front_left_wheel_steering_link count 293471 last xyz (0.3187, 0.1310, -0.0000)
+  tf         roboworks            -> roboworks/front_right_wheel      count 293471 last xyz (0.3187, -0.1610, 0.0000)
+  tf         roboworks            -> roboworks/front_right_wheel_steering_link count 293471 last xyz (0.3187, -0.1310, 0.0000)
+  tf         roboworks            -> roboworks/rear_left_wheel        count 293471 last xyz (0.0000, 0.1610, 0.0000)
+  tf         roboworks            -> roboworks/rear_right_wheel       count 293471 last xyz (-0.0000, -0.1610, 0.0000)
+  tf         slam_map             -> odom_combined                    count 5985   last xyz (-0.0000, 0.0000, -0.0000)
+  tf_static  roboworks            -> roboworks/base_link              count 295    last xyz (0.0000, 0.0000, 0.0000)
+  tf_static  roboworks            -> roboworks/camera_link            count 295    last xyz (0.5700, 0.0000, 0.0700)
+  tf_static  roboworks            -> roboworks/chassis                count 295    last xyz (-0.0000, 0.0000, 0.0000)
+  tf_static  roboworks            -> roboworks/front_left_tire        count 295    last xyz (0.3187, 0.1610, 0.0000)
+  tf_static  roboworks            -> roboworks/front_right_tire       count 295    last xyz (0.3187, -0.1610, 0.0000)
+  tf_static  roboworks            -> roboworks/imu_link               count 295    last xyz (0.2500, 0.0000, 0.0940)
+  tf_static  roboworks            -> roboworks/laser                  count 295    last xyz (-0.0000, 0.0000, 0.0000)
+  tf_static  roboworks            -> roboworks/lidar_link_front       count 295    last xyz (0.4200, -0.0000, 0.0500)
+  tf_static  roboworks            -> roboworks/lidar_link_left        count 295    last xyz (0.1760, 0.1800, 0.0500)
+  tf_static  roboworks            -> roboworks/lidar_link_rear        count 295    last xyz (-0.0800, 0.0000, 0.0500)
+  tf_static  roboworks            -> roboworks/lidar_link_right       count 295    last xyz (0.1760, -0.1800, 0.0500)
+  tf_static  roboworks            -> roboworks/rear_left_tire         count 295    last xyz (0.0000, 0.1610, 0.0000)
+  tf_static  roboworks            -> roboworks/rear_right_tire        count 295    last xyz (-0.0000, -0.1610, 0.0000)
+
+WHAT THE RECORDING ACTUALLY COVERS (read this before the numbers):
+  * /crossing_vehicle/odom is the SUV's OWN odometry frame: its x is distance travelled, not a
+    world coordinate. The SUV spawns at world (9, 0.8) with yaw = pi, so world_x = 9 - odom_x.
+    The check used throughout this project, depth = 17.43 - odom_x, is the same convention.
+  * That odometry comes from the SUV's AckermannSteering plugin, i.e. it is WHEEL odometry. When
+    the SUV reaches the west wall it stops but its wheels keep turning, so odom_x keeps growing:
+    the recording ran to odom_x = 148.87 m, which is physically impossible in a 20.1 m corridor.
+    Frames with odom_x > 18.84 m (the SUV body against the west wall) are excluded by the
+    evaluation, which is what the '7639 excluded' line reports.
+  * The recorder started 8 s of wall time after launch, so the first usable frame is at range
+    15.97 m, not 17.43 m. The 18-14 m bin is therefore covered only from 15.97 m down.
+  * The stop condition in the script compared odom_x against a world x, which never triggered;
+    the run ended on the script's 300 s wall timeout instead. The pass itself was fully
+    recorded well before that. The frames after the pass are kept on disk but excluded.
+
+############ PART 2b: ISOLATED VENV ############
+--- venv creation, exact failure and the workaround used ---
+
+$ python3 -m venv ~/venvs/yolo_eval
+The virtual environment was not created successfully because ensurepip is not
+available.  On Debian/Ubuntu systems, you need to install the python3-venv
+package using the following command.
+
+    apt install python3.10-venv
+
+You may need to use sudo with that command.  After installing the python3-venv
+package, recreate your virtual environment.
+
+Failing command: /home/attiahimself/venvs/yolo_eval/bin/python3
+[exit=1]
+(no sudo was used: the venv was created without pip and pip was bootstrapped into it instead)
+
+$ python3 -m venv --without-pip ~/venvs/yolo_eval && curl -sS -o /tmp/get-pip.py https://bootstrap.pypa.io/pip/get-pip.py && ~/venvs/yolo_eval/bin/python /tmp/get-pip.py
+Successfully installed packaging-26.3 pip-26.2.1 setuptools-84.0.0 wheel-0.48.0
+[exit=0]
+
+$ cat ~/venvs/yolo_eval/pyvenv.cfg
+home = /usr/bin
+include-system-site-packages = false
+version = 3.10.12
+[exit=0]
+
+$ ~/venvs/yolo_eval/bin/python -c 'import sys; print(sys.prefix); print(sys.path)'
+/home/attiahimself/venvs/yolo_eval
+['', '/usr/lib/python310.zip', '/usr/lib/python3.10', '/usr/lib/python3.10/lib-dynload', '/home/attiahimself/venvs/yolo_eval/lib/python3.10/site-packages']
+[exit=0]
+
+$ ~/venvs/yolo_eval/bin/python -c "
+import torch, torchvision, ultralytics, cv2, numpy, sys
+print('python      ', sys.version.split()[0], sys.prefix)
+print('torch       ', torch.__version__, '| cuda build', torch.version.cuda)
+print('torchvision ', torchvision.__version__)
+print('ultralytics ', ultralytics.__version__)
+print('opencv      ', cv2.__version__)
+print('numpy       ', numpy.__version__)
+print('torch.cuda.is_available():', torch.cuda.is_available())
+print('device name:', torch.cuda.get_device_name(0))
+print('capability:', torch.cuda.get_device_capability(0))
+import torch as t; x = t.randn(1000,1000, device='cuda'); print('matmul on GPU ok:', float((x@x).sum()) != 0.0)
+"
+python       3.10.12 /home/attiahimself/venvs/yolo_eval
+torch        2.14.0+cu130 | cuda build 13.0
+torchvision  0.29.0+cu130
+ultralytics  8.4.160
+opencv       5.0.0
+numpy        2.2.6
+torch.cuda.is_available(): True
+device name: NVIDIA GeForce RTX 4060
+capability: (8, 9)
+matmul on GPU ok: True
+[exit=0]
+
+$ ~/venvs/yolo_eval/bin/pip list | head -45
+Package                Version
+---------------------- -----------
+certifi                2026.7.22
+charset-normalizer     3.5.1
+cloudpickle            3.1.2
+contourpy              1.3.2
+cuda-bindings          13.4.3
+cuda-pathfinder        1.8.2
+cuda-toolkit           13.0.3.0
+cycler                 0.12.1
+filelock               4.0.1
+fonttools              4.65.0
+fsspec                 2026.9.0
+idna                   3.20
+Jinja2                 3.1.6
+kiwisolver             1.5.1
+MarkupSafe             3.0.3
+matplotlib             3.10.9
+mpmath                 1.3.0
+networkx               3.4.2
+numpy                  2.2.6
+nvidia-cublas          13.1.1.3
+nvidia-cuda-cupti      13.0.85
+nvidia-cuda-nvrtc      13.0.88
+nvidia-cuda-runtime    13.0.96
+nvidia-cudnn-cu13      9.24.0.43
+nvidia-cufft           12.0.0.61
+nvidia-cufile          1.15.1.6
+nvidia-curand          10.4.0.35
+nvidia-cusolver        12.0.4.66
+nvidia-cusparse        12.6.3.3
+nvidia-cusparselt-cu13 0.8.1
+nvidia-ml-py           13.610.43
+nvidia-nccl-cu13       2.30.7
+nvidia-nvjitlink       13.4.92
+nvidia-nvshmem-cu13    3.4.5
+nvidia-nvtx            13.0.85
+opencv-python          5.0.0.93
+packaging              26.3
+pillow                 12.3.0
+pip                    26.2.1
+polars                 1.44.2
+polars-runtime-32      1.44.2
+psutil                 7.2.2
+pyparsing              3.3.3
+ERROR: Pipe to stdout was broken
+[exit=0]
+
+--- the SYSTEM python was NOT touched: same versions as before the venv ---
+
+$ python3 -c 'import numpy, cv2, sys; print(sys.prefix); print("system numpy", numpy.__version__, "| system opencv", cv2.__version__)'
+/usr
+system numpy 1.21.5 | system opencv 4.5.4
+[exit=0]
+
+$ python3 -c 'import cv_bridge; print("system cv_bridge imports OK:", cv_bridge.__file__)'
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+ModuleNotFoundError: No module named 'cv_bridge'
+[exit=1]
+
+$ python3 -c 'import torch' 2>&1 | tail -1
+ModuleNotFoundError: No module named 'torch'
+[exit=0]
+
+$ ls -la ~/thesis_data/yolo_offline/yolov8n.pt
+-rw-rw-r-- 1 attiahimself attiahimself 6549796 Sep 23 13:42 /home/attiahimself/thesis_data/yolo_offline/yolov8n.pt
+[exit=0]
+
+$ sha256sum ~/thesis_data/yolo_offline/yolov8n.pt
+f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36  /home/attiahimself/thesis_data/yolo_offline/yolov8n.pt
+[exit=0]
+
+$ source /opt/ros/humble/setup.bash && python3 -c "import cv_bridge, numpy, cv2; print(...)"   [system ROS python still intact]
+/usr
+cv_bridge /opt/ros/humble/local/lib/python3.10/dist-packages/cv_bridge/__init__.py
+numpy 1.21.5 opencv 4.5.4
+[exit=0]
+
+############ PART 2c + 2d + 2e: GROUND TRUTH AND YOLOv8n RESULTS ############
+
+$ cat scripts/eval_yolov8n_offline.py
+#!/usr/bin/env python3
+"""Offline YOLOv8n detectability test on one recorded SUV pass.
+
+Runs in the isolated venv ~/venvs/yolo_eval (no ROS imports, no system site-packages). Reads the
+dataset written by scripts/record_yolo_dataset.py, computes the geometric ground truth for every
+frame, runs YOLOv8n at conf 0.05 for each requested imgsz, and prints one raw report.
+
+Ground truth, using the sign convention verified for this project (u = cx - fx*y_c/x_c):
+  camera world position = ego spawn (-9.0, -0.8, 0.0625) + camera offset (0.57, 0, 0.07)
+  the SUV's /crossing_vehicle/odom x is distance travelled in its OWN frame (it spawns at world
+  x = 9 with yaw = pi and drives -X), so world_x = 9 - odom_x and world_y = 0.8 - odom_y
+  x_cam = world_x - cam_x, y_cam = world_y - cam_y, range d = hypot(x_cam, y_cam)
+  theta = atan2(y_cam, x_cam), u = cx - fx*tan(theta), width_px = fx * suv_width / d
+
+A detection is a HIT if its box overlaps [u - width_px/2, u + width_px/2] horizontally. Hits are
+counted as vehicle hits when the class is car/truck/bus/motorcycle; overlapping boxes of any other
+class are reported separately (what the toy SUV gets called). Every box that does not overlap the
+expected interval is a false positive.
+
+Flat script, no function definitions.
+Usage: eval_yolov8n_offline.py <dataset_dir> <weights.pt> <out_csv_prefix> [imgsz ...]
+"""
+import sys, os, csv, math, time, statistics, collections
+import numpy as np
+import torch
+from ultralytics import YOLO
+
+data_dir = sys.argv[1]
+weights = sys.argv[2]
+out_prefix = sys.argv[3]
+sizes = [int(a) for a in sys.argv[4:]] or [640, 1280]
+
+FX = 554.3827
+CX = 320.0
+SUV_WIDTH = 0.217          # measured from the mesh: 0.2170 m across
+EGO = (-9.0, -0.8, 0.0625)  # world spawn pose, ego_move:=false
+CAM_OFF = (0.57, 0.0, 0.07)
+CAM_X = EGO[0] + CAM_OFF[0]
+CAM_Y = EGO[1] + CAM_OFF[1]
+SUV_SPAWN_X, SUV_SPAWN_Y = 9.0, 0.8
+WALL_STOP_ODOM = 18.84      # odom x beyond which the SUV is against the west wall and its wheel
+                            # odometry keeps integrating while the vehicle is stopped
+VEHICLE = ('car', 'truck', 'bus', 'motorcycle')
+BINS = ((18.0, 14.0), (14.0, 10.0), (10.0, 8.0), (8.0, 6.0), (6.0, 4.0), (4.0, 2.0), (2.0, 0.0))
+
+print(f'dataset   : {data_dir}')
+print(f'weights   : {weights}')
+print(f'device    : {torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"}  '
+      f'torch {torch.__version__}  cuda_available {torch.cuda.is_available()}')
+print(f'constants : fx {FX}, cx {CX}, suv_width {SUV_WIDTH} m, camera world ({CAM_X}, {CAM_Y}), '
+      f'conf 0.05, imgsz {sizes}')
+
+rows = list(csv.DictReader(open(os.path.join(data_dir, 'frames.csv'))))
+print(f'\nframes in frames.csv: {len(rows)}')
+
+gt = []
+n_behind = n_wall = 0
+for r in rows:
+    s = float(r['suv_x'])
+    if s > WALL_STOP_ODOM:
+        n_wall += 1
+        continue
+    wx = SUV_SPAWN_X - s
+    wy = SUV_SPAWN_Y - float(r['suv_y'])
+    xc = wx - CAM_X
+    yc = wy - CAM_Y
+    if xc <= 0.0:
+        n_behind += 1
+        continue
+    d = math.hypot(xc, yc)
+    if d > 18.0:
+        continue
+    th = math.atan2(yc, xc)
+    gt.append({'png': r['png'], 'stamp': float(r['image_stamp_sim_s']), 'odom_x': s,
+               'world_x': wx, 'x_cam': xc, 'y_cam': yc, 'd': d, 'theta': th,
+               'u': CX - FX * math.tan(th), 'w': FX * SUV_WIDTH / d})
+print(f'usable frames: {len(gt)}   (excluded: {n_wall} with odom x > {WALL_STOP_ODOM} m, i.e. the SUV '
+      f'stopped against the west wall while its wheel odometry kept integrating; '
+      f'{n_behind} with the SUV behind the camera plane)')
+if gt:
+    print(f'range covered: {max(g["d"] for g in gt):.2f} m down to {min(g["d"] for g in gt):.2f} m  '
+          f'(sim stamps {gt[0]["stamp"]:.2f} .. {gt[-1]["stamp"]:.2f} s)')
+    print(f'first usable frame: {gt[0]["png"]} d {gt[0]["d"]:.2f} m u {gt[0]["u"]:.1f} px '
+          f'w {gt[0]["w"]:.1f} px | last: {gt[-1]["png"]} d {gt[-1]["d"]:.2f} m u {gt[-1]["u"]:.1f} px '
+          f'w {gt[-1]["w"]:.1f} px')
+
+model = YOLO(weights)
+names = model.names
+for imgsz in sizes:
+    print(f'\n{"="*100}\nIMGSZ {imgsz}, conf 0.05\n{"="*100}')
+    per_frame = []
+    fp_rows = []
+    hit_rows = []
+    # warm up so the first frame does not carry CUDA/cuDNN initialisation
+    _ = model.predict(os.path.join(data_dir, 'frames', gt[0]['png']), imgsz=imgsz, conf=0.05,
+                      device=0, verbose=False)
+    torch.cuda.synchronize()
+    for g in gt:
+        p = os.path.join(data_dir, 'frames', g['png'])
+        t0 = time.perf_counter()
+        res = model.predict(p, imgsz=imgsz, conf=0.05, device=0, verbose=False)[0]
+        torch.cuda.synchronize()
+        dt = (time.perf_counter() - t0) * 1000.0
+        lo, hi = g['u'] - g['w'] / 2.0, g['u'] + g['w'] / 2.0
+        veh_hit_conf, any_hit = None, []
+        n_fp = 0
+        for b in res.boxes:
+            x1, y1, x2, y2 = [float(v) for v in b.xyxy[0].tolist()]
+            cls = names[int(b.cls[0])]
+            cf = float(b.conf[0])
+            overlap = (x1 <= hi) and (x2 >= lo)
+            if overlap:
+                any_hit.append((cls, cf, x1, x2))
+                if cls in VEHICLE and (veh_hit_conf is None or cf > veh_hit_conf):
+                    veh_hit_conf = cf
+            else:
+                n_fp += 1
+                fp_rows.append((g['png'], f'{g["d"]:.2f}', cls, f'{cf:.3f}',
+                                f'{x1:.0f}', f'{y1:.0f}', f'{x2:.0f}', f'{y2:.0f}',
+                                f'{lo:.0f}', f'{hi:.0f}'))
+        for cls, cf, x1, x2 in any_hit:
+            hit_rows.append((g['png'], f'{g["d"]:.2f}', cls, f'{cf:.3f}', f'{x1:.0f}', f'{x2:.0f}',
+                             f'{lo:.0f}', f'{hi:.0f}', 'vehicle' if cls in VEHICLE else 'other'))
+        per_frame.append({'png': g['png'], 'd': g['d'], 'u': g['u'], 'w': g['w'], 'ms': dt,
+                          'veh': veh_hit_conf, 'any': any_hit, 'nfp': n_fp,
+                          'speed': res.speed})
+    ms = [f['ms'] for f in per_frame]
+    infer = [f['speed']['inference'] for f in per_frame]
+    print(f'inference timing over {len(per_frame)} frames (GPU): '
+          f'end-to-end predict() median {statistics.median(ms):.2f} ms, mean {statistics.mean(ms):.2f} ms, '
+          f'min {min(ms):.2f}, max {max(ms):.2f}  | ultralytics-reported inference only: '
+          f'median {statistics.median(infer):.2f} ms, mean {statistics.mean(infer):.2f} ms')
+    print(f'\n{"range bin":>12} {"frames":>7} {"veh hits":>9} {"hit rate":>9} {"med conf":>9} '
+          f'{"any-class hits":>15} {"FP/frame":>9}   class histogram of overlapping boxes')
+    for hi_m, lo_m in BINS:
+        sel = [f for f in per_frame if lo_m < f['d'] <= hi_m]
+        if not sel:
+            print(f'{f"{lo_m:.0f}-{hi_m:.0f} m":>12} {0:>7}   (no frames in this bin)')
+            continue
+        hits = [f for f in sel if f['veh'] is not None]
+        anyh = [f for f in sel if f['any']]
+        confs = [f['veh'] for f in hits]
+        hist = collections.Counter(c for f in sel for c, _, _, _ in f['any'])
+        fps = sum(f['nfp'] for f in sel) / len(sel)
+        med = f'{statistics.median(confs):.3f}' if confs else '-'
+        print(f'{f"{lo_m:.0f}-{hi_m:.0f} m":>12} {len(sel):>7} {len(hits):>9} '
+              f'{100.0*len(hits)/len(sel):>8.1f}% {med:>9} {len(anyh):>15} {fps:>9.2f}   '
+              f'{dict(hist.most_common())}')
+    tot_hits = sum(1 for f in per_frame if f['veh'] is not None)
+    tot_any = sum(1 for f in per_frame if f['any'])
+    tot_fp = sum(f['nfp'] for f in per_frame)
+    allhist = collections.Counter(c for f in per_frame for c, _, _, _ in f['any'])
+    print(f'\nTOTAL: {len(per_frame)} frames, vehicle-class hits {tot_hits} ({100.0*tot_hits/len(per_frame):.1f}%), '
+          f'any-class hits {tot_any} ({100.0*tot_any/len(per_frame):.1f}%), '
+          f'false positives {tot_fp} ({tot_fp/len(per_frame):.2f} per frame)')
+    print(f'class histogram of every box overlapping the expected SUV interval: {dict(allhist.most_common())}')
+    fphist = collections.Counter(r[2] for r in fp_rows)
+    print(f'class histogram of false positives: {dict(fphist.most_common())}')
+    if hit_rows:
+        print(f'\nfirst 15 overlapping boxes (png, d, class, conf, x1, x2, expected lo, hi, kind):')
+        for r in hit_rows[:15]:
+            print('   ', r)
+        print(f'last 10 overlapping boxes:')
+        for r in hit_rows[-10:]:
+            print('   ', r)
+    else:
+        print('\nNO box ever overlapped the expected SUV interval, at any range, at this imgsz.')
+    if fp_rows:
+        print(f'\nfirst 15 false positives (png, d, class, conf, x1, y1, x2, y2, expected lo, hi):')
+        for r in fp_rows[:15]:
+            print('   ', r)
+    with open(f'{out_prefix}_imgsz{imgsz}_frames.csv', 'w', newline='') as fh:
+        w = csv.writer(fh)
+        w.writerow(['png', 'range_m', 'u_px', 'width_px', 'predict_ms', 'inference_ms',
+                    'vehicle_hit_conf', 'n_overlapping_boxes', 'overlapping_classes', 'n_false_pos'])
+        for f in per_frame:
+            w.writerow([f['png'], f'{f["d"]:.3f}', f'{f["u"]:.1f}', f'{f["w"]:.1f}', f'{f["ms"]:.2f}',
+                        f'{f["speed"]["inference"]:.2f}',
+                        '' if f['veh'] is None else f'{f["veh"]:.3f}', len(f['any']),
+                        '|'.join(c for c, _, _, _ in f['any']), f['nfp']])
+    with open(f'{out_prefix}_imgsz{imgsz}_falsepos.csv', 'w', newline='') as fh:
+        w = csv.writer(fh)
+        w.writerow(['png', 'range_m', 'class', 'conf', 'x1', 'y1', 'x2', 'y2', 'expected_lo', 'expected_hi'])
+        w.writerows(fp_rows)
+    print(f'\nwrote {out_prefix}_imgsz{imgsz}_frames.csv and {out_prefix}_imgsz{imgsz}_falsepos.csv')
+
+$ ~/venvs/yolo_eval/bin/python scripts/eval_yolov8n_offline.py ~/thesis_data/yolo_offline/run1 ~/thesis_data/yolo_offline/yolov8n.pt ~/thesis_data/yolo_offline/eval 640 1280
+dataset   : /home/attiahimself/thesis_data/yolo_offline/run1
+weights   : /home/attiahimself/thesis_data/yolo_offline/yolov8n.pt
+device    : NVIDIA GeForce RTX 4060  torch 2.14.0+cu130  cuda_available True
+constants : fx 554.3827, cx 320.0, suv_width 0.217 m, camera world (-8.43, -0.8), conf 0.05, imgsz [640, 1280]
+
+frames in frames.csv: 8670
+usable frames: 947   (excluded: 7639 with odom x > 18.84 m, i.e. the SUV stopped against the west wall while its wheel odometry kept integrating; 84 with the SUV behind the camera plane)
+range covered: 15.97 m down to 1.60 m  (sim stamps 5.71 .. 37.49 s)
+first usable frame: 00000.png d 15.97 m u 264.2 px w 7.5 px | last: 00946.png d 1.60 m u -322229.9 px w 75.2 px
+
+====================================================================================================
+IMGSZ 640, conf 0.05
+====================================================================================================
+inference timing over 947 frames (GPU): end-to-end predict() median 8.36 ms, mean 8.50 ms, min 7.38, max 16.56  | ultralytics-reported inference only: median 4.54 ms, mean 4.59 ms
+
+   range bin  frames  veh hits  hit rate  med conf  any-class hits  FP/frame   class histogram of overlapping boxes
+     14-18 m     117         0      0.0%         -               0      0.00   {}
+     10-14 m     241         0      0.0%         -             157      0.00   {'traffic light': 158}
+      8-10 m     123         0      0.0%         -             122      0.12   {'traffic light': 224}
+       6-8 m     122         9      7.4%     0.104             111      0.00   {'traffic light': 106, 'truck': 9, 'cow': 4}
+       4-6 m     128       105     82.0%     0.238             125      0.00   {'truck': 105, 'traffic light': 65, 'car': 2}
+       2-4 m     146        60     41.1%     0.546              61      0.10   {'truck': 60, 'traffic light': 8, 'airplane': 4, 'person': 1}
+       0-2 m      70         0      0.0%         -               0      0.00   {}
+
+TOTAL: 947 frames, vehicle-class hits 174 (18.4%), any-class hits 576 (60.8%), false positives 30 (0.03 per frame)
+class histogram of every box overlapping the expected SUV interval: {'traffic light': 561, 'truck': 174, 'cow': 4, 'airplane': 4, 'car': 2, 'person': 1}
+class histogram of false positives: {'traffic light': 29, 'truck': 1}
+
+first 15 overlapping boxes (png, d, class, conf, x1, x2, expected lo, hi, kind):
+    ('00140.png', '13.61', 'traffic light', '0.053', '249', '259', '250', '259', 'other')
+    ('00144.png', '13.53', 'traffic light', '0.084', '248', '259', '250', '258', 'other')
+    ('00145.png', '13.51', 'traffic light', '0.084', '248', '259', '249', '258', 'other')
+    ('00146.png', '13.48', 'traffic light', '0.059', '248', '259', '249', '258', 'other')
+    ('00171.png', '13.07', 'traffic light', '0.051', '247', '257', '247', '256', 'other')
+    ('00192.png', '12.73', 'traffic light', '0.052', '245', '255', '245', '254', 'other')
+    ('00193.png', '12.71', 'traffic light', '0.073', '244', '255', '245', '254', 'other')
+    ('00194.png', '12.69', 'traffic light', '0.053', '244', '255', '245', '254', 'other')
+    ('00195.png', '12.68', 'traffic light', '0.066', '244', '255', '245', '254', 'other')
+    ('00196.png', '12.66', 'traffic light', '0.068', '244', '255', '245', '254', 'other')
+    ('00203.png', '12.55', 'traffic light', '0.077', '243', '254', '244', '254', 'other')
+    ('00204.png', '12.53', 'traffic light', '0.058', '243', '254', '244', '253', 'other')
+    ('00205.png', '12.51', 'traffic light', '0.088', '242', '254', '244', '253', 'other')
+    ('00206.png', '12.50', 'traffic light', '0.094', '242', '255', '244', '253', 'other')
+    ('00207.png', '12.48', 'traffic light', '0.089', '242', '254', '244', '253', 'other')
+last 10 overlapping boxes:
+    ('00787.png', '3.13', 'traffic light', '0.077', '0', '32', '-29', '10', 'other')
+    ('00787.png', '3.13', 'airplane', '0.071', '0', '32', '-29', '10', 'other')
+    ('00788.png', '3.12', 'truck', '0.155', '0', '30', '-31', '8', 'vehicle')
+    ('00788.png', '3.12', 'traffic light', '0.090', '0', '29', '-31', '8', 'other')
+    ('00789.png', '3.10', 'truck', '0.176', '0', '28', '-33', '6', 'vehicle')
+    ('00789.png', '3.10', 'traffic light', '0.073', '0', '28', '-33', '6', 'other')
+    ('00790.png', '3.09', 'traffic light', '0.126', '0', '26', '-35', '4', 'other')
+    ('00790.png', '3.09', 'airplane', '0.072', '0', '26', '-35', '4', 'other')
+    ('00791.png', '3.08', 'truck', '0.243', '0', '25', '-37', '2', 'vehicle')
+    ('00791.png', '3.08', 'airplane', '0.077', '0', '26', '-37', '2', 'other')
+
+first 15 false positives (png, d, class, conf, x1, y1, x2, y2, expected lo, hi):
+    ('00375.png', '9.71', 'traffic light', '0.064', '197', '231', '218', '247', '221', '234')
+    ('00376.png', '9.69', 'traffic light', '0.061', '197', '231', '218', '247', '221', '233')
+    ('00380.png', '9.62', 'traffic light', '0.052', '197', '231', '218', '247', '220', '233')
+    ('00381.png', '9.61', 'traffic light', '0.074', '197', '231', '218', '247', '220', '233')
+    ('00382.png', '9.59', 'traffic light', '0.088', '197', '231', '218', '247', '220', '232')
+    ('00383.png', '9.58', 'traffic light', '0.068', '197', '231', '218', '247', '220', '232')
+    ('00384.png', '9.56', 'traffic light', '0.109', '197', '231', '218', '247', '220', '232')
+    ('00385.png', '9.54', 'traffic light', '0.138', '197', '231', '219', '247', '219', '232')
+    ('00386.png', '9.53', 'traffic light', '0.121', '197', '231', '218', '247', '219', '232')
+    ('00387.png', '9.51', 'traffic light', '0.141', '197', '231', '218', '247', '219', '232')
+    ('00388.png', '9.49', 'traffic light', '0.172', '197', '231', '218', '247', '219', '232')
+    ('00389.png', '9.48', 'traffic light', '0.163', '197', '231', '218', '247', '219', '231')
+    ('00390.png', '9.46', 'traffic light', '0.152', '197', '231', '218', '247', '219', '231')
+    ('00391.png', '9.45', 'traffic light', '0.115', '197', '231', '218', '247', '218', '231')
+    ('00392.png', '9.43', 'traffic light', '0.134', '197', '231', '218', '247', '218', '231')
+
+wrote /home/attiahimself/thesis_data/yolo_offline/eval_imgsz640_frames.csv and /home/attiahimself/thesis_data/yolo_offline/eval_imgsz640_falsepos.csv
+
+====================================================================================================
+IMGSZ 1280, conf 0.05
+====================================================================================================
+inference timing over 947 frames (GPU): end-to-end predict() median 14.40 ms, mean 14.47 ms, min 13.57, max 16.68  | ultralytics-reported inference only: median 5.44 ms, mean 5.56 ms
+
+   range bin  frames  veh hits  hit rate  med conf  any-class hits  FP/frame   class histogram of overlapping boxes
+     14-18 m     117         0      0.0%         -             117      0.00   {'traffic light': 117}
+     10-14 m     241         0      0.0%         -             240      0.00   {'traffic light': 240}
+      8-10 m     123        10      8.1%     0.068             106      0.00   {'traffic light': 84, 'bench': 21, 'truck': 10, 'cow': 1, 'person': 1}
+       6-8 m     122        68     55.7%     0.157             111      0.01   {'bench': 102, 'truck': 70, 'traffic light': 7, 'cow': 3, 'person': 1}
+       4-6 m     128       121     94.5%     0.566             128      0.17   {'truck': 121, 'bench': 25, 'traffic light': 20, 'boat': 7, 'person': 4}
+       2-4 m     146        61     41.8%     0.780              61      0.12   {'truck': 65, 'airplane': 3, 'car': 1, 'person': 1}
+       0-2 m      70         0      0.0%         -               0      0.00   {}
+
+TOTAL: 947 frames, vehicle-class hits 260 (27.5%), any-class hits 763 (80.6%), false positives 41 (0.04 per frame)
+class histogram of every box overlapping the expected SUV interval: {'traffic light': 468, 'truck': 266, 'bench': 148, 'person': 7, 'boat': 7, 'cow': 4, 'airplane': 3, 'car': 1}
+class histogram of false positives: {'traffic light': 24, 'person': 9, 'truck': 5, 'boat': 2, 'car': 1}
+
+first 15 overlapping boxes (png, d, class, conf, x1, x2, expected lo, hi, kind):
+    ('00000.png', '15.97', 'traffic light', '0.334', '260', '268', '260', '268', 'other')
+    ('00001.png', '15.96', 'traffic light', '0.355', '260', '268', '260', '268', 'other')
+    ('00002.png', '15.94', 'traffic light', '0.267', '260', '268', '260', '268', 'other')
+    ('00003.png', '15.92', 'traffic light', '0.236', '260', '268', '260', '268', 'other')
+    ('00004.png', '15.91', 'traffic light', '0.351', '260', '268', '260', '268', 'other')
+    ('00005.png', '15.89', 'traffic light', '0.374', '260', '268', '260', '268', 'other')
+    ('00006.png', '15.87', 'traffic light', '0.327', '260', '268', '260', '268', 'other')
+    ('00007.png', '15.86', 'traffic light', '0.345', '260', '268', '260', '268', 'other')
+    ('00008.png', '15.84', 'traffic light', '0.341', '260', '268', '260', '268', 'other')
+    ('00009.png', '15.83', 'traffic light', '0.346', '260', '268', '260', '267', 'other')
+    ('00010.png', '15.81', 'traffic light', '0.256', '260', '268', '260', '267', 'other')
+    ('00011.png', '15.79', 'traffic light', '0.246', '260', '268', '260', '267', 'other')
+    ('00012.png', '15.78', 'traffic light', '0.157', '260', '267', '260', '267', 'other')
+    ('00013.png', '15.76', 'traffic light', '0.219', '259', '267', '260', '267', 'other')
+    ('00014.png', '15.74', 'traffic light', '0.201', '259', '267', '260', '267', 'other')
+last 10 overlapping boxes:
+    ('00785.png', '3.16', 'truck', '0.642', '0', '35', '-25', '14', 'vehicle')
+    ('00786.png', '3.15', 'truck', '0.412', '0', '33', '-27', '12', 'vehicle')
+    ('00786.png', '3.15', 'airplane', '0.349', '0', '33', '-27', '12', 'other')
+    ('00787.png', '3.13', 'airplane', '0.396', '0', '32', '-29', '10', 'other')
+    ('00787.png', '3.13', 'truck', '0.290', '0', '33', '-29', '10', 'vehicle')
+    ('00788.png', '3.12', 'truck', '0.601', '0', '30', '-31', '8', 'vehicle')
+    ('00789.png', '3.10', 'truck', '0.508', '0', '28', '-33', '6', 'vehicle')
+    ('00790.png', '3.09', 'truck', '0.530', '0', '26', '-35', '4', 'vehicle')
+    ('00791.png', '3.08', 'truck', '0.256', '0', '26', '-37', '2', 'vehicle')
+    ('00791.png', '3.08', 'airplane', '0.117', '0', '26', '-37', '2', 'other')
+
+first 15 false positives (png, d, class, conf, x1, y1, x2, y2, expected lo, hi):
+    ('00598.png', '6.07', 'person', '0.088', '145', '244', '149', '251', '159', '179')
+    ('00640.png', '5.41', 'traffic light', '0.066', '160', '244', '165', '254', '137', '159')
+    ('00651.png', '5.24', 'person', '0.058', '154', '243', '159', '254', '131', '154')
+    ('00657.png', '5.14', 'traffic light', '0.138', '151', '244', '156', '255', '127', '150')
+    ('00658.png', '5.13', 'traffic light', '0.137', '150', '243', '155', '255', '126', '150')
+    ('00664.png', '5.03', 'person', '0.064', '147', '243', '151', '255', '122', '146')
+    ('00678.png', '4.81', 'boat', '0.123', '88', '251', '93', '258', '112', '137')
+    ('00678.png', '4.81', 'traffic light', '0.070', '137', '244', '144', '256', '112', '137')
+    ('00680.png', '4.78', 'traffic light', '0.109', '137', '244', '143', '256', '111', '136')
+    ('00681.png', '4.77', 'traffic light', '0.113', '135', '245', '142', '256', '110', '135')
+    ('00694.png', '4.57', 'traffic light', '0.214', '126', '245', '134', '257', '99', '126')
+    ('00695.png', '4.55', 'traffic light', '0.150', '125', '245', '133', '257', '99', '125')
+    ('00697.png', '4.52', 'traffic light', '0.070', '124', '245', '131', '257', '97', '123')
+    ('00701.png', '4.46', 'boat', '0.056', '68', '245', '72', '253', '93', '120')
+    ('00711.png', '4.30', 'traffic light', '0.108', '113', '244', '121', '258', '84', '112')
+
+wrote /home/attiahimself/thesis_data/yolo_offline/eval_imgsz1280_frames.csv and /home/attiahimself/thesis_data/yolo_offline/eval_imgsz1280_falsepos.csv
+
+$ ls -la ~/thesis_data/yolo_offline/eval_*
+-rw-rw-r-- 1 attiahimself attiahimself  2298 Sep 23 13:43 /home/attiahimself/thesis_data/yolo_offline/eval_imgsz1280_falsepos.csv
+-rw-rw-r-- 1 attiahimself attiahimself 52653 Sep 23 13:43 /home/attiahimself/thesis_data/yolo_offline/eval_imgsz1280_frames.csv
+-rw-rw-r-- 1 attiahimself attiahimself  1797 Sep 23 13:43 /home/attiahimself/thesis_data/yolo_offline/eval_imgsz640_falsepos.csv
+-rw-rw-r-- 1 attiahimself attiahimself 51287 Sep 23 13:43 /home/attiahimself/thesis_data/yolo_offline/eval_imgsz640_frames.csv
+
+############ ITEM-BY-ITEM RESULT ############
+
+PART 1 -- EGO POSE AND ODOMETRY
+VERIFIED  /tf carries 14 distinct (parent, child) pairs, /tf_static carries 13. Rates measured over a
+          60 s window: roboworks -> roboworks/<6 wheel links> 980.33 Hz each (gz PosePublisher, link
+          poses); odom_combined -> base_link 49.02 Hz; slam_map -> odom_combined 20.00 Hz;
+          base_link -> <4 wheel/steering links> and the 2 steering-link -> wheel pairs 19.61 Hz each
+          (robot_state_publisher); /tf_static roboworks -> roboworks/<13 links> 0.98 Hz (the bridge
+          republishes them once a second).
+VERIFIED  There is NO world -> roboworks pair, and no pair named world at all. The equivalent true ego
+          pose is odom_combined -> base_link at 49.02 Hz, whose translation is (-9.0000, -0.8000,
+          0.0000) for the whole run -- exactly the world spawn pose, i.e. world coordinates.
+VERIFIED  There is no frame called "odom". The pair is odom_combined -> base_link. Its frame names come
+          from the gz OdometryPublisher system attached to the ego in the WORLD SDF (two_way_road_world
+          .sdf lines 204-208: <odom_frame>odom_combined</odom_frame>,
+          <robot_base_frame>base_link</robot_base_frame>). It reaches ROS through ros_gz_bridge, which
+          maps gz /model/roboworks/pose -> /tf: of the three /tf publishers on the graph,
+          robot_state_publisher accounts for the base_link -> wheel pairs and slam_toolbox for
+          slam_map -> odom_combined, so by elimination the bridge publishes it. Topic side:
+          /odom_combined measured 49.945 Hz.
+VERIFIED  Neither odometry source declares noise or slip: `grep -rn "noise|slip|Noise"` over the ego
+          model, the SUV model and the world SDF returns nothing (exit 1). The ego's AckermannSteering
+          block sets only geometry and limits (kingpin_width 0.262, steering_limit 0.4, wheel_base
+          0.262, wheel_separation 0.3187, wheel_radius 0.0625, odom_publish_frequency 1, min/max
+          velocity -2/2, min/max acceleration -0.1/0.1); the SUV's block is the same shape with
+          odom_publish_frequency 30 (measured 28.931 Hz).
+VERIFIED  CORRECTION to docs/thesis_baseline_2026-09-21.txt: that file called /odom_combined "the
+          AckermannSteering plugin's wheel odometry, published at odom_publish_frequency 1 Hz". Two
+          things are wrong. The ego also carries a gz OdometryPublisher (world SDF), and the measured
+          rate is 49.945 Hz, not 1 Hz. OdometryPublisher derives odometry from the model's pose in the
+          simulator, so for the ego it is effectively ground truth, which is why odom_combined ->
+          base_link reads exactly (-9.0, -0.8) with the ego parked.
+VERIFIED  The SUV has no OdometryPublisher: its /crossing_vehicle/odom is AckermannSteering wheel
+          odometry. This run demonstrates the consequence: after the SUV reaches the west wall it stops,
+          but its wheels keep turning and odom x kept integrating to 148.87 m inside a 20.1 m corridor.
+          Wheel odometry there is not a position measurement at all.
+VERIFIED  slam_toolbox: minimum_travel_distance = 0.1, minimum_travel_heading = 0.1 (queried live from
+          the running node, and identical in the committed slam_params.yaml). Odom is used as the
+          odom_frame = odom_combined with base_frame = base_link and map_frame = slam_map, mode =
+          mapping, minimum_time_interval 0.2, transform_timeout 0.3, scan_topic /scan, use_sim_time
+          true. slam_toolbox publishes only slam_map -> odom_combined (20.00 Hz); it does not publish
+          the ego pose itself, which stays with the odometry chain.
+VERIFIED  The "queue is full" warnings: ZERO in this run. The two asked about are from the baseline run
+          of 2026-09-21, at sim time 16.982 s and 26.400 s, wall 1790026995.173 and 1790027004.998,
+          i.e. 9.825 s apart in wall time and 9.418 s in sim time.
+NOT VERIFIED  Their exact "time since launch": that run did not log its own launch epoch. Derived from
+          today's launch-to-supervisor offset (0.871 s), they land ~21.25 s and ~31.07 s after launch.
+          That is an estimate, not a measurement.
+VERIFIED  The SLAM pose does NOT move while the ego is parked. slam_map -> base_link sampled at 1 Hz
+          for 58 consecutive samples across the whole SUV pass (sim 6.300 s to 64.120 s):
+          first x -9.0000 y -0.8000 yaw -0.0000, last x -9.0000 y -0.8000 yaw -0.0000, displacement
+          0.0000 m, yaw change 0.0000 rad, and the range over all samples is 0.0000 m in x and y.
+VERIFIED  /crossing_vehicle/odom: 28.931 Hz, header.frame_id "crossing_vehicle/odom",
+          child_frame_id "crossing_vehicle/base_link".
+
+PART 2 -- OFFLINE YOLOv8n TEST
+VERIFIED  Recording: one pass, ego parked, filter off. 8670 frames written to
+          ~/thesis_data/yolo_offline/run1 (72 MB, outside both repos), with frames.csv, odom_samples.csv
+          and ego_tf_check.txt. 8669 odom samples; every saved frame's SUV pose is interpolated between
+          two odom samples that bracket the image stamp (the CSV carries both stamps and the fraction).
+VERIFIED  Ego pose check: the constant spawn pose (-9.0, -0.8, 0.0625) used for the ground truth equals
+          the live TF odom_combined -> base_link translation (-9.0000, -0.8000, 0.0000) for the whole
+          run, so the constant-ego assumption is confirmed against TF, not assumed.
+VERIFIED  947 of 8670 frames are usable: 7639 excluded because the SUV was stopped against the west
+          wall while its wheel odometry kept integrating (odom x > 18.84 m), 84 because the SUV was
+          behind the camera plane. Usable range 15.97 m down to 1.60 m, sim 5.71 s to 37.49 s.
+NOT VERIFIED  The 18-14 m bin over its full width. The recorder started 8 s after launch, so the pass
+          is only covered from 15.97 m; nothing exists between 17.43 and 15.97 m. The bin's 117 frames
+          are all 15.97-14.00 m.
+VERIFIED  Venv: ~/venvs/yolo_eval, include-system-site-packages = false, sys.path contains no ROS or
+          system dist-packages. `python3 -m venv` failed on this machine (ensurepip missing, exact
+          error quoted in PART 2b); no sudo was used -- the venv was created --without-pip and pip was
+          bootstrapped with get-pip.py. Installed: torch 2.14.0+cu130 (CUDA build 13.0), torchvision
+          0.29.0+cu130, ultralytics 8.4.160, opencv-python 5.0.0.93, numpy 2.2.6.
+          torch.cuda.is_available() = True, device "NVIDIA GeForce RTX 4060", capability (8, 9), and a
+          1000x1000 matmul on the GPU succeeded.
+VERIFIED  The system python is untouched: numpy still 1.21.5, cv2 still 4.5.4, cv_bridge still imports
+          from /opt/ros/humble with ROS sourced, and `import torch` still fails there.
+VERIFIED  yolov8n.pt fetched to ~/thesis_data/yolo_offline/yolov8n.pt, 6,549,796 bytes,
+          sha256 f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36.
+VERIFIED  Ground truth per frame uses the verified sign convention: camera world (-8.43, -0.8) from
+          ego spawn + (0.57, 0, 0.07); SUV world_x = 9 - odom_x, world_y = 0.8 - odom_y; range
+          d = hypot(x_cam, y_cam); theta = atan2(y_cam, x_cam); u = cx - fx*tan(theta) with
+          fx = 554.3827, cx = 320; width_px = fx*0.217/d.
+VERIFIED  Results, conf 0.05, hit = horizontal overlap with [u +- width_px/2]:
+            bin        frames   imgsz 640 veh-hit / med conf      imgsz 1280 veh-hit / med conf
+            14-18 m      117      0.0%        -                     0.0%        -
+            10-14 m      241      0.0%        -                     0.0%        -
+             8-10 m      123      0.0%        -                     8.1%      0.068
+              6-8 m      122      7.4%      0.104                  55.7%      0.157
+              4-6 m      128     82.0%      0.238                  94.5%      0.566
+              2-4 m      146     41.1%      0.546                  41.8%      0.780
+              0-2 m       70      0.0%        -                     0.0%        -
+            TOTAL        947     18.4%                             27.5%
+VERIFIED  What the toy SUV gets called: at long range it is found but misclassified. Any-class overlap
+          is 60.8% of frames at 640 and 80.6% at 1280, and the class histogram of overlapping boxes is
+          {traffic light 561, truck 174, cow 4, airplane 4, car 2, person 1} at 640 and
+          {traffic light 468, truck 266, bench 148, person 7, boat 7, cow 4, airplane 3, car 1} at 1280.
+          At 1280 the box is on the SUV from the very first usable frame (15.97 m, "traffic light",
+          conf 0.334) -- the object is seen, the label is wrong. "truck" is the only vehicle label that
+          matters; "car" appears 2 and 1 times.
+VERIFIED  False positives are rare: 30 boxes over 947 frames (0.03 per frame) at 640, 41 (0.04 per
+          frame) at 1280; their classes are {traffic light 29, truck 1} and
+          {traffic light 24, person 9, truck 5, boat 2, car 1}. Per-bin FP/frame never exceeds 0.17.
+VERIFIED  Inference time on the RTX 4060, per frame, measured with torch.cuda.synchronize around the
+          call: imgsz 640 end-to-end predict() median 8.36 ms (mean 8.50, min 7.38, max 16.56), of
+          which ultralytics attributes median 4.54 ms to inference; imgsz 1280 end-to-end median
+          14.40 ms (mean 14.47, min 13.57, max 16.68), inference median 5.44 ms. Both are inside the
+          camera's 33 ms frame period.
+NOT VERIFIED  The 0-2 m bin's 0.0%. It is an artifact of the requested formula, not a measurement:
+          u = cx - fx*tan(theta) diverges as the SUV goes abeam (the last usable frame has
+          u = -322,230 px), and the SUV is outside the 60 deg field of view below ~2.4 m anyway, which
+          the 2026-09-16 work already established. The 2-4 m bin is weakened for the same reason: its
+          expected interval runs off the left edge of the image, so "overlap" there only means the box
+          touches column 0.
+NOT VERIFIED  Anything about YOLOv8n's behaviour with a moving ego, a different vehicle mesh, other
+          lighting, or a fine-tuned model. One pass, one scenario, stock COCO weights.
