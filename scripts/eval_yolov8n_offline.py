@@ -33,7 +33,7 @@ Flat script, no function definitions.
 Usage: eval_yolov8n_offline.py <dataset_dir> <weights.pt> <out_csv_prefix> [imgsz ...]
        eval_yolov8n_offline.py <dataset_dir> <weights.pt> <out_csv_prefix> --masking <imgsz> <conf>
 """
-import sys, os, csv, math, time, statistics, collections
+import sys, os, csv, json, math, time, statistics, collections
 import numpy as np
 import torch
 from ultralytics import YOLO
@@ -52,7 +52,7 @@ else:
 CAM_OFF_X, CAM_OFF_Y, DEPTH_TOL = 0.57, 0.0, 0.8
 GT_DX, GT_DY = 0.6, 0.25       # odometry box rule for "this scan return is the SUV"
 
-FX = 554.3827
+FX = 554.3827   # fallback only: the 60 deg value, used when a dataset predates camera_info.json
 CX = 320.0
 SUV_WIDTH = 0.217          # measured from the mesh: 0.2170 m across
 EGO = (-9.0, -0.8, 0.0625)  # world spawn pose, ego_move:=false
@@ -65,7 +65,17 @@ WALL_STOP_ODOM = 18.84      # odom x beyond which the SUV is against the west wa
 VEHICLE = ('car', 'truck', 'bus', 'motorcycle')
 BINS = ((18.0, 14.0), (14.0, 10.0), (10.0, 8.0), (8.0, 6.0), (6.0, 4.0), (4.0, 2.0), (2.0, 0.0))
 
+cam_info_path = os.path.join(data_dir, 'camera_info.json')
+if os.path.exists(cam_info_path):
+    _ci = json.load(open(cam_info_path))
+    FX, CX = float(_ci['fx']), float(_ci['cx'])
+    CAM_SOURCE = (f'live /camera_info recorded with the dataset: fx {FX}, cx {CX}, '
+                  f'{_ci["width"]}x{_ci["height"]}, distortion {_ci["distortion_model"]} {_ci["d"]}')
+else:
+    CAM_SOURCE = (f'NO camera_info.json in this dataset; falling back to the hardcoded 60 deg values '
+                  f'fx {FX}, cx {CX}')
 print(f'dataset   : {data_dir}')
+print(f'intrinsics: {CAM_SOURCE}')
 print(f'weights   : {weights}')
 print(f'device    : {torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"}  '
       f'torch {torch.__version__}  cuda_available {torch.cuda.is_available()}')
