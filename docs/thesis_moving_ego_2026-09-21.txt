@@ -1,0 +1,1168 @@
+MOVING-EGO CHECK: STOP-BEFORE-WALL, RECORDING, AND PER-FRAME YOLO MASKING
+=========================================================================
+Goal: confirm that YOLOv8n detection plus the LiDAR masking geometry still work when the EGO moves,
+not just the SUV. Detection and masking are per-frame only; no tracking was added. This step does not
+measure SLAM drift.
+
+Runs made for this file (all: RViz off, cross_modal_scan_filter NOT running, both vehicles driving):
+  run A  stop verification, first attempt   -> exposed a bug in the ego stop, see PART 0
+  run B  stop verification, after the fix   -> PART 0 evidence
+  run C  recording attempt                  -> WASTED: the recorder crashed at startup (NameError),
+                                               nothing was recorded, nothing was analysed from it
+  run D  recording pass                     -> PART 1 and PART 2 data
+Nothing was pushed. Every block is headed by the exact command that produced it.
+
+############ PART 0: STOP BEFORE THE WALL, BOTH VEHICLES ############
+
+--- 0a. both drivers before the change: constant speed, no stop condition ---
+
+$ git -C src/robotverseny_gazebo24 show 87c073f:robotverseny_bringup/src/ego_vehicle_driver.py
+#!/usr/bin/env python3
+import rclpy
+from rclpy.node import Node
+from geometry_msgs.msg import Twist
+
+
+class EgoVehicleDriver(Node):
+    def __init__(self):
+        super().__init__('ego_vehicle_driver')
+        self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
+        self.timer = self.create_timer(0.05, self.tick)
+        self.get_logger().info('Ego vehicle driver started.')
+
+    def tick(self):
+        msg = Twist()
+        msg.linear.x = 0.5
+        self.cmd_pub.publish(msg)
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = EgoVehicleDriver()
+    rclpy.spin(node)
+    node.destroy_node()
+    rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
+
+$ git -C src/robotverseny_gazebo24 show 87c073f:robotverseny_bringup/src/crossing_vehicle_driver.py | sed -n "14,20p"
+
+    def tick(self):
+        msg = Twist()
+        msg.linear.x = 0.5
+        self.cmd_pub.publish(msg)
+
+
+
+Both published a constant linear.x = 0.5 m/s forever, so both drove into their walls. The SUV's
+wheel odometry then integrated to 148.87 m inside a 20.1 m corridor in the 2026-09-21 recording.
+
+--- 0b. the geometry the stop distances come from ---
+
+$ grep -n -A3 "name=\"west_wall\"\|name=\"east_wall\"" robotverseny_gazebo/worlds/two_way_road_world.sdf
+94:    <model name="west_wall">
+95-      <static>true</static>
+96-      <pose>-10.05 0 0.2 0 0 0</pose>
+97-      <link name="link">
+98-        <collision name="col"><geometry><box><size>0.1 3.5 0.4</size></box></geometry></collision>
+--
+107:    <model name="east_wall">
+108-      <static>true</static>
+109-      <pose>10.05 0 0.2 0 0 0</pose>
+110-      <link name="link">
+111-        <collision name="col"><geometry><box><size>0.1 3.5 0.4</size></box></geometry></collision>
+
+$ grep -n -A6 "collision_chassis" robotverseny_description/models/roboworks/model.sdf
+35:        <collision name='collision_chassis'>
+36-          <pose>0.17635 0 0 0 0 0</pose>
+37-          <geometry>
+38-            <box>
+39-              <size>0.3865 0.238 0.07</size>
+40-            </box>
+41-          </geometry>
+
+$ grep -n "min_acceleration\|max_acceleration\|wheel_radius" robotverseny_description/models/roboworks/model.sdf robotverseny_description/models/crossing_vehicle/model.sdf
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/crossing_vehicle/model.sdf:198:      <wheel_radius>0.0625</wheel_radius>
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/crossing_vehicle/model.sdf:203:      <min_acceleration>-0.1</min_acceleration>
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/crossing_vehicle/model.sdf:204:      <max_acceleration>0.1</max_acceleration>
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf:696:        <wheel_radius>0.0625</wheel_radius>
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf:701:        <min_acceleration>-0.1</min_acceleration>
+/home/attiahimself/ros2_ws/src/robotverseny_gazebo24/robotverseny_description/models/roboworks/model.sdf:702:        <max_acceleration>0.1</max_acceleration>
+
+CHOSEN STOP DISTANCES, and why (these are the numbers to sanity-check):
+
+  wall inner faces      : the wall models sit at x = +-10.05 and are 0.1 m thick in x, so the faces
+                          the vehicles can hit are at x = +-10.0
+  vehicle front overhang: the chassis collision box is 0.3865 m long, centred 0.17635 m ahead of
+                          base_link, so it ends at +0.3745 m; the front wheels sit at 0.3187 m with
+                          radius 0.0625 m, so they end at +0.3812 m. 0.3812 m is the value used.
+  braking               : AckermannSteering limits acceleration to +-0.1 m/s^2 on BOTH vehicles, so
+                          coasting down from 0.5 m/s takes 5 s and up to v^2/2a = 0.25/0.2 = 1.25 m.
+  margin chosen         : command zero when the FRONT FACE is 2.0 m from the wall face. That is the
+                          1.25 m of unavoidable coast plus 0.75 m of slack.
+
+  EGO : stop_x        = 10.0 - 0.3812 - 2.0 = 7.6188  ->  7.62 m   (world x, from /odom_combined)
+  SUV : stop_odom_x   = 9.0 + 10.0 - 0.3812 - 2.0 = 16.6188 -> 16.62 m  (distance travelled, since
+        /crossing_vehicle/odom x is travel distance and world x = 9 - odom x, i.e. world x = -7.62)
+
+Both are fixed-geometry bookkeeping against known wall positions. Neither vehicle gained a collision
+sensor, a range check or any perception of the other vehicle.
+
+--- 0c. run A: the first attempt, and the bug it exposed ---
+
+$ grep "stop point reached" <run A sim.log>   (first attempt, ego driver without a frame_id filter)
+[ego_vehicle_driver-8] Ego stop point reached at x = 7.936 m (stop_x 7.62); commanding 0.
+[crossing_vehicle_driver-7] Crossing vehicle stop point reached at odom x = 16.627 m (world x = -7.627 m); commanding 0.
+
+The ego stopped at world x = 0.2115 m, nowhere near 7.62. Cause, from the odometry trace of that
+run: /odom_combined carries TWO interleaved odometries, and the first version of the stop read
+whichever arrived. The census below is from run B, where the logger also recorded the frame ids.
+
+--- 0d. run B: the frame-id census and both stopping traces ---
+
+$ python3 <trace analysis over run B odom_both.csv>
+frame_id census on each topic (this is the interleaving the ego driver now filters):
+  /odom_combined           frame_id odom_combined        child base_link                  messages 3379
+  /crossing_vehicle/odom   frame_id crossing_vehicle/odom child crossing_vehicle/base_link messages 1987
+  /odom_combined           frame_id roboworks/odom       child roboworks/base_link        messages 67
+
+=== EGO, frame_id odom_combined (world pose): 3379 samples, sim 0.02 .. 67.58 s
+   sim_t     raw_x   world_x       vx
+    0.02   -9.0000   -9.0000   0.0000
+    3.38   -8.5674   -8.5674   0.2937
+    6.74   -7.0992   -7.0992   0.5000
+   10.10   -5.4192   -5.4192   0.5000
+   13.46   -3.7393   -3.7393   0.5000
+   16.82   -2.0593   -2.0593   0.5000
+   20.18   -0.3792   -0.3792   0.5000
+   23.54    1.3008    1.3008   0.5000
+   26.90    2.9808    2.9808   0.5000
+   30.26    4.6608    4.6608   0.5000
+   33.62    6.3407    6.3407   0.5000
+   36.98    7.9890    7.9890   0.4209
+   40.34    8.8369    8.8369   0.0848
+   43.70    8.8725    8.8725   0.0000
+   47.06    8.8725    8.8725   0.0000
+   50.42    8.8725    8.8725   0.0000
+   53.78    8.8725    8.8725   0.0000
+   57.14    8.8725    8.8725   0.0000
+   60.50    8.8725    8.8725   0.0000
+   63.86    8.8725    8.8725   0.0000
+   67.22    8.8725    8.8725   0.0000
+   67.58    8.8725    8.8725   0.0000   <- last sample
+  peak |vx| 0.5000 m/s
+  last 20% of samples (675, sim 54.1..67.6 s): world x 8.8725 .. 8.8725, spread 0.000000 m, |vx| max 0.000000 m/s  -> flat, no oscillation
+
+=== SUV, /crossing_vehicle/odom (travel distance): 1987 samples, sim 0.03 .. 67.56 s
+   sim_t     raw_x   world_x       vx
+    0.03    0.0000    9.0000   0.0000
+    3.40    0.4403    8.5597   0.2967
+    6.77    1.9167    7.0832   0.5000
+   10.13    3.5997    5.4002   0.5000
+   13.50    5.2828    3.7172   0.5000
+   16.86    6.9657    2.0343   0.5000
+   20.23    8.6487    0.3513   0.5000
+   23.60   10.3317   -1.3317   0.5000
+   26.96   12.0147   -3.0147   0.5000
+   30.33   13.6977   -4.6977   0.5000
+   33.69   15.3808   -6.3808   0.5000
+   37.06   17.0249   -8.0249   0.4119
+   40.43   17.8447   -8.8447   0.0753
+   43.79   17.8730   -8.8730   0.0000
+   47.16   17.8730   -8.8730   0.0000
+   50.52   17.8730   -8.8730   0.0000
+   53.89   17.8730   -8.8730   0.0000
+   57.26   17.8730   -8.8730   0.0000
+   60.62   17.8730   -8.8730   0.0000
+   63.99   17.8730   -8.8730   0.0000
+   67.35   17.8730   -8.8730   0.0000
+   67.56   17.8730   -8.8730   0.0000   <- last sample
+  peak |vx| 0.5000 m/s
+  last 20% of samples (397, sim 54.1..67.6 s): world x -8.8730 .. -8.8730, spread 0.000000 m, |vx| max 0.000000 m/s  -> flat, no oscillation
+
+Ackermann stream on the same topic (frame_id roboworks/odom): 67 samples, x 0.0158 .. 17.8725 (distance travelled, not a pose)
+
+=== clearance vs the wall inner faces (|x| = 10.0); front overhang 0.3812 m ===
+  EGO: peak base_link x 8.8725 m, front face 9.2537 m, east wall face 10.0 m  => CLEARANCE 0.7463 m
+  SUV: peak base_link x -8.8730 m, front face -9.2542 m, west wall face -10.0 m  => CLEARANCE 0.7458 m
+  EGO coast after the command dropped: from x 7.6703 to 8.8725 = 1.2022 m
+  SUV coast after the command dropped: 1.2007 m  (predicted <= 1.25 m at 0.1 m/s^2)
+
+--- 0e. the committed driver changes ---
+
+$ git -C src/robotverseny_gazebo24 show --stat --oneline 80de520 6afaaec | cat
+80de520 fix: stop the ego before the east wall, from fixed geometry
+ robotverseny_bringup/src/ego_vehicle_driver.py | 39 ++++++++++++++++++++++++--
+ 1 file changed, 37 insertions(+), 2 deletions(-)
+6afaaec fix: stop the oncoming vehicle before the west wall, from fixed geometry
+ .../src/crossing_vehicle_driver.py                 | 38 +++++++++++++++++++---
+ 1 file changed, 34 insertions(+), 4 deletions(-)
+
+$ git -C src/robotverseny_gazebo24 diff 87c073f..6afaaec -- robotverseny_bringup/src/
+diff --git a/robotverseny_bringup/src/crossing_vehicle_driver.py b/robotverseny_bringup/src/crossing_vehicle_driver.py
+index d225456..3c931fb 100644
+--- a/robotverseny_bringup/src/crossing_vehicle_driver.py
++++ b/robotverseny_bringup/src/crossing_vehicle_driver.py
+@@ -2,19 +2,49 @@
+ import rclpy
+ from rclpy.node import Node
+ from geometry_msgs.msg import Twist
++from nav_msgs.msg import Odometry
+ 
+ 
+ class CrossingVehicleDriver(Node):
++    """Drives the oncoming vehicle down the opposite lane and stops it before the west wall.
++
++    Like the ego's stop, this is fixed-geometry bookkeeping, not obstacle detection.
++    /crossing_vehicle/odom is the vehicle's OWN odometry frame, so its x is distance travelled, not
++    a world coordinate: the vehicle spawns at world x = 9 with yaw = pi, so world_x = 9 - odom_x.
++    The west wall stands at x = -10.05 with 0.1 m thickness (inner face x = -10.0) and the chassis
++    collision box plus front wheels reach 0.3812 m ahead of base_link, so commanding zero at
++    stop_odom_x = 16.62 m (world x = -7.62) leaves the front face 2.0 m from the wall at the moment
++    the command drops. Deceleration is limited to 0.1 m/s^2 by the AckermannSteering plugin, so
++    coasting from 0.5 m/s costs up to 1.25 m and roughly 0.75 m of clearance should remain.
++
++    Stopping also keeps the odometry usable: when this vehicle drove into the wall its wheels kept
++    turning, and the wheel odometry integrated past 148 m inside a 20.1 m corridor.
++    """
++
+     def __init__(self):
+         super().__init__('crossing_vehicle_driver')
+-        self.cmd_pub = self.create_publisher(
+-            Twist, '/crossing_vehicle/cmd_vel', 10)
++        self.speed = self.declare_parameter('speed', 0.5).value
++        self.stop_odom_x = self.declare_parameter('stop_odom_x', 16.62).value
++        self.cmd_pub = self.create_publisher(Twist, '/crossing_vehicle/cmd_vel', 10)
++        self.create_subscription(Odometry, '/crossing_vehicle/odom', self.odom_cb, 10)
+         self.timer = self.create_timer(0.05, self.tick)
+-        self.get_logger().info('Crossing vehicle driver started.')
++        self.travelled = None
++        self.stopped = False
++        self.get_logger().info(
++            f'Crossing vehicle driver started: {self.speed} m/s until odom x >= {self.stop_odom_x} m '
++            f'(world x = {9.0 - self.stop_odom_x:.2f} m).')
++
++    def odom_cb(self, msg):
++        self.travelled = msg.pose.pose.position.x
++        if not self.stopped and self.travelled >= self.stop_odom_x:
++            self.stopped = True
++            self.get_logger().info(
++                f'Crossing vehicle stop point reached at odom x = {self.travelled:.3f} m '
++                f'(world x = {9.0 - self.travelled:.3f} m); commanding 0.')
+ 
+     def tick(self):
+         msg = Twist()
+-        msg.linear.x = 0.5
++        msg.linear.x = 0.0 if self.stopped else self.speed
+         self.cmd_pub.publish(msg)
+ 
+ 
+diff --git a/robotverseny_bringup/src/ego_vehicle_driver.py b/robotverseny_bringup/src/ego_vehicle_driver.py
+index 5989148..33873e2 100644
+--- a/robotverseny_bringup/src/ego_vehicle_driver.py
++++ b/robotverseny_bringup/src/ego_vehicle_driver.py
+@@ -2,18 +2,53 @@
+ import rclpy
+ from rclpy.node import Node
+ from geometry_msgs.msg import Twist
++from nav_msgs.msg import Odometry
+ 
+ 
+ class EgoVehicleDriver(Node):
++    """Drives the ego straight ahead at a constant speed and stops it before the east wall.
++
++    /odom_combined carries TWO interleaved odometries, because two Gazebo systems publish to the
++    same gz topic: the OdometryPublisher declared on the ego in the world SDF (frame_id
++    "odom_combined", world coordinates, x starts at -9.0) and the AckermannSteering plugin's own
++    odometry (frame_id "roboworks/odom", distance travelled, x starts at 0). Only the first is a
++    world pose, so this node ignores every message whose frame_id is not odom_frame.
++
++    The stop is pure fixed-geometry bookkeeping, not obstacle detection: the corridor's east wall
++    stands at x = 10.05 with 0.1 m thickness, so its inner face is at x = 10.0, and the ego's
++    chassis collision box (0.3865 m long, centred 0.17635 m ahead of base_link) plus the front
++    wheels reach 0.3812 m ahead of base_link. Commanding zero at stop_x = 7.62 m leaves the ego's
++    front face 2.0 m from the wall face at the moment the command drops; the AckermannSteering
++    plugin limits deceleration to 0.1 m/s^2, so coasting from 0.5 m/s costs up to 1.25 m and
++    roughly 0.75 m of clearance should remain.
++    """
++
+     def __init__(self):
+         super().__init__('ego_vehicle_driver')
++        self.speed = self.declare_parameter('speed', 0.5).value
++        self.stop_x = self.declare_parameter('stop_x', 7.62).value
++        self.odom_frame = self.declare_parameter('odom_frame', 'odom_combined').value
+         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel', 10)
++        self.create_subscription(Odometry, '/odom_combined', self.odom_cb, 10)
+         self.timer = self.create_timer(0.05, self.tick)
+-        self.get_logger().info('Ego vehicle driver started.')
++        self.x = None
++        self.stopped = False
++        self.get_logger().info(
++            f'Ego vehicle driver started: {self.speed} m/s until world x >= {self.stop_x} m '
++            f'(frame_id {self.odom_frame} only).')
++
++    def odom_cb(self, msg):
++        if msg.header.frame_id != self.odom_frame:
++            return  # the AckermannSteering odometry on the same topic: travelled distance, not a pose
++        self.x = msg.pose.pose.position.x
++        if not self.stopped and self.x >= self.stop_x:
++            self.stopped = True
++            self.get_logger().info(
++                f'Ego stop point reached at x = {self.x:.3f} m (stop_x {self.stop_x}); commanding 0.')
+ 
+     def tick(self):
+         msg = Twist()
+-        msg.linear.x = 0.5
++        msg.linear.x = 0.0 if self.stopped else self.speed
+         self.cmd_pub.publish(msg)
+ 
+ 
+
+############ PART 1: RECORDER CHANGES AND THE MOVING PASS ############
+
+--- 1a. what changed in scripts/record_yolo_dataset.py (commit 3fdaef2) ---
+
+$ git -C ~/ros2_ws diff 9cb5ea5..3fdaef2 -- scripts/record_yolo_dataset.py
+diff --git a/scripts/record_yolo_dataset.py b/scripts/record_yolo_dataset.py
+index 2009249..5d07e76 100644
+--- a/scripts/record_yolo_dataset.py
++++ b/scripts/record_yolo_dataset.py
+@@ -1,19 +1,27 @@
+ #!/usr/bin/env python3
+-"""Record one full SUV pass for the offline YOLOv8n detectability test.
++"""Record one full pass for the offline YOLOv8n / masking tests.
+ 
+-Run with the SYSTEM python3 (ROS 2 Humble rclpy, OpenCV 4.5.4). Ego parked, 60 deg camera,
+-cross_modal_scan_filter NOT running: this records the raw camera stream only.
++Run with the SYSTEM python3 (ROS 2 Humble rclpy, OpenCV 4.5.4). 60 deg camera,
++cross_modal_scan_filter NOT running: this records the raw camera stream and the raw /scan.
++Works with the ego parked or moving; the ego pose is logged per frame either way.
+ 
+ Writes, outside both git repos:
+   <out_dir>/frames/<index>.png   every /image_raw frame, as received, BGR
+-  <out_dir>/frames.csv           index, png, image sim stamp, SUV x/y/yaw linearly interpolated
+-                                 from /crossing_vehicle/odom at that exact stamp
+-  <out_dir>/ego_tf_check.txt     the /tf and /tf_static transforms that carry the ego pose, so the
+-                                 constant spawn pose used as the ego pose can be checked against TF
+-  <out_dir>/odom_samples.csv     every raw /crossing_vehicle/odom sample (stamp, x, y, yaw)
++  <out_dir>/frames.csv           index, png, image sim stamp, the SUV pose and the EGO pose both
++                                 linearly interpolated to that exact stamp, and the nearest /scan
++                                 (its index into scans.npz, its stamp and the image-to-scan gap)
++  <out_dir>/scans.npz            ranges of every recorded /scan (float32, one row per scan), plus
++                                 their stamps and the scan geometry
++  <out_dir>/ego_tf_check.txt     the /tf and /tf_static transforms seen while recording
++  <out_dir>/odom_samples.csv     every raw odometry sample of both vehicles (source, stamp, x, y, yaw)
++
++The ego pose comes from /odom_combined filtered to frame_id == "odom_combined": that topic carries
++two interleaved odometries, the world pose from the world SDF's OdometryPublisher (50 Hz in sim
++time) and the AckermannSteering plugin's travelled distance under frame_id "roboworks/odom" (1 Hz).
++The SUV pose comes from /crossing_vehicle/odom, whose x is likewise distance travelled.
+ 
+ Flat script, no function definitions: subscriptions use lambdas that only append to lists, and all
+-work happens in the loop below.  Usage: record_yolo_dataset.py <out_dir> [stop_suv_x]
++work happens in the loop below.  Usage: record_yolo_dataset.py <out_dir> [idle_stop_s]
+ """
+ import sys, os, csv, math, time
+ import numpy as np
+@@ -23,30 +31,41 @@ from rclpy.node import Node
+ from rclpy.qos import qos_profile_sensor_data
+ from sensor_msgs.msg import Image
+ from nav_msgs.msg import Odometry
++from sensor_msgs.msg import LaserScan
+ from tf2_msgs.msg import TFMessage
+ 
+ out_dir = sys.argv[1]
+-stop_suv_x = float(sys.argv[2]) if len(sys.argv) > 2 else -10.5
++idle_stop_s = float(sys.argv[2]) if len(sys.argv) > 2 else 6.0
++EGO_FRAME = 'odom_combined'
+ os.makedirs(os.path.join(out_dir, 'frames'), exist_ok=True)
+ 
+ rclpy.init()
+ node = Node('yolo_dataset_recorder')
+ images = []
+ odoms = []
++ego_odoms = []
++scans = []
+ tfs = []
+ node.create_subscription(Image, '/image_raw', lambda m: images.append(m), qos_profile_sensor_data)
+ node.create_subscription(Odometry, '/crossing_vehicle/odom', lambda m: odoms.append(m), qos_profile_sensor_data)
++node.create_subscription(Odometry, '/odom_combined', lambda m: ego_odoms.append(m), qos_profile_sensor_data)
++node.create_subscription(LaserScan, '/scan', lambda m: scans.append(m), qos_profile_sensor_data)
+ node.create_subscription(TFMessage, '/tf', lambda m: tfs.append(('tf', m)), 10)
+ node.create_subscription(TFMessage, '/tf_static', lambda m: tfs.append(('tf_static', m)), 10)
+ 
+ rows = []          # one per saved frame
+-odom_rows = []     # every odom sample, in arrival order
++odom_rows = []     # every SUV odom sample, in arrival order
++ego_rows = []      # every ego world-pose sample, in arrival order
++scan_rows = []     # (stamp, ranges) for every /scan, in arrival order
++scan_meta = {}     # geometry of the first scan, checked against every later one
++scan_geom_changed = 0
+ tf_seen = {}       # (topic, parent, child) -> (count, last translation)
+ saved = 0
+ skipped_no_odom = 0
+ t_start = time.time()
+ last_suv_x = None
+-print(f'recorder: writing to {out_dir}, stopping when SUV odom x <= {stop_suv_x}', flush=True)
++print(f'recorder: writing to {out_dir}, stopping once both vehicles have been still for '
++      f'{idle_stop_s} s of sim time', flush=True)
+ 
+ while rclpy.ok():
+     rclpy.spin_once(node, timeout_sec=0.05)
+@@ -59,6 +78,28 @@ while rclpy.ok():
+         odom_rows.append((t, m.pose.pose.position.x, m.pose.pose.position.y, yaw))
+         last_suv_x = m.pose.pose.position.x
+ 
++    while ego_odoms:
++        m = ego_odoms.pop(0)
++        if m.header.frame_id != EGO_FRAME:
++            continue  # AckermannSteering's travelled distance shares this topic; not a world pose
++        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
++        q = m.pose.pose.orientation
++        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
++        ego_rows.append((t, m.pose.pose.position.x, m.pose.pose.position.y, yaw))
++
++    while scans:
++        m = scans.pop(0)
++        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
++        if not scan_meta:
++            scan_meta.update({'angle_min': m.angle_min, 'angle_max': m.angle_max,
++                              'angle_increment': m.angle_increment, 'range_min': m.range_min,
++                              'range_max': m.range_max, 'scan_time': m.scan_time,
++                              'frame_id': m.header.frame_id, 'n': len(m.ranges)})
++        elif (m.angle_min != scan_meta['angle_min'] or m.angle_increment != scan_meta['angle_increment']
++              or len(m.ranges) != scan_meta['n']):
++            scan_geom_changed += 1
++        scan_rows.append((t, np.asarray(m.ranges, dtype=np.float32)))
++
+     while tfs:
+         topic, m = tfs.pop(0)
+         for tr in m.transforms:
+@@ -67,18 +108,18 @@ while rclpy.ok():
+             tf_seen[key] = (prev[0] + 1,
+                             (tr.transform.translation.x, tr.transform.translation.y, tr.transform.translation.z))
+ 
+-    # save images only once an odom sample exists on each side of the image stamp, so the SUV pose
+-    # is always interpolated and never extrapolated
++    # save images only once BOTH odometry streams bracket the image stamp and at least one scan has
++    # arrived, so every logged pose is interpolated and never extrapolated
+     while images:
+-        if len(odom_rows) < 2:
++        if len(odom_rows) < 2 or len(ego_rows) < 2 or not scan_rows:
+             break
+         m = images[0]
+         ts = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+-        if ts < odom_rows[0][0]:
++        if ts < odom_rows[0][0] or ts < ego_rows[0][0]:
+             images.pop(0)
+             skipped_no_odom += 1
+             continue
+-        if ts > odom_rows[-1][0]:
++        if ts > odom_rows[-1][0] or ts > ego_rows[-1][0] or ts > scan_rows[-1][0]:
+             break
+         images.pop(0)
+         j = 0
+@@ -95,19 +136,49 @@ while rclpy.ok():
+         while da < -math.pi:
+             da += 2 * math.pi
+         sa = a0 + f * da
++        k = 0
++        while k < len(ego_rows) - 1 and ego_rows[k + 1][0] < ts:
++            k += 1
++        e0, ex0, ey0, ea0 = ego_rows[k]
++        e1, ex1, ey1, ea1 = ego_rows[k + 1]
++        g = 0.0 if e1 == e0 else (ts - e0) / (e1 - e0)
++        ex = ex0 + g * (ex1 - ex0)
++        ey = ey0 + g * (ey1 - ey0)
++        dea = ea1 - ea0
++        while dea > math.pi:
++            dea -= 2 * math.pi
++        while dea < -math.pi:
++            dea += 2 * math.pi
++        ea = ea0 + g * dea
++        si = min(range(len(scan_rows)), key=lambda i: abs(scan_rows[i][0] - ts))
++        scan_dt = scan_rows[si][0] - ts
+         arr = np.frombuffer(m.data, dtype=np.uint8).reshape(m.height, m.width, 3)
+         bgr = arr[:, :, ::-1] if m.encoding == 'rgb8' else arr
+         name = f'{saved:05d}.png'
+         cv2.imwrite(os.path.join(out_dir, 'frames', name), bgr)
+         rows.append((saved, name, f'{ts:.6f}', f'{sx:.6f}', f'{sy:.6f}', f'{sa:.6f}',
+-                     f'{t0:.6f}', f'{t1:.6f}', f'{f:.4f}'))
++                     f'{ex:.6f}', f'{ey:.6f}', f'{ea:.6f}',
++                     si, f'{scan_rows[si][0]:.6f}', f'{scan_dt:.6f}',
++                     f'{t0:.6f}', f'{t1:.6f}', f'{f:.4f}', f'{e0:.6f}', f'{e1:.6f}', f'{g:.4f}'))
+         saved += 1
+         if saved % 100 == 0:
+-            print(f'  saved {saved} frames, SUV x = {sx:.2f}, wall {time.time() - t_start:.0f} s', flush=True)
++            print(f'  saved {saved} frames, SUV odom x = {sx:.2f}, ego world x = {ex:.2f}, '
++                  f'wall {time.time() - t_start:.0f} s', flush=True)
+ 
+-    if last_suv_x is not None and last_suv_x <= stop_suv_x:
+-        print(f'recorder: SUV odom x {last_suv_x:.2f} <= {stop_suv_x}, stopping', flush=True)
+-        break
++    # stop once both vehicles have been still for idle_stop_s of sim time: the drivers stop
++    # themselves before their walls, so a flat tail on both odometries means the pass is over
++    if len(odom_rows) > 2 and len(ego_rows) > 2:
++        t_now = max(odom_rows[-1][0], ego_rows[-1][0])
++        suv_still = [r for r in odom_rows if r[0] >= t_now - idle_stop_s]
++        ego_still = [r for r in ego_rows if r[0] >= t_now - idle_stop_s]
++        if (len(suv_still) > 5 and len(ego_still) > 5
++                and odom_rows[-1][0] - odom_rows[0][0] > idle_stop_s
++                and max(r[1] for r in suv_still) - min(r[1] for r in suv_still) < 0.005
++                and max(r[1] for r in ego_still) - min(r[1] for r in ego_still) < 0.005):
++            print(f'recorder: both vehicles still for {idle_stop_s} s of sim time '
++                  f'(SUV odom x {odom_rows[-1][1]:.2f}, ego world x {ego_rows[-1][1]:.2f}), stopping',
++                  flush=True)
++            break
+     if time.time() - t_start > 300:
+         print('recorder: 300 s wall timeout, stopping', flush=True)
+         break
+@@ -115,14 +186,27 @@ while rclpy.ok():
+ with open(os.path.join(out_dir, 'frames.csv'), 'w', newline='') as fh:
+     w = csv.writer(fh)
+     w.writerow(['index', 'png', 'image_stamp_sim_s', 'suv_x', 'suv_y', 'suv_yaw',
+-                'odom_t_before', 'odom_t_after', 'interp_fraction'])
++                'ego_x', 'ego_y', 'ego_yaw', 'scan_index', 'scan_stamp_sim_s', 'scan_minus_image_s',
++                'suv_odom_t_before', 'suv_odom_t_after', 'suv_interp_fraction',
++                'ego_odom_t_before', 'ego_odom_t_after', 'ego_interp_fraction'])
+     w.writerows(rows)
+ 
++np.savez_compressed(os.path.join(out_dir, 'scans.npz'),
++                    ranges=np.stack([r[1] for r in scan_rows]) if scan_rows else np.zeros((0, 0), np.float32),
++                    stamps=np.asarray([r[0] for r in scan_rows], dtype=np.float64),
++                    angle_min=scan_meta.get('angle_min', 0.0),
++                    angle_increment=scan_meta.get('angle_increment', 0.0),
++                    range_min=scan_meta.get('range_min', 0.0),
++                    range_max=scan_meta.get('range_max', 0.0),
++                    frame_id=str(scan_meta.get('frame_id', '')))
++
+ with open(os.path.join(out_dir, 'odom_samples.csv'), 'w', newline='') as fh:
+     w = csv.writer(fh)
+-    w.writerow(['stamp_sim_s', 'suv_x', 'suv_y', 'suv_yaw'])
++    w.writerow(['source', 'stamp_sim_s', 'x', 'y', 'yaw'])
+     for r in odom_rows:
+-        w.writerow([f'{r[0]:.6f}', f'{r[1]:.6f}', f'{r[2]:.6f}', f'{r[3]:.6f}'])
++        w.writerow(['suv_travelled'] + [f'{v:.6f}' for v in r])
++    for r in ego_rows:
++        w.writerow(['ego_world'] + [f'{v:.6f}' for v in r])
+ 
+ with open(os.path.join(out_dir, 'ego_tf_check.txt'), 'w') as fh:
+     fh.write('Ego pose used for the ground truth is the constant spawn pose from the world SDF:\n')
+@@ -133,7 +217,15 @@ with open(os.path.join(out_dir, 'ego_tf_check.txt'), 'w') as fh:
+         fh.write(f'  {k[0]:<10} {k[1]:<20} -> {k[2]:<32} count {c:<6} last xyz '
+                  f'({t[0]:.4f}, {t[1]:.4f}, {t[2]:.4f})\n')
+ 
+-print(f'recorder: {saved} frames saved, {skipped_no_odom} dropped before the first odom sample, '
+-      f'{len(odom_rows)} odom samples', flush=True)
++dts = [abs(float(r[11])) for r in rows]
++print(f'recorder: {saved} frames saved, {skipped_no_odom} dropped before the odometry started, '
++      f'{len(odom_rows)} SUV odom samples, {len(ego_rows)} ego world-pose samples, '
++      f'{len(scan_rows)} scans', flush=True)
++if dts:
++    dts_sorted = sorted(dts)
++    print(f'recorder: |scan stamp - image stamp|: median {dts_sorted[len(dts_sorted) // 2] * 1000:.1f} ms, '
++          f'max {max(dts) * 1000:.1f} ms, '
++          f'{sum(1 for d in dts if d > 0.05)} frames above the node\'s 0.05 s sync slop', flush=True)
++print(f'recorder: scans with changed geometry: {scan_geom_changed}', flush=True)
+ node.destroy_node()
+ rclpy.shutdown()
+
+--- 1b. run C: the wasted run, disclosed ---
+
+The first recording attempt died immediately: an edit left one reference to the removed
+stop_suv_x argument in the startup banner.
+$ cat <run C recorder.log>
+Traceback (most recent call last):
+  File "/home/attiahimself/ros2_ws/scripts/record_yolo_dataset.py", line 67, in <module>
+    print(f'recorder: writing to {out_dir}, stopping when SUV odom x <= {stop_suv_x}', flush=True)
+NameError: name 'stop_suv_x' is not defined
+Nothing was recorded in run C and nothing from it appears anywhere in this file.
+
+--- 1c. run D: the recording pass ---
+
+$ bash moving_run.sh   (launch + recorder, both vehicles driving, filter off)
+$ ps ... [pre-run leftover check]
+(exit=1 -> 1 means clean)
+
+$ ros2 node list
+/crossing_vehicle_driver
+/ego_vehicle_driver
+/path_steering_kmph_node
+/robot_state_publisher
+/ros_gz_bridge
+/scan_merger
+/static_map_to_odom
+/transform_listener_impl_59a50ea07c40
+/yolo_dataset_recorder
+
+$ ros2 topic hz /scan (6 s)
+average rate: 9.866
+
+$ ros2 topic list | grep scan_filtered   [the filter must NOT be running]
+(exit=1 -> 1 means /scan_filtered is absent, i.e. the filter is off)
+
+[waiting for the recorder to finish the pass]
+recorder exit=0
+
+--- driver stop lines ---
+[ego_vehicle_driver-8] [INFO] [1790166023.192167401] [ego_vehicle_driver]: Ego vehicle driver started: 0.5 m/s until world x >= 7.62 m (frame_id odom_combined only).
+[crossing_vehicle_driver-7] [INFO] [1790166023.196039073] [crossing_vehicle_driver]: Crossing vehicle driver started: 0.5 m/s until odom x >= 16.62 m (world x = -7.62 m).
+[crossing_vehicle_driver-7] [INFO] [1790166059.444811423] [crossing_vehicle_driver]: Crossing vehicle stop point reached at odom x = 16.622 m (world x = -7.622 m); commanding 0.
+[ego_vehicle_driver-8] [INFO] [1790166059.445091073] [ego_vehicle_driver]: Ego stop point reached at x = 7.626 m (stop_x 7.62); commanding 0.
+
+[shutting down launch 9054]
+
+$ ps ... [post-run leftover check]
+(exit=1 -> 1 means none left)
+
+--- recorder log ---
+recorder: writing to /home/attiahimself/thesis_data/yolo_offline/run_moving, stopping once both vehicles have been still for 6.0 s of sim time
+  saved 100 frames, SUV odom x = 0.42, ego world x = -8.58, wall 5 s
+  saved 200 frames, SUV odom x = 1.85, ego world x = -7.15, wall 9 s
+  saved 300 frames, SUV odom x = 3.57, ego world x = -5.43, wall 12 s
+  saved 400 frames, SUV odom x = 5.25, ego world x = -3.75, wall 15 s
+  saved 500 frames, SUV odom x = 6.93, ego world x = -2.07, wall 19 s
+  saved 600 frames, SUV odom x = 8.60, ego world x = -0.40, wall 22 s
+  saved 700 frames, SUV odom x = 10.28, ego world x = 1.28, wall 26 s
+  saved 800 frames, SUV odom x = 11.96, ego world x = 2.97, wall 29 s
+  saved 900 frames, SUV odom x = 13.63, ego world x = 4.63, wall 32 s
+  saved 1000 frames, SUV odom x = 15.30, ego world x = 6.30, wall 36 s
+  saved 1100 frames, SUV odom x = 16.96, ego world x = 7.96, wall 39 s
+  saved 1200 frames, SUV odom x = 17.84, ego world x = 8.84, wall 43 s
+  saved 1300 frames, SUV odom x = 17.89, ego world x = 8.89, wall 46 s
+recorder: both vehicles still for 6.0 s of sim time (SUV odom x 17.89, ego world x 8.89), stopping
+recorder: 1399 frames saved, 1 dropped before the odometry started, 1382 SUV odom samples, 2349 ego world-pose samples, 469 scans
+recorder: |scan stamp - image stamp|: median 25.0 ms, max 50.0 ms, 0 frames above the node's 0.05 s sync slop
+recorder: scans with changed geometry: 0
+
+--- dataset ---
+total 668
+drwxrwxr-x 3 attiahimself attiahimself   4096 Sep 23 14:21 .
+drwxrwxr-x 4 attiahimself attiahimself   4096 Sep 23 14:20 ..
+-rw-rw-r-- 1 attiahimself attiahimself   3365 Sep 23 14:21 ego_tf_check.txt
+drwxrwxr-x 2 attiahimself attiahimself  36864 Sep 23 14:21 frames
+-rw-rw-r-- 1 attiahimself attiahimself 220103 Sep 23 14:21 frames.csv
+-rw-rw-r-- 1 attiahimself attiahimself 187985 Sep 23 14:21 odom_samples.csv
+-rw-rw-r-- 1 attiahimself attiahimself 224890 Sep 23 14:21 scans.npz
+13M	/home/attiahimself/thesis_data/yolo_offline/run_moving
+--- frames.csv head/tail ---
+index,png,image_stamp_sim_s,suv_x,suv_y,suv_yaw,ego_x,ego_y,ego_yaw,scan_index,scan_stamp_sim_s,scan_minus_image_s,suv_odom_t_before,suv_odom_t_after,suv_interp_fraction,ego_odom_t_before,ego_odom_t_after,ego_interp_fraction
+0,00000.png,0.067000,0.000000,0.000000,0.000000,-9.000000,-0.800000,-0.000000,0,0.100000,0.033000,0.034000,0.068000,0.9706,0.060000,0.080000,0.3500
+1,00001.png,0.100000,0.000000,0.000000,0.000000,-9.000000,-0.800000,-0.000000,0,0.100000,0.000000,0.068000,0.102000,0.9412,0.080000,0.100000,1.0000
+...
+1397,01397.png,46.861000,17.890000,0.000000,0.000000,8.890000,-0.800000,0.000000,468,46.900000,0.039000,46.852000,46.886000,0.2647,46.860000,46.880000,0.0500
+1398,01398.png,46.894000,17.890000,0.000000,0.000000,8.890000,-0.800000,0.000000,468,46.900000,0.006000,46.886000,46.920000,0.2353,46.880000,46.900000,0.7000
+
+############ PART 2: OFFLINE MASKING CHECK WITH A MOVING EGO ############
+
+--- 2a. the masking logic, copied from the node's CURRENT source ---
+
+$ sed -n "95,120p" robotverseny_bringup/src/cross_modal_scan_filter.py
+        ranges = list(scan.ranges)
+        boxes = [cv2.boundingRect(c) for c in contours if cv2.contourArea(c) >= self.min_contour_area]
+        if boxes:
+            projected = []  # (index, u, depth x_c) for returns in front of the camera
+            for i, r in enumerate(ranges):
+                if not math.isfinite(r):
+                    continue
+                angle = scan.angle_min + i * scan.angle_increment
+                x_c = r * math.cos(angle) - self.camera_x
+                y_c = r * math.sin(angle) - self.camera_y
+                if x_c > 0.0:
+                    projected.append((i, self.cx - self.fx * y_c / x_c, x_c))
+            for x, _, w, _ in boxes:
+                inside = [(i, x_c) for i, u, x_c in projected if x <= u <= x + w]
+                if not inside:
+                    continue
+                nearest = min(x_c for _, x_c in inside)
+                masked = [i for i, x_c in inside if x_c <= nearest + self.depth_tolerance]
+                if debug_log:
+                    self.get_logger().info(
+                        f'[debug] frame {n} stamp {stamp}: box u_left={x} u_right={x + w} '
+                        f'projected_inside={[i for i, _ in inside]} nearest_depth={nearest:.3f} m '
+                        f'masked={masked} kept_behind={[i for i, x_c in inside if i not in masked]}')
+                for i in masked:
+                    ranges[i] = float('inf')
+
+
+$ grep -n "camera_offset_x\|camera_offset_y\|depth_tolerance" robotverseny_bringup/src/cross_modal_scan_filter.py
+35:        self.camera_x = self.declare_parameter('camera_offset_x', 0.57).value
+36:        self.camera_y = self.declare_parameter('camera_offset_y', 0.0).value
+39:        self.depth_tolerance = self.declare_parameter('depth_tolerance', 0.8).value
+112:                masked = [i for i, x_c in inside if x_c <= nearest + self.depth_tolerance]
+
+--- 2b. the ground-truth rule, reused from the 2026-09-16 work ---
+
+The rule that produced the earlier precision figures, quoted from the committed report
+(Validations/masking_effectiveness_fixes_2026-09-16.txt, the standalone projection check):
+        if not (abs(-0.8 + y_l - 0.8) <= 0.25 and abs(-9 + x_l - xc) <= 0.6): continue
+i.e. transform the return into world coordinates with the ego pose (-9, -0.8) and accept it as
+an SUV return when it is within 0.25 m of the SUV lane in y and 0.6 m of the SUV odometry centre
+in x. The only change here is that the ego pose is now read per frame instead of being the
+constant spawn pose:  wx = ex + x_l*cos(ea) - y_l*sin(ea),  wy = ey + x_l*sin(ea) + y_l*cos(ea).
+Precision = correct/masked and recall = correct/ground-truth are the same definitions behind the
+97.2% figure in Validations/camera_fov_100deg_experiment_2026-09-21.txt.
+
+--- 2c. what changed in scripts/eval_yolov8n_offline.py ---
+
+$ git -C ~/ros2_ws diff --stat -- scripts/eval_yolov8n_offline.py
+ scripts/eval_yolov8n_offline.py | 173 +++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 161 insertions(+), 12 deletions(-)
+
+$ git -C ~/ros2_ws diff -- scripts/eval_yolov8n_offline.py
+diff --git a/scripts/eval_yolov8n_offline.py b/scripts/eval_yolov8n_offline.py
+index 0562b40..618c199 100644
+--- a/scripts/eval_yolov8n_offline.py
++++ b/scripts/eval_yolov8n_offline.py
+@@ -17,8 +17,21 @@ counted as vehicle hits when the class is car/truck/bus/motorcycle; overlapping
+ class are reported separately (what the toy SUV gets called). Every box that does not overlap the
+ expected interval is a false positive.
+ 
++MASKING MODE (--masking <imgsz> <conf>): instead of the detectability tables, replay the masking
++that cross_modal_scan_filter.py would have done, per frame, using THIS frame's ego pose and THIS
++frame's raw /scan, with YOLOv8n boxes of ANY class in place of the MOG2 contours. The projection and
++the depth gate are copied from the node's current source (cross_modal_scan_filter.py lines 95-118):
++  x_c = r*cos(angle) - camera_offset_x, y_c = r*sin(angle) - camera_offset_y, keep x_c > 0
++  u = cx - fx*y_c/x_c, a return is inside a box when box_x1 <= u <= box_x2
++  nearest = min(x_c) inside that box, mask every inside return with x_c <= nearest + depth_tolerance
++Ground truth for "this return is the SUV" is the odometry box rule used since 2026-09-16: transform
++the return to world with the ego pose, and accept it when it lies within 0.6 m in x and 0.25 m in y
++of the SUV's odometry centre. Precision = correct/masked, recall = correct/ground truth, which is the
++same pair of definitions behind the 97.2% parked-ego figure.
++
+ Flat script, no function definitions.
+ Usage: eval_yolov8n_offline.py <dataset_dir> <weights.pt> <out_csv_prefix> [imgsz ...]
++       eval_yolov8n_offline.py <dataset_dir> <weights.pt> <out_csv_prefix> --masking <imgsz> <conf>
+ """
+ import sys, os, csv, math, time, statistics, collections
+ import numpy as np
+@@ -28,7 +41,16 @@ from ultralytics import YOLO
+ data_dir = sys.argv[1]
+ weights = sys.argv[2]
+ out_prefix = sys.argv[3]
+-sizes = [int(a) for a in sys.argv[4:]] or [640, 1280]
++masking_mode = '--masking' in sys.argv
++if masking_mode:
++    m_at = sys.argv.index('--masking')
++    MASK_IMGSZ, MASK_CONF = int(sys.argv[m_at + 1]), float(sys.argv[m_at + 2])
++    sizes = []
++else:
++    sizes = [int(a) for a in sys.argv[4:]] or [640, 1280]
++# the node's own parameter defaults, read from cross_modal_scan_filter.py
++CAM_OFF_X, CAM_OFF_Y, DEPTH_TOL = 0.57, 0.0, 0.8
++GT_DX, GT_DY = 0.6, 0.25       # odometry box rule for "this scan return is the SUV"
+ 
+ FX = 554.3827
+ CX = 320.0
+@@ -51,29 +73,50 @@ print(f'constants : fx {FX}, cx {CX}, suv_width {SUV_WIDTH} m, camera world ({CA
+       f'conf 0.05, imgsz {sizes}')
+ 
+ rows = list(csv.DictReader(open(os.path.join(data_dir, 'frames.csv'))))
+-print(f'\nframes in frames.csv: {len(rows)}')
++moving_ego = 'ego_x' in rows[0]
++print(f'\nframes in frames.csv: {len(rows)}   ego pose per frame: {moving_ego}')
+ 
+ gt = []
++gt_behind = []   # masking mode: frames where the SUV is behind the camera plane or beyond 18 m.
++                 # They carry no detectable SUV, so anything masked there is a false removal.
+ n_behind = n_wall = 0
+ for r in rows:
+     s = float(r['suv_x'])
+-    if s > WALL_STOP_ODOM:
++    if not moving_ego and s > WALL_STOP_ODOM:
+         n_wall += 1
+         continue
+     wx = SUV_SPAWN_X - s
+     wy = SUV_SPAWN_Y - float(r['suv_y'])
+-    xc = wx - CAM_X
+-    yc = wy - CAM_Y
+-    if xc <= 0.0:
+-        n_behind += 1
+-        continue
++    if moving_ego:
++        ex, ey, ea = float(r['ego_x']), float(r['ego_y']), float(r['ego_yaw'])
++        cam_x = ex + CAM_OFF[0] * math.cos(ea) - CAM_OFF[1] * math.sin(ea)
++        cam_y = ey + CAM_OFF[0] * math.sin(ea) + CAM_OFF[1] * math.cos(ea)
++        dx, dy = wx - cam_x, wy - cam_y
++        xc = dx * math.cos(ea) + dy * math.sin(ea)
++        yc = -dx * math.sin(ea) + dy * math.cos(ea)
++    else:
++        ex, ey, ea = EGO[0], EGO[1], 0.0
++        xc = wx - CAM_X
++        yc = wy - CAM_Y
+     d = math.hypot(xc, yc)
+-    if d > 18.0:
++    if xc <= 0.0 or d > 18.0:
++        if xc <= 0.0:
++            n_behind += 1
++        if masking_mode and moving_ego:
++            gt_behind.append({'png': r['png'], 'stamp': float(r['image_stamp_sim_s']), 'odom_x': s,
++                              'world_x': wx, 'world_y': wy, 'ego': (ex, ey, ea), 'x_cam': xc,
++                              'y_cam': yc, 'd': d, 'theta': math.atan2(yc, xc), 'u': float('nan'),
++                              'w': float('nan'), 'scan_index': int(r['scan_index']),
++                              'scan_dt': float(r['scan_minus_image_s'])})
+         continue
+     th = math.atan2(yc, xc)
+-    gt.append({'png': r['png'], 'stamp': float(r['image_stamp_sim_s']), 'odom_x': s,
+-               'world_x': wx, 'x_cam': xc, 'y_cam': yc, 'd': d, 'theta': th,
+-               'u': CX - FX * math.tan(th), 'w': FX * SUV_WIDTH / d})
++    g = {'png': r['png'], 'stamp': float(r['image_stamp_sim_s']), 'odom_x': s,
++         'world_x': wx, 'world_y': wy, 'ego': (ex, ey, ea), 'x_cam': xc, 'y_cam': yc,
++         'd': d, 'theta': th, 'u': CX - FX * math.tan(th), 'w': FX * SUV_WIDTH / d}
++    if moving_ego:
++        g['scan_index'] = int(r['scan_index'])
++        g['scan_dt'] = float(r['scan_minus_image_s'])
++    gt.append(g)
+ print(f'usable frames: {len(gt)}   (excluded: {n_wall} with odom x > {WALL_STOP_ODOM} m, i.e. the SUV '
+       f'stopped against the west wall while its wheel odometry kept integrating; '
+       f'{n_behind} with the SUV behind the camera plane)')
+@@ -84,6 +127,112 @@ if gt:
+           f'w {gt[0]["w"]:.1f} px | last: {gt[-1]["png"]} d {gt[-1]["d"]:.2f} m u {gt[-1]["u"]:.1f} px '
+           f'w {gt[-1]["w"]:.1f} px')
+ 
++
++
++if masking_mode:
++    scans = np.load(os.path.join(data_dir, 'scans.npz'))
++    ranges_all = scans['ranges']
++    a0, da = float(scans['angle_min']), float(scans['angle_increment'])
++    print(f'\n{"="*104}\nMASKING REPLAY: YOLOv8n boxes (ANY class) through the node\'s projection + depth gate'
++          f'\n{"="*104}')
++    print(f'scans.npz: {ranges_all.shape[0]} scans x {ranges_all.shape[1]} beams, angle_min {a0:.6f}, '
++          f'angle_increment {da:.6f}, frame {str(scans["frame_id"])}')
++    print(f'imgsz {MASK_IMGSZ}, conf {MASK_CONF}, camera offset ({CAM_OFF_X}, {CAM_OFF_Y}), '
++          f'depth_tolerance {DEPTH_TOL} m, ground-truth box +-{GT_DX} m in x, +-{GT_DY} m in y')
++    model = YOLO(weights)
++    per_frame = []
++    _ = model.predict(os.path.join(data_dir, 'frames', gt[0]['png']), imgsz=MASK_IMGSZ,
++                      conf=MASK_CONF, device=0, verbose=False)
++    torch.cuda.synchronize()
++    t_start = time.perf_counter()
++    for g in gt + gt_behind:
++        res = model.predict(os.path.join(data_dir, 'frames', g['png']), imgsz=MASK_IMGSZ,
++                            conf=MASK_CONF, device=0, verbose=False)[0]
++        boxes = [(float(b.xyxy[0][0]), float(b.xyxy[0][2])) for b in res.boxes]
++        rr = ranges_all[g['scan_index']]
++        ex, ey, ea = g['ego']
++        ce, se = math.cos(ea), math.sin(ea)
++        projected, truth = [], set()
++        for i, r in enumerate(rr):
++            if not math.isfinite(r):
++                continue
++            ang = a0 + i * da
++            x_l, y_l = r * math.cos(ang), r * math.sin(ang)
++            x_c = x_l - CAM_OFF_X
++            y_c = y_l - CAM_OFF_Y
++            if x_c > 0.0:
++                projected.append((i, CX - FX * y_c / x_c, x_c))
++            wx = ex + x_l * ce - y_l * se
++            wy = ey + x_l * se + y_l * ce
++            if abs(wx - g['world_x']) <= GT_DX and abs(wy - g['world_y']) <= GT_DY:
++                truth.add(i)
++        masked = set()
++        for bx1, bx2 in boxes:
++            inside = [(i, x_c) for i, u, x_c in projected if bx1 <= u <= bx2]
++            if not inside:
++                continue
++            nearest = min(x_c for _, x_c in inside)
++            masked.update(i for i, x_c in inside if x_c <= nearest + DEPTH_TOL)
++        per_frame.append({'png': g['png'], 'd': g['d'], 'n_boxes': len(boxes),
++                          'masked': masked, 'truth': truth,
++                          'correct': masked & truth, 'wrong': masked - truth,
++                          'missed': truth - masked, 'scan_dt': g.get('scan_dt', 0.0),
++                          'behind': g['x_cam'] <= 0.0 or g['d'] > 18.0})
++    torch.cuda.synchronize()
++    print(f'{len(per_frame)} frames replayed in {time.perf_counter() - t_start:.1f} s '
++          f'({len(gt)} with the SUV in front of the camera, {len(gt_behind)} with it behind or beyond 18 m)')
++    ahead = [f for f in per_frame if not f['behind']]
++    behind = [f for f in per_frame if f['behind']]
++    per_frame = ahead
++    tm = sum(len(f['masked']) for f in per_frame)
++    tt = sum(len(f['truth']) for f in per_frame)
++    tc = sum(len(f['correct']) for f in per_frame)
++    tw = sum(len(f['wrong']) for f in per_frame)
++    tmi = sum(len(f['missed']) for f in per_frame)
++    print(f'\nTOTALS: masked {tm}, ground truth {tt}, correct {tc}, wrongly removed {tw}, missed {tmi}')
++    print(f'  precision = correct/masked = {100.0*tc/tm:.1f}%   (parked-ego MOG2 baseline: 97.2%)'
++          if tm else '  precision undefined: nothing was masked')
++    print(f'  recall    = correct/truth  = {100.0*tc/tt:.1f}%' if tt else '  recall undefined')
++    print(f'\n{"range bin":>12} {"frames":>7} {"masked":>8} {"truth":>7} {"correct":>8} {"wrong":>7} '
++          f'{"missed":>7} {"precision":>10} {"recall":>8}   frames with any wrongly removed point')
++    for hi_m, lo_m in BINS:
++        sel = [f for f in per_frame if lo_m < f['d'] <= hi_m]
++        if not sel:
++            print(f'{f"{lo_m:.0f}-{hi_m:.0f} m":>12} {0:>7}   (no frames)')
++            continue
++        m_ = sum(len(f['masked']) for f in sel)
++        t_ = sum(len(f['truth']) for f in sel)
++        c_ = sum(len(f['correct']) for f in sel)
++        w_ = sum(len(f['wrong']) for f in sel)
++        mi = sum(len(f['missed']) for f in sel)
++        nw = sum(1 for f in sel if f['wrong'])
++        print(f'{f"{lo_m:.0f}-{hi_m:.0f} m":>12} {len(sel):>7} {m_:>8} {t_:>7} {c_:>8} {w_:>7} {mi:>7} '
++              f'{(f"{100.0*c_/m_:.1f}%" if m_ else "-"):>10} {(f"{100.0*c_/t_:.1f}%" if t_ else "-"):>8}'
++              f'   {nw}')
++    bm = sum(len(f['masked']) for f in behind)
++    bw = sum(len(f['wrong']) for f in behind)
++    bt = sum(len(f['truth']) for f in behind)
++    print(f'\nframes with the SUV BEHIND the camera plane or beyond 18 m ({len(behind)} frames, the rest '
++          f'of the run):\n  masked {bm}, of which wrongly removed {bw}; ground-truth SUV returns present '
++          f'{bt} (unmaskable: a forward camera cannot see them)')
++    print(f'  frames with any masked point there: {sum(1 for f in behind if f["masked"])}')
++    if bm:
++        print(f'  combined precision over the WHOLE run: '
++              f'{100.0*(tc + sum(len(f["correct"]) for f in behind))/(tm + bm):.1f}%')
++    worst = sorted((f for f in per_frame + behind if f['wrong']), key=lambda f: -len(f['wrong']))[:12]
++    print(f'\nframes with the most wrongly removed points (png, SUV range, boxes, masked, wrong, scan gap ms):')
++    for f in worst:
++        print(f'   {f["png"]}  d {f["d"]:5.2f} m  boxes {f["n_boxes"]:2d}  masked {len(f["masked"]):3d}  '
++              f'wrong {len(f["wrong"]):3d}  scan gap {f["scan_dt"]*1000:+6.1f} ms')
++    with open(f'{out_prefix}_masking_imgsz{MASK_IMGSZ}_conf{MASK_CONF}.csv', 'w', newline='') as fh:
++        w = csv.writer(fh)
++        w.writerow(['png', 'suv_range_m', 'n_boxes', 'n_masked', 'n_truth', 'n_correct', 'n_wrong',
++                    'n_missed', 'scan_minus_image_s'])
++        for f in per_frame:
++            w.writerow([f['png'], f'{f["d"]:.3f}', f['n_boxes'], len(f['masked']), len(f['truth']),
++                        len(f['correct']), len(f['wrong']), len(f['missed']), f'{f["scan_dt"]:.3f}'])
++    print(f'\nwrote {out_prefix}_masking_imgsz{MASK_IMGSZ}_conf{MASK_CONF}.csv')
++
+ model = YOLO(weights)
+ names = model.names
+ for imgsz in sizes:
+
+--- 2d. the masking replay, raw ---
+
+$ ~/venvs/yolo_eval/bin/python scripts/eval_yolov8n_offline.py ~/thesis_data/yolo_offline/run_moving ~/thesis_data/yolo_offline/yolov8n.pt ~/thesis_data/yolo_offline/moving --masking 1280 0.15
+dataset   : /home/attiahimself/thesis_data/yolo_offline/run_moving
+weights   : /home/attiahimself/thesis_data/yolo_offline/yolov8n.pt
+device    : NVIDIA GeForce RTX 4060  torch 2.14.0+cu130  cuda_available True
+constants : fx 554.3827, cx 320.0, suv_width 0.217 m, camera world (-8.43, -0.8), conf 0.05, imgsz []
+
+frames in frames.csv: 1399   ego pose per frame: True
+usable frames: 607   (excluded: 0 with odom x > 18.84 m, i.e. the SUV stopped against the west wall while its wheel odometry kept integrating; 792 with the SUV behind the camera plane)
+range covered: 17.50 m down to 1.60 m  (sim stamps 0.07 .. 20.46 s)
+first usable frame: 00000.png d 17.50 m u 269.1 px w 6.9 px | last: 00606.png d 1.60 m u -1097088972776375552.0 px w 75.2 px
+
+========================================================================================================
+MASKING REPLAY: YOLOv8n boxes (ANY class) through the node's projection + depth gate
+========================================================================================================
+scans.npz: 469 scans x 448 beams, angle_min -3.141593, angle_increment 0.014025, frame laser
+imgsz 1280, conf 0.15, camera offset (0.57, 0.0), depth_tolerance 0.8 m, ground-truth box +-0.6 m in x, +-0.25 m in y
+1399 frames replayed in 20.3 s (607 with the SUV in front of the camera, 792 with it behind or beyond 18 m)
+
+TOTALS: masked 512, ground truth 1463, correct 511, wrongly removed 1, missed 952
+  precision = correct/masked = 99.8%   (parked-ego MOG2 baseline: 97.2%)
+  recall    = correct/truth  = 34.9%
+
+   range bin  frames   masked   truth  correct   wrong  missed  precision   recall   frames with any wrongly removed point
+     14-18 m     194        0       0        0       0       0          -        -   0
+     10-14 m     117        0       0        0       0       0          -        -   0
+      8-10 m      61       78     109       78       0      31     100.0%    71.6%   0
+       6-8 m      60       97     144       97       0      47     100.0%    67.4%   0
+       4-6 m      64      192     252      192       0      60     100.0%    76.2%   0
+       2-4 m      74      145     506      144       1     362      99.3%    28.5%   1
+       0-2 m      37        0     452        0       0     452          -     0.0%   0
+
+frames with the SUV BEHIND the camera plane or beyond 18 m (792 frames, the rest of the run):
+  masked 0, of which wrongly removed 0; ground-truth SUV returns present 2088 (unmaskable: a forward camera cannot see them)
+  frames with any masked point there: 0
+
+frames with the most wrongly removed points (png, SUV range, boxes, masked, wrong, scan gap ms):
+   00500.png  d  3.88 m  boxes  1  masked   6  wrong   1  scan gap  -29.0 ms
+
+wrote /home/attiahimself/thesis_data/yolo_offline/moving_masking_imgsz1280_conf0.15.csv
+
+--- 2e. the same bands the parked-ego MOG2 baseline used ---
+
+$ python3 <band aggregation over moving_masking_imgsz1280_conf0.15.csv>
+        band  frames  masked   truth  correct  wrong   recall  precision
+       9-5 m     122     214     314      214      0    68.2%     100.0%
+       4-2 m      74     145     506      144      1    28.5%      99.3%
+   under 2 m      37       0     452        0      0     0.0%          -
+         ALL     607     512    1463      511      1    34.9%      99.8%
+
+parked-ego MOG2 60 deg baseline for the same bands (Validations/masking_effectiveness_fixes_2026-09-16.txt,
+committed 2026-09-20 at 95e86e6): 9-5 m 145/229 = 63.3%, 4-2 m 190/337 = 56.4%, under 2 m 0/1141 = 0.0%,
+ALL 335/1707 = 19.6%, static points wrongly removed 0 (precision 100%).
+
+--- 2f. why recall falls in the 4-2 m band: measured, not assumed ---
+
+$ cat near_field_diag.py
+"""Why does recall fall in the 4-2 m band with a moving ego? For every frame in that band, take the
+ground-truth SUV returns and ask where each one is lost: (a) the return projects outside every YOLO
+box, (b) it is inside a box but the depth gate drops it, (c) it never projects at all (x_c <= 0).
+Read-only diagnostic on the already recorded run. Usage: near_field_diag.py <dataset> <weights>"""
+import sys, os, csv, math, collections
+import numpy as np, torch
+from ultralytics import YOLO
+d, w = sys.argv[1], sys.argv[2]
+FX, CX, COX, COY, DT = 554.3827, 320.0, 0.57, 0.0, 0.8
+sc = np.load(os.path.join(d, 'scans.npz')); R = sc['ranges']; a0 = float(sc['angle_min']); da = float(sc['angle_increment'])
+model = YOLO(w)
+rows = list(csv.DictReader(open(os.path.join(d, 'frames.csv'))))
+reasons = collections.Counter(); clipped = 0; nframes = 0; box_stats = []
+print(f"{'png':>11} {'d':>5} {'boxes (x1,x2)':>22} {'truth':>6} {'proj_in_box':>12} {'masked':>7} {'lost_outside':>13} {'lost_depth':>11}")
+for r in rows:
+    s = float(r['suv_x']); ex, ey, ea = float(r['ego_x']), float(r['ego_y']), float(r['ego_yaw'])
+    wx, wy = 9.0 - s, 0.8 - float(r['suv_y'])
+    cx_, cy_ = ex + COX * math.cos(ea), ey + COX * math.sin(ea)
+    dx, dy = wx - cx_, wy - cy_
+    xc = dx * math.cos(ea) + dy * math.sin(ea)
+    if xc <= 0: continue
+    dist = math.hypot(dx, dy)
+    if not (2.0 < dist <= 4.0): continue
+    nframes += 1
+    res = model.predict(os.path.join(d, 'frames', r['png']), imgsz=1280, conf=0.15, device=0, verbose=False)[0]
+    boxes = [(float(b.xyxy[0][0]), float(b.xyxy[0][2])) for b in res.boxes]
+    if any(b[0] <= 0.5 for b in boxes): clipped += 1
+    rr = R[int(r['scan_index'])]
+    ce, se = math.cos(ea), math.sin(ea)
+    truth, proj, inbox, masked = [], {}, [], []
+    for i, rng in enumerate(rr):
+        if not math.isfinite(rng): continue
+        ang = a0 + i * da; xl, yl = rng * math.cos(ang), rng * math.sin(ang)
+        wxp, wyp = ex + xl * ce - yl * se, ey + xl * se + yl * ce
+        is_t = abs(wxp - wx) <= 0.6 and abs(wyp - wy) <= 0.25
+        x_c, y_c = xl - COX, yl - COY
+        if x_c > 0: proj[i] = (CX - FX * y_c / x_c, x_c)
+        if is_t: truth.append(i)
+    for b1, b2 in boxes:
+        ins = [(i, proj[i][1]) for i in proj if b1 <= proj[i][0] <= b2]
+        if not ins: continue
+        near = min(v for _, v in ins)
+        inbox += [i for i, _ in ins]
+        masked += [i for i, v in ins if v <= near + DT]
+    inbox, masked = set(inbox), set(masked)
+    lost_out = [i for i in truth if i not in inbox]
+    lost_depth = [i for i in truth if i in inbox and i not in masked]
+    reasons['no projection (x_c<=0)'] += sum(1 for i in truth if i not in proj)
+    reasons['projects outside every box'] += sum(1 for i in lost_out if i in proj)
+    reasons['inside a box, dropped by depth gate'] += len(lost_depth)
+    reasons['masked'] += len([i for i in truth if i in masked])
+    box_stats.append((len(boxes), min([b[0] for b in boxes], default=-1), max([b[1] for b in boxes], default=-1)))
+    if nframes <= 12:
+        print(f"{r['png']:>11} {dist:5.2f} {str([(round(b1),round(b2)) for b1,b2 in boxes]):>22} {len(truth):>6} "
+              f"{len([i for i in truth if i in inbox]):>12} {len([i for i in truth if i in masked]):>7} "
+              f"{len(lost_out):>13} {len(lost_depth):>11}")
+print(f"\nframes in the 4-2 m band: {nframes}; frames with a box clipped at the left image edge: {clipped}")
+print("where every ground-truth SUV return in that band ends up:")
+tot = sum(reasons.values())
+for k, v in reasons.most_common():
+    print(f"   {k:<40} {v:>5}  ({100.0*v/tot:.1f}%)")
+
+$ ~/venvs/yolo_eval/bin/python near_field_diag.py ~/thesis_data/yolo_offline/run_moving ~/thesis_data/yolo_offline/yolov8n.pt
+        png     d          boxes (x1,x2)  truth  proj_in_box  masked  lost_outside  lost_depth
+  00496.png  4.00            [(49, 104)]      5            4       4             1           0
+  00497.png  3.97            [(47, 102)]      5            4       4             1           0
+  00498.png  3.94            [(44, 100)]      6            5       5             1           0
+  00499.png  3.91             [(41, 98)]      6            5       5             1           0
+  00500.png  3.88             [(39, 96)]      6            5       5             1           0
+  00501.png  3.85             [(36, 94)]      7            5       5             2           0
+  00502.png  3.82             [(33, 92)]      7            5       5             2           0
+  00503.png  3.79             [(30, 90)]      7            5       5             2           0
+  00504.png  3.76             [(27, 88)]      8            6       6             2           0
+  00505.png  3.73             [(24, 86)]      8            6       6             2           0
+  00506.png  3.70             [(21, 84)]      8            5       5             3           0
+  00507.png  3.67             [(17, 82)]      6            5       5             1           0
+
+frames in the 4-2 m band: 74; frames with a box clipped at the left image edge: 20
+where every ground-truth SUV return in that band ends up:
+   projects outside every box                 362  (71.5%)
+   masked                                     144  (28.5%)
+   no projection (x_c<=0)                       0  (0.0%)
+   inside a box, dropped by depth gate          0  (0.0%)
+
+############ ITEM-BY-ITEM RESULT ############
+
+PART 0 -- STOP BEFORE THE WALL
+VERIFIED  Both drivers previously published a constant 0.5 m/s with no stop condition and drove into
+          their walls; the pre-change sources are quoted in full above.
+VERIFIED  Stop distances, from fixed geometry only: wall faces at x = +-10.0 (models at +-10.05,
+          0.1 m thick), front overhang 0.3812 m (chassis box ends at 0.3745 m, front wheels at
+          0.3187 + 0.0625 m), deceleration limited to 0.1 m/s^2 by AckermannSteering on both
+          vehicles, so coasting from 0.5 m/s costs up to 1.25 m. Command zero with the front face
+          2.0 m from the wall: EGO stop_x = 7.62 m (world), SUV stop_odom_x = 16.62 m travelled
+          (world x = -7.62 m). Both are parameters, so they can be changed without touching code.
+VERIFIED  A first attempt stopped the ego at world x = 0.2115 m. Cause: /odom_combined interleaves
+          two odometries, and the stop read whichever arrived. Run B's frame-id census over 67.6 s:
+          frame_id "odom_combined" (child base_link) 3379 messages = 50.0 Hz in sim time, the world
+          pose from the world SDF's OdometryPublisher; frame_id "roboworks/odom" (child
+          roboworks/base_link) 67 messages = 0.99 Hz, AckermannSteering's travelled distance, which
+          matches its odom_publish_frequency of 1. The driver now ignores any message whose frame_id
+          is not odom_combined.
+VERIFIED  This also settles the 49.02 vs 49.945 Hz question from 2026-09-23 exactly: the TF pair
+          carries only the OdometryPublisher stream (50 Hz sim, 49.0 Hz wall at the measured real-time
+          factor), while `ros2 topic hz /odom_combined` counted both streams together (51 Hz sim,
+          ~50 Hz wall). Both measurements were right; they were counting different things.
+VERIFIED  Run B, ego: command dropped at x = 7.6703 m, peak x = 8.8725 m (coast 1.2022 m, predicted
+          <= 1.25 m), front face 9.2537 m, CLEARANCE 0.7463 m from the east wall face. The last 20% of
+          samples (13.5 s of sim time, 675 samples) sit at 8.8725 m with 0.000000 m spread and
+          0.000000 m/s velocity: flat, no oscillation, no contact.
+VERIFIED  Run B, SUV: command dropped at world x = -7.622 m, peak x = -8.8730 m (coast 1.2007 m),
+          front face -9.2542 m, CLEARANCE 0.7458 m from the west wall face. Last 20% of samples
+          (397) at -8.8730 m, spread 0.000000 m, velocity 0.000000 m/s.
+VERIFIED  Neither stop uses a collision sensor or any perception; both are arithmetic on wall
+          positions that are fixed in the world SDF.
+
+PART 1 -- RECORDER
+VERIFIED  The recorder was extended, not rewritten: the image and SUV-odometry paths are unchanged
+          (diff above). Added: per-frame ego world pose interpolated from /odom_combined filtered to
+          frame_id "odom_combined"; every /scan stored in scans.npz with stamps and geometry; the
+          nearest scan per frame with its signed gap; frames written only once both odometry streams
+          bracket the image stamp; and a stop condition that fires when both vehicles have been still
+          for 6 s of sim time.
+VERIFIED  Run D: 1399 frames saved, from sim 0.067 s (before either vehicle moves) to 46.894 s.
+          1 frame dropped, the one that arrived before odometry started. 1382 SUV odometry samples,
+          2349 ego world-pose samples, 469 scans, 0 scans with changed geometry.
+VERIFIED  Timestamp alignment: |scan stamp - image stamp| median 25.0 ms, max 50.0 ms, and 0 frames
+          exceed the 0.05 s sync slop the live node itself uses (sync_slop parameter). The image
+          stream ran at ~28 Hz and /scan at 9.301 Hz, so 50 ms is the worst case for nearest-neighbour
+          matching against a 10 Hz scan.
+VERIFIED  Both vehicles stopped in this run too: the recorder ended on its stillness condition with
+          the SUV at odom x 17.89 m and the ego at world x 8.89 m, the same values as run B.
+VERIFIED  The filter node was not running: /scan_filtered was absent from the topic list during the
+          run, so every recorded scan is raw.
+NOT VERIFIED  Anything about a run where the ego turns. The ego drives straight with yaw 0 for the
+          whole pass, so the per-frame yaw handling in the recorder and the evaluation is exercised
+          only at yaw = 0.
+
+PART 2 -- MASKING WITH A MOVING EGO
+VERIFIED  The projection and depth gate were copied from the node's current source (lines 95-118 of
+          cross_modal_scan_filter.py, quoted above), with its parameter defaults camera_offset_x 0.57,
+          camera_offset_y 0.0 and depth_tolerance 0.8. The only substitution is YOLOv8n boxes of any
+          class (imgsz 1280, conf 0.15) in place of the MOG2 contours.
+VERIFIED  The ego pose is per frame, taken from the recorded /odom_combined world pose, and enters
+          both the ground-truth transform and the camera position. No fixed ego assumption is used
+          anywhere in the moving-ego path.
+VERIFIED  Headline: over all 1399 frames, masked 512 scan points, of which 511 were genuinely the SUV
+          and 1 was not. PRECISION 99.8%. The parked-ego references are 100% (60 deg, 0 wrongly
+          removed of 335 masked, 2026-09-16) and 97.2% (100 deg experiment, 12 wrongly removed of
+          436). Precision does NOT degrade with a moving ego.
+VERIFIED  The single wrongly removed point is in frame 00500.png, SUV at 3.88 m, one box, 6 points
+          masked, scan-to-image gap -29.0 ms.
+VERIFIED  The 792 frames in which the SUV is behind the camera plane (after the two vehicles pass)
+          produced 0 masked points and therefore 0 false removals, even though 2088 ground-truth SUV
+          returns exist there. A forward camera cannot see them, and nothing else was mistaken for a
+          moving object during a 26 s stretch with the camera itself in motion.
+VERIFIED  Recall by range bin: 8-10 m 71.6% (78/109), 6-8 m 67.4% (97/144), 4-6 m 76.2% (192/252),
+          2-4 m 28.5% (144/506), under 2 m 0.0% (0/452). Above 10 m there are no ground-truth returns
+          at all: the LiDAR's range_max is 10.0 m.
+VERIFIED  Against the parked-ego MOG2 baseline on the same bands (Validations/
+          masking_effectiveness_fixes_2026-09-16.txt): 9-5 m 68.2% here vs 63.3% there; 4-2 m 28.5%
+          vs 56.4%; under 2 m 0.0% vs 0.0%; all bands 34.9% vs 19.6%. So the far field improves and
+          the near field is worse.
+VERIFIED  The near-field loss is a field-of-view effect, not a gate effect: of the 506 ground-truth
+          returns in the 4-2 m band, 362 (71.5%) project outside every YOLO box, 0 are dropped by the
+          depth gate and 0 fail to project. In 20 of the 74 frames in that band a box is clipped at
+          the left image edge, i.e. the SUV is leaving the frame while the 360 deg LiDAR still sees
+          all of it. This is the same structural limit as the parked-ego blind spot, reached sooner
+          because ego and SUV close at 1.0 m/s instead of 0.5 m/s.
+NOT VERIFIED  Why the 4-2 m band is worse than the parked-ego MOG2 run specifically. Both the closing
+          speed (1.0 vs 0.5 m/s, so roughly half as many frames per metre) and the detector differ,
+          and this run cannot separate them. What is measured is where the returns are lost, not
+          which of the two changes caused the band to fall.
+NOT VERIFIED  Any SLAM or drift consequence. No SLAM ran in any of these runs; that is the next step.
+NOT VERIFIED  Any claim about tracking, occlusion handling or multiple moving objects. One SUV, one
+          pass, per-frame detection only.
