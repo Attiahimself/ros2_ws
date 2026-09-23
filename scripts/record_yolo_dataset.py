@@ -12,6 +12,8 @@ Writes, outside both git repos:
                                  (its index into scans.npz, its stamp and the image-to-scan gap)
   <out_dir>/scans.npz            ranges of every recorded /scan (float32, one row per scan), plus
                                  their stamps and the scan geometry
+  <out_dir>/camera_info.json     the live /camera_info intrinsics (fx, cx, fy, cy, width, height,
+                                 distortion), so the evaluation never hardcodes a focal length
   <out_dir>/ego_tf_check.txt     the /tf and /tf_static transforms seen while recording
   <out_dir>/odom_samples.csv     every raw odometry sample of both vehicles (source, stamp, x, y, yaw)
 
@@ -23,7 +25,7 @@ The SUV pose comes from /crossing_vehicle/odom, whose x is likewise distance tra
 Flat script, no function definitions: subscriptions use lambdas that only append to lists, and all
 work happens in the loop below.  Usage: record_yolo_dataset.py <out_dir> [idle_stop_s]
 """
-import sys, os, csv, math, time
+import sys, os, csv, json, math, time
 import numpy as np
 import cv2
 import rclpy
@@ -31,7 +33,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image
 from nav_msgs.msg import Odometry
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import CameraInfo, LaserScan
 from tf2_msgs.msg import TFMessage
 
 out_dir = sys.argv[1]
@@ -50,6 +52,8 @@ node.create_subscription(Image, '/image_raw', lambda m: images.append(m), qos_pr
 node.create_subscription(Odometry, '/crossing_vehicle/odom', lambda m: odoms.append(m), qos_profile_sensor_data)
 node.create_subscription(Odometry, '/odom_combined', lambda m: ego_odoms.append(m), qos_profile_sensor_data)
 node.create_subscription(LaserScan, '/scan', lambda m: scans.append(m), qos_profile_sensor_data)
+cam_infos = []
+node.create_subscription(CameraInfo, '/camera_info', lambda m: cam_infos.append(m), qos_profile_sensor_data)
 node.create_subscription(TFMessage, '/tf', lambda m: tfs.append(('tf', m)), 10)
 node.create_subscription(TFMessage, '/tf_static', lambda m: tfs.append(('tf_static', m)), 10)
 
@@ -59,6 +63,8 @@ ego_rows = []      # every ego world-pose sample, in arrival order
 scan_rows = []     # (stamp, ranges) for every /scan, in arrival order
 scan_meta = {}     # geometry of the first scan, checked against every later one
 scan_geom_changed = 0
+cam_info = None    # last /camera_info seen; the evaluation reads its fx/cx instead of assuming them
+cam_info_changed = 0
 tf_seen = {}       # (topic, parent, child) -> (count, last translation)
 saved = 0
 skipped_no_odom = 0
@@ -100,6 +106,17 @@ while rclpy.ok():
             scan_geom_changed += 1
         scan_rows.append((t, np.asarray(m.ranges, dtype=np.float32)))
 
+    while cam_infos:
+        m = cam_infos.pop(0)
+        info = {'fx': m.k[0], 'fy': m.k[4], 'cx': m.k[2], 'cy': m.k[5], 'skew': m.k[1],
+                'width': m.width, 'height': m.height, 'distortion_model': m.distortion_model,
+                'd': list(m.d), 'k': list(m.k), 'p': list(m.p), 'frame_id': m.header.frame_id,
+                'stamp': m.header.stamp.sec + m.header.stamp.nanosec * 1e-9}
+        if cam_info and (info['fx'] != cam_info['fx'] or info['cx'] != cam_info['cx']
+                         or info['width'] != cam_info['width']):
+            cam_info_changed += 1
+        cam_info = info
+
     while tfs:
         topic, m = tfs.pop(0)
         for tr in m.transforms:
@@ -108,10 +125,10 @@ while rclpy.ok():
             tf_seen[key] = (prev[0] + 1,
                             (tr.transform.translation.x, tr.transform.translation.y, tr.transform.translation.z))
 
-    # save images only once BOTH odometry streams bracket the image stamp and at least one scan has
-    # arrived, so every logged pose is interpolated and never extrapolated
+    # save images only once BOTH odometry streams bracket the image stamp, a scan has arrived and
+    # the intrinsics are known, so every logged pose is interpolated and never extrapolated
     while images:
-        if len(odom_rows) < 2 or len(ego_rows) < 2 or not scan_rows:
+        if len(odom_rows) < 2 or len(ego_rows) < 2 or not scan_rows or cam_info is None:
             break
         m = images[0]
         ts = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
@@ -208,6 +225,9 @@ with open(os.path.join(out_dir, 'odom_samples.csv'), 'w', newline='') as fh:
     for r in ego_rows:
         w.writerow(['ego_world'] + [f'{v:.6f}' for v in r])
 
+with open(os.path.join(out_dir, 'camera_info.json'), 'w') as fh:
+    json.dump(cam_info if cam_info else {}, fh, indent=2)
+
 with open(os.path.join(out_dir, 'ego_tf_check.txt'), 'w') as fh:
     fh.write('Ego pose used for the ground truth is the constant spawn pose from the world SDF:\n')
     fh.write('  roboworks <pose>-9.0 -0.8 0.0625 0 0 0</pose>  (ego_move:=false, so it never moves)\n')
@@ -227,5 +247,11 @@ if dts:
           f'max {max(dts) * 1000:.1f} ms, '
           f'{sum(1 for d in dts if d > 0.05)} frames above the node\'s 0.05 s sync slop', flush=True)
 print(f'recorder: scans with changed geometry: {scan_geom_changed}', flush=True)
+if cam_info:
+    print(f'recorder: live /camera_info fx {cam_info["fx"]} cx {cam_info["cx"]} '
+          f'{cam_info["width"]}x{cam_info["height"]}, changes during the run: {cam_info_changed}',
+          flush=True)
+else:
+    print('recorder: NO /camera_info was received', flush=True)
 node.destroy_node()
 rclpy.shutdown()
