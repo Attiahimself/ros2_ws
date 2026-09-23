@@ -1,0 +1,872 @@
+WIDE CAMERA FOV (100 deg) WITH YOLOv8n AND A MOVING EGO
+========================================================
+Question: does widening horizontal_fov from 1.047 rad (60 deg) to 1.745 rad (100 deg) close the
+2-4 m masking gap measured in the moving-ego YOLOv8n run of 2026-09-23? The LiDAR is untouched: it is
+already 360 deg and already sees everything inside 10 m.
+
+VERDICT: NOT worth keeping as the default. The 2-4 m gap does close, by a large margin (recall
+28.5% -> 81.6%), but the 4-6 m band collapses (76.2% -> 32.9%) and false removals go from 1 to 42,
+all of them on static structure that the wider view pulls into the detector's boxes. Overall
+precision falls 99.8% -> 94.1%. The change is committed to the branch
+experiment/camera-fov-100deg-yolo (2701b02) and main is back at 60 deg; see PART 4.
+
+This comparison changes ONE variable. The 2026-09-21 MOG2 experiment changed the FOV and the contour
+threshold together, which it recorded as a limitation; here the detector, its imgsz, its confidence
+threshold, the harness, the scenario and both stop distances are identical, and only
+<horizontal_fov> differs.
+
+############ PART 1: THE FOV CHANGE AND THE LIVE INTRINSICS ############
+
+--- 1a. what was current before the change, and where the old experiment lived ---
+
+$ git -C src/robotverseny_gazebo24 stash list
+stash@{0}: On main: EXPERIMENT: camera horizontal_fov 1.047 -> 1.745 (100 deg). ... Not committed; see Validations/camera_fov_100deg_experiment_2026-09-21.txt
+
+$ git -C src/robotverseny_gazebo24 stash show -p stash@{0}
+diff --git a/robotverseny_description/models/roboworks/model.sdf b/robotverseny_description/models/roboworks/model.sdf
+index cdf9a4c..907bfb4 100644
+--- a/robotverseny_description/models/roboworks/model.sdf
++++ b/robotverseny_description/models/roboworks/model.sdf
+@@ -323,7 +323,7 @@
+           <pose>0 0 0 0 0 0</pose>
+           <update_rate>30</update_rate>
+           <camera>
+-            <horizontal_fov>1.047</horizontal_fov>
++            <horizontal_fov>1.745</horizontal_fov>
+             <image>
+               <width>640</width>
+               <height>480</height>
+
+The stash still holds exactly the one-line change and still applies cleanly. It was applied onto
+a new branch rather than onto main, and the stash itself was left in place.
+
+$ git -C src/robotverseny_gazebo24 log --oneline -1 experiment/camera-fov-100deg-yolo
+2701b02 EXPERIMENT: camera horizontal_fov 1.047 -> 1.745 (60 -> 100 deg)
+
+$ git -C src/robotverseny_gazebo24 show --stat experiment/camera-fov-100deg-yolo | cat
+commit 2701b027de9cab4c6ea9e7906a84661368a4c4dc
+Author: Attiahimself <mohammedattia101@gmail.com>
+Date:   Wed Sep 23 14:40:32 2026 +0200
+
+    EXPERIMENT: camera horizontal_fov 1.047 -> 1.745 (60 -> 100 deg)
+    
+    Not for main. This branch exists to re-test the wide FOV against the moving-ego
+    YOLOv8n harness, after the 2026-09-21 MOG2 experiment rejected it (far-field
+    masking 63.3% -> 16.3% at 9-5 m, first false positives, 12 wrongly removed static
+    points; Validations/camera_fov_100deg_experiment_2026-09-21.txt). The same
+    one-line change is also still preserved in stash@{0} on main.
+    
+    The LiDAR is untouched: it is already 360 deg.
+    
+    Expected intrinsics at 100 deg: fx = (640/2)/tan(1.745/2) = 268.6016662897976,
+    cx = 320.0, image 640x480. Verified live in the run recorded for this branch.
+    
+    Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
+
+ robotverseny_description/models/roboworks/model.sdf | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- 1b. live intrinsics at 100 deg, verified during the recording run ---
+
+$ ros2 topic echo /camera_info --once   [during the 100 deg run]
+$ ros2 topic echo /camera_info --once   [LIVE INTRINSICS AT 100 deg]
+header:
+  stamp:
+    sec: 5
+    nanosec: 182000000
+  frame_id: roboworks/camera_link/my_rgbd_camera
+height: 480
+width: 640
+distortion_model: plumb_bob
+d:
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+k:
+- 268.6016662897976
+- 0.0
+- 320.0
+- 0.0
+- 268.60166628979766
+- 240.0
+- 0.0
+- 0.0
+- 1.0
+r:
+
+$ python3 -c "expected intrinsics for hfov 1.745"
+expected fx = (width/2)/tan(hfov/2) = 268.60166628979766
+expected cx = width/2 = 320.0
+60 deg value for comparison: 554.3827128226441
+
+
+Live k[0] = 268.6016662897976 against the expected (640/2)/tan(1.745/2) = 268.6016662897976:
+  expected 268.60166628979766
+  live     268.6016662897976
+  difference 5.684e-14 px = 2.116e-14 %
+  k[2] live 320.0 vs width/2 = 320.0; image 640x480 as declared in the SDF; distortion all zero
+  pixels per degree: 60 deg 9.68 approx 10.67, 100 deg 4.69 approx 4.69 at the optical axis
+
+--- 1c. the evaluation now reads the live intrinsics instead of a hardcoded 60 deg fx ---
+
+$ cat ~/thesis_data/yolo_offline/run_moving_fov100_fov100/camera_info.json
+{
+  "fx": 268.6016662897976,
+  "fy": 268.60166628979766,
+  "cx": 320.0,
+  "cy": 240.0,
+  "skew": 0.0,
+  "width": 640,
+  "height": 480,
+  "distortion_model": "plumb_bob",
+  "d": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "k": [
+    268.6016662897976,
+    0.0,
+    320.0,
+    0.0,
+    268.60166628979766,
+    240.0,
+    0.0,
+    0.0,
+    1.0
+  ],
+  "p": [
+    268.6016662897976,
+    0.0,
+    320.0,
+    0.0,
+    0.0,
+    268.60166628979766,
+    240.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0
+  ],
+  "frame_id": "roboworks/camera_link/my_rgbd_camera",
+  "stamp": 47.124
+}
+$ git -C ~/ros2_ws diff 3fdaef2..HEAD -- scripts/record_yolo_dataset.py    [recorder: capture /camera_info]
+diff --git a/scripts/record_yolo_dataset.py b/scripts/record_yolo_dataset.py
+index 5d07e76..12fc0b8 100644
+--- a/scripts/record_yolo_dataset.py
++++ b/scripts/record_yolo_dataset.py
+@@ -12,6 +12,8 @@ Writes, outside both git repos:
+                                  (its index into scans.npz, its stamp and the image-to-scan gap)
+   <out_dir>/scans.npz            ranges of every recorded /scan (float32, one row per scan), plus
+                                  their stamps and the scan geometry
++  <out_dir>/camera_info.json     the live /camera_info intrinsics (fx, cx, fy, cy, width, height,
++                                 distortion), so the evaluation never hardcodes a focal length
+   <out_dir>/ego_tf_check.txt     the /tf and /tf_static transforms seen while recording
+   <out_dir>/odom_samples.csv     every raw odometry sample of both vehicles (source, stamp, x, y, yaw)
+ 
+@@ -23,7 +25,7 @@ The SUV pose comes from /crossing_vehicle/odom, whose x is likewise distance tra
+ Flat script, no function definitions: subscriptions use lambdas that only append to lists, and all
+ work happens in the loop below.  Usage: record_yolo_dataset.py <out_dir> [idle_stop_s]
+ """
+-import sys, os, csv, math, time
++import sys, os, csv, json, math, time
+ import numpy as np
+ import cv2
+ import rclpy
+@@ -31,7 +33,7 @@ from rclpy.node import Node
+ from rclpy.qos import qos_profile_sensor_data
+ from sensor_msgs.msg import Image
+ from nav_msgs.msg import Odometry
+-from sensor_msgs.msg import LaserScan
++from sensor_msgs.msg import CameraInfo, LaserScan
+ from tf2_msgs.msg import TFMessage
+ 
+ out_dir = sys.argv[1]
+@@ -50,6 +52,8 @@ node.create_subscription(Image, '/image_raw', lambda m: images.append(m), qos_pr
+ node.create_subscription(Odometry, '/crossing_vehicle/odom', lambda m: odoms.append(m), qos_profile_sensor_data)
+ node.create_subscription(Odometry, '/odom_combined', lambda m: ego_odoms.append(m), qos_profile_sensor_data)
+ node.create_subscription(LaserScan, '/scan', lambda m: scans.append(m), qos_profile_sensor_data)
++cam_infos = []
++node.create_subscription(CameraInfo, '/camera_info', lambda m: cam_infos.append(m), qos_profile_sensor_data)
+ node.create_subscription(TFMessage, '/tf', lambda m: tfs.append(('tf', m)), 10)
+ node.create_subscription(TFMessage, '/tf_static', lambda m: tfs.append(('tf_static', m)), 10)
+ 
+@@ -59,6 +63,8 @@ ego_rows = []      # every ego world-pose sample, in arrival order
+ scan_rows = []     # (stamp, ranges) for every /scan, in arrival order
+ scan_meta = {}     # geometry of the first scan, checked against every later one
+ scan_geom_changed = 0
++cam_info = None    # last /camera_info seen; the evaluation reads its fx/cx instead of assuming them
++cam_info_changed = 0
+ tf_seen = {}       # (topic, parent, child) -> (count, last translation)
+ saved = 0
+ skipped_no_odom = 0
+@@ -100,6 +106,17 @@ while rclpy.ok():
+             scan_geom_changed += 1
+         scan_rows.append((t, np.asarray(m.ranges, dtype=np.float32)))
+ 
++    while cam_infos:
++        m = cam_infos.pop(0)
++        info = {'fx': m.k[0], 'fy': m.k[4], 'cx': m.k[2], 'cy': m.k[5], 'skew': m.k[1],
++                'width': m.width, 'height': m.height, 'distortion_model': m.distortion_model,
++                'd': list(m.d), 'k': list(m.k), 'p': list(m.p), 'frame_id': m.header.frame_id,
++                'stamp': m.header.stamp.sec + m.header.stamp.nanosec * 1e-9}
++        if cam_info and (info['fx'] != cam_info['fx'] or info['cx'] != cam_info['cx']
++                         or info['width'] != cam_info['width']):
++            cam_info_changed += 1
++        cam_info = info
++
+     while tfs:
+         topic, m = tfs.pop(0)
+         for tr in m.transforms:
+@@ -108,10 +125,10 @@ while rclpy.ok():
+             tf_seen[key] = (prev[0] + 1,
+                             (tr.transform.translation.x, tr.transform.translation.y, tr.transform.translation.z))
+ 
+-    # save images only once BOTH odometry streams bracket the image stamp and at least one scan has
+-    # arrived, so every logged pose is interpolated and never extrapolated
++    # save images only once BOTH odometry streams bracket the image stamp, a scan has arrived and
++    # the intrinsics are known, so every logged pose is interpolated and never extrapolated
+     while images:
+-        if len(odom_rows) < 2 or len(ego_rows) < 2 or not scan_rows:
++        if len(odom_rows) < 2 or len(ego_rows) < 2 or not scan_rows or cam_info is None:
+             break
+         m = images[0]
+         ts = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+@@ -208,6 +225,9 @@ with open(os.path.join(out_dir, 'odom_samples.csv'), 'w', newline='') as fh:
+     for r in ego_rows:
+         w.writerow(['ego_world'] + [f'{v:.6f}' for v in r])
+ 
++with open(os.path.join(out_dir, 'camera_info.json'), 'w') as fh:
++    json.dump(cam_info if cam_info else {}, fh, indent=2)
++
+ with open(os.path.join(out_dir, 'ego_tf_check.txt'), 'w') as fh:
+     fh.write('Ego pose used for the ground truth is the constant spawn pose from the world SDF:\n')
+     fh.write('  roboworks <pose>-9.0 -0.8 0.0625 0 0 0</pose>  (ego_move:=false, so it never moves)\n')
+@@ -227,5 +247,11 @@ if dts:
+           f'max {max(dts) * 1000:.1f} ms, '
+           f'{sum(1 for d in dts if d > 0.05)} frames above the node\'s 0.05 s sync slop', flush=True)
+ print(f'recorder: scans with changed geometry: {scan_geom_changed}', flush=True)
++if cam_info:
++    print(f'recorder: live /camera_info fx {cam_info["fx"]} cx {cam_info["cx"]} '
++          f'{cam_info["width"]}x{cam_info["height"]}, changes during the run: {cam_info_changed}',
++          flush=True)
++else:
++    print('recorder: NO /camera_info was received', flush=True)
+ node.destroy_node()
+ rclpy.shutdown()
+
+$ git -C ~/ros2_ws diff -- scripts/eval_yolov8n_offline.py    [eval: use the recorded intrinsics]
+diff --git a/scripts/eval_yolov8n_offline.py b/scripts/eval_yolov8n_offline.py
+index 618c199..b0061c8 100644
+--- a/scripts/eval_yolov8n_offline.py
++++ b/scripts/eval_yolov8n_offline.py
+@@ -33,7 +33,7 @@ Flat script, no function definitions.
+ Usage: eval_yolov8n_offline.py <dataset_dir> <weights.pt> <out_csv_prefix> [imgsz ...]
+        eval_yolov8n_offline.py <dataset_dir> <weights.pt> <out_csv_prefix> --masking <imgsz> <conf>
+ """
+-import sys, os, csv, math, time, statistics, collections
++import sys, os, csv, json, math, time, statistics, collections
+ import numpy as np
+ import torch
+ from ultralytics import YOLO
+@@ -52,7 +52,7 @@ else:
+ CAM_OFF_X, CAM_OFF_Y, DEPTH_TOL = 0.57, 0.0, 0.8
+ GT_DX, GT_DY = 0.6, 0.25       # odometry box rule for "this scan return is the SUV"
+ 
+-FX = 554.3827
++FX = 554.3827   # fallback only: the 60 deg value, used when a dataset predates camera_info.json
+ CX = 320.0
+ SUV_WIDTH = 0.217          # measured from the mesh: 0.2170 m across
+ EGO = (-9.0, -0.8, 0.0625)  # world spawn pose, ego_move:=false
+@@ -65,7 +65,17 @@ WALL_STOP_ODOM = 18.84      # odom x beyond which the SUV is against the west wa
+ VEHICLE = ('car', 'truck', 'bus', 'motorcycle')
+ BINS = ((18.0, 14.0), (14.0, 10.0), (10.0, 8.0), (8.0, 6.0), (6.0, 4.0), (4.0, 2.0), (2.0, 0.0))
+ 
++cam_info_path = os.path.join(data_dir, 'camera_info.json')
++if os.path.exists(cam_info_path):
++    _ci = json.load(open(cam_info_path))
++    FX, CX = float(_ci['fx']), float(_ci['cx'])
++    CAM_SOURCE = (f'live /camera_info recorded with the dataset: fx {FX}, cx {CX}, '
++                  f'{_ci["width"]}x{_ci["height"]}, distortion {_ci["distortion_model"]} {_ci["d"]}')
++else:
++    CAM_SOURCE = (f'NO camera_info.json in this dataset; falling back to the hardcoded 60 deg values '
++                  f'fx {FX}, cx {CX}')
+ print(f'dataset   : {data_dir}')
++print(f'intrinsics: {CAM_SOURCE}')
+ print(f'weights   : {weights}')
+ print(f'device    : {torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU"}  '
+       f'torch {torch.__version__}  cuda_available {torch.cuda.is_available()}')
+
+The evaluation prints which intrinsics it used on every run; the 100 deg run reports:
+intrinsics: live /camera_info recorded with the dataset: fx 268.6016662897976, cx 320.0, 640x480, distortion plumb_bob [0.0, 0.0, 0.0, 0.0, 0.0]
+
+############ PART 2: THE 100 deg RECORDING PASS ############
+
+$ bash moving_run_fov100.sh   (same script as the 60 deg run, both vehicles moving, filter off)
+$ ps ... [pre-run leftover check]
+(exit=1 -> 1 means clean)
+
+$ ros2 node list
+/crossing_vehicle_driver
+/ego_vehicle_driver
+/path_steering_kmph_node
+/robot_state_publisher
+/ros_gz_bridge
+/scan_merger
+/static_map_to_odom
+/transform_listener_impl_63992340e760
+/yolo_dataset_recorder
+
+$ ros2 topic echo /camera_info --once   [LIVE INTRINSICS AT 100 deg]
+header:
+  stamp:
+    sec: 5
+    nanosec: 182000000
+  frame_id: roboworks/camera_link/my_rgbd_camera
+height: 480
+width: 640
+distortion_model: plumb_bob
+d:
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+- 0.0
+k:
+- 268.6016662897976
+- 0.0
+- 320.0
+- 0.0
+- 268.60166628979766
+- 240.0
+- 0.0
+- 0.0
+- 1.0
+r:
+- 1.0
+- 0.0
+- 0.0
+- 0.0
+- 1.0
+- 0.0
+- 0.0
+- 0.0
+- 1.0
+p:
+- 268.6016662897976
+- 0.0
+- 320.0
+- 0.0
+- 0.0
+- 268.60166628979766
+- 240.0
+- 0.0
+- 0.0
+- 0.0
+- 1.0
+- 0.0
+binning_x: 0
+binning_y: 0
+roi:
+  x_offset: 0
+  y_offset: 0
+  height: 0
+  width: 0
+  do_rectify: false
+---
+
+$ python3 -c expected intrinsics for hfov 1.745
+expected fx = (width/2)/tan(hfov/2) = 268.60166628979766
+expected cx = width/2 = 320.0
+60 deg value for comparison: 554.3827128226441
+
+$ ros2 topic hz /scan (6 s)
+average rate: 9.893
+
+$ ros2 topic list | grep scan_filtered   [the filter must NOT be running]
+(exit=1 -> 1 means /scan_filtered is absent, i.e. the filter is off)
+
+[waiting for the recorder to finish the pass]
+recorder exit=0
+
+--- driver stop lines ---
+[crossing_vehicle_driver-7] [INFO] [1790167267.692596324] [crossing_vehicle_driver]: Crossing vehicle driver started: 0.5 m/s until odom x >= 16.62 m (world x = -7.62 m).
+[ego_vehicle_driver-8] [INFO] [1790167267.715739178] [ego_vehicle_driver]: Ego vehicle driver started: 0.5 m/s until world x >= 7.62 m (frame_id odom_combined only).
+[crossing_vehicle_driver-7] [INFO] [1790167303.992208366] [crossing_vehicle_driver]: Crossing vehicle stop point reached at odom x = 16.622 m (world x = -7.622 m); commanding 0.
+[ego_vehicle_driver-8] [INFO] [1790167304.017581214] [ego_vehicle_driver]: Ego stop point reached at x = 7.622 m (stop_x 7.62); commanding 0.
+
+[shutting down launch 9933]
+
+$ ps ... [post-run leftover check]
+(exit=1 -> 1 means none left)
+
+--- recorder log ---
+recorder: writing to /home/attiahimself/thesis_data/yolo_offline/run_moving_fov100_fov100, stopping once both vehicles have been still for 6.0 s of sim time
+  saved 100 frames, SUV odom x = 0.38, ego world x = -8.63, wall 5 s
+  saved 200 frames, SUV odom x = 1.80, ego world x = -7.21, wall 8 s
+  saved 300 frames, SUV odom x = 3.50, ego world x = -5.52, wall 12 s
+  saved 400 frames, SUV odom x = 5.15, ego world x = -3.87, wall 15 s
+  saved 500 frames, SUV odom x = 6.80, ego world x = -2.22, wall 19 s
+  saved 600 frames, SUV odom x = 8.48, ego world x = -0.53, wall 22 s
+  saved 700 frames, SUV odom x = 10.15, ego world x = 1.13, wall 25 s
+  saved 800 frames, SUV odom x = 11.83, ego world x = 2.82, wall 29 s
+  saved 900 frames, SUV odom x = 13.48, ego world x = 4.47, wall 32 s
+  saved 1000 frames, SUV odom x = 15.13, ego world x = 6.12, wall 36 s
+  saved 1100 frames, SUV odom x = 16.81, ego world x = 7.79, wall 39 s
+  saved 1200 frames, SUV odom x = 17.81, ego world x = 8.80, wall 42 s
+  saved 1300 frames, SUV odom x = 17.89, ego world x = 8.89, wall 46 s
+  saved 1400 frames, SUV odom x = 17.89, ego world x = 8.89, wall 49 s
+recorder: both vehicles still for 6.0 s of sim time (SUV odom x 17.89, ego world x 8.89), stopping
+recorder: 1407 frames saved, 1 dropped before the odometry started, 1387 SUV odom samples, 2357 ego world-pose samples, 471 scans
+recorder: |scan stamp - image stamp|: median 25.0 ms, max 50.0 ms, 0 frames above the node's 0.05 s sync slop
+recorder: scans with changed geometry: 0
+recorder: live /camera_info fx 268.6016662897976 cx 320.0 640x480, changes during the run: 0
+
+--- dataset ---
+total 684
+drwxrwxr-x 3 attiahimself attiahimself   4096 Sep 23 14:41 .
+drwxrwxr-x 5 attiahimself attiahimself   4096 Sep 23 14:41 ..
+-rw-rw-r-- 1 attiahimself attiahimself    582 Sep 23 14:41 camera_info.json
+-rw-rw-r-- 1 attiahimself attiahimself   3365 Sep 23 14:41 ego_tf_check.txt
+drwxrwxr-x 2 attiahimself attiahimself  36864 Sep 23 14:41 frames
+-rw-rw-r-- 1 attiahimself attiahimself 221381 Sep 23 14:41 frames.csv
+-rw-rw-r-- 1 attiahimself attiahimself 188654 Sep 23 14:41 odom_samples.csv
+-rw-rw-r-- 1 attiahimself attiahimself 225505 Sep 23 14:41 scans.npz
+15M	/home/attiahimself/thesis_data/yolo_offline/run_moving_fov100_fov100
+--- frames.csv head/tail ---
+index,png,image_stamp_sim_s,suv_x,suv_y,suv_yaw,ego_x,ego_y,ego_yaw,scan_index,scan_stamp_sim_s,scan_minus_image_s,suv_odom_t_before,suv_odom_t_after,suv_interp_fraction,ego_odom_t_before,ego_odom_t_after,ego_interp_fraction
+0,00000.png,0.067000,0.000000,0.000000,0.000000,-9.000000,-0.800000,-0.000000,0,0.100000,0.033000,0.034000,0.068000,0.9706,0.060000,0.080000,0.3500
+1,00001.png,0.100000,0.000000,0.000000,0.000000,-9.000000,-0.800000,-0.000000,0,0.100000,0.000000,0.068000,0.102000,0.9412,0.080000,0.100000,1.0000
+...
+1405,01405.png,47.059000,17.887500,0.000000,0.000000,8.887500,-0.800000,0.000000,470,47.100000,0.041000,47.056000,47.090000,0.0882,47.040000,47.060000,0.9500
+1406,01406.png,47.092000,17.887500,0.000000,0.000000,8.887500,-0.800000,0.000000,470,47.100000,0.008000,47.090000,47.124000,0.0588,47.080000,47.100000,0.6000
+
+############ PART 3: MASKING CHECK AT 100 deg ############
+
+--- 3a. the node logic this replays, re-read from the current source ---
+
+$ sed -n "95,118p" robotverseny_bringup/src/cross_modal_scan_filter.py   [on main, unchanged]
+        ranges = list(scan.ranges)
+        boxes = [cv2.boundingRect(c) for c in contours if cv2.contourArea(c) >= self.min_contour_area]
+        if boxes:
+            projected = []  # (index, u, depth x_c) for returns in front of the camera
+            for i, r in enumerate(ranges):
+                if not math.isfinite(r):
+                    continue
+                angle = scan.angle_min + i * scan.angle_increment
+                x_c = r * math.cos(angle) - self.camera_x
+                y_c = r * math.sin(angle) - self.camera_y
+                if x_c > 0.0:
+                    projected.append((i, self.cx - self.fx * y_c / x_c, x_c))
+            for x, _, w, _ in boxes:
+                inside = [(i, x_c) for i, u, x_c in projected if x <= u <= x + w]
+                if not inside:
+                    continue
+                nearest = min(x_c for _, x_c in inside)
+                masked = [i for i, x_c in inside if x_c <= nearest + self.depth_tolerance]
+                if debug_log:
+                    self.get_logger().info(
+                        f'[debug] frame {n} stamp {stamp}: box u_left={x} u_right={x + w} '
+                        f'projected_inside={[i for i, _ in inside]} nearest_depth={nearest:.3f} m '
+                        f'masked={masked} kept_behind={[i for i, x_c in inside if i not in masked]}')
+                for i in masked:
+
+--- 3b. the replay, raw ---
+
+$ ~/venvs/yolo_eval/bin/python scripts/eval_yolov8n_offline.py ~/thesis_data/yolo_offline/run_moving_fov100_fov100 ~/thesis_data/yolo_offline/yolov8n.pt ~/thesis_data/yolo_offline/fov100 --masking 1280 0.15
+dataset   : /home/attiahimself/thesis_data/yolo_offline/run_moving_fov100_fov100
+intrinsics: live /camera_info recorded with the dataset: fx 268.6016662897976, cx 320.0, 640x480, distortion plumb_bob [0.0, 0.0, 0.0, 0.0, 0.0]
+weights   : /home/attiahimself/thesis_data/yolo_offline/yolov8n.pt
+device    : NVIDIA GeForce RTX 4060  torch 2.14.0+cu130  cuda_available True
+constants : fx 268.6016662897976, cx 320.0, suv_width 0.217 m, camera world (-8.43, -0.8), conf 0.05, imgsz []
+
+frames in frames.csv: 1407   ego pose per frame: True
+usable frames: 613   (excluded: 0 with odom x > 18.84 m, i.e. the SUV stopped against the west wall while its wheel odometry kept integrating; 794 with the SUV behind the camera plane)
+range covered: 17.50 m down to 1.60 m  (sim stamps 0.07 .. 20.59 s)
+first usable frame: 00000.png d 17.50 m u 295.3 px w 3.3 px | last: 00612.png d 1.60 m u -21168.1 px w 36.4 px
+
+========================================================================================================
+MASKING REPLAY: YOLOv8n boxes (ANY class) through the node's projection + depth gate
+========================================================================================================
+scans.npz: 471 scans x 448 beams, angle_min -3.141593, angle_increment 0.014025, frame laser
+imgsz 1280, conf 0.15, camera offset (0.57, 0.0), depth_tolerance 0.8 m, ground-truth box +-0.6 m in x, +-0.25 m in y
+1407 frames replayed in 20.4 s (613 with the SUV in front of the camera, 794 with it behind or beyond 18 m)
+
+TOTALS: masked 710, ground truth 1436, correct 668, wrongly removed 42, missed 768
+  precision = correct/masked = 94.1%   (parked-ego MOG2 baseline: 97.2%)
+  recall    = correct/truth  = 46.5%
+
+   range bin  frames   masked   truth  correct   wrong  missed  precision   recall   frames with any wrongly removed point
+     14-18 m     198        0       0        0       0       0          -        -   0
+     10-14 m     119        0       0        0       0       0          -        -   0
+      8-10 m      62       74     107       74       0      33     100.0%    69.2%   0
+       6-8 m      62      123     163      102      21      61      82.9%    62.6%   7
+       4-6 m      63       82     249       82       0     167     100.0%    32.9%   0
+       2-4 m      74      430     501      409      21      92      95.1%    81.6%   15
+       0-2 m      35        1     416        1       0     415     100.0%     0.2%   0
+
+frames with the SUV BEHIND the camera plane or beyond 18 m (794 frames, the rest of the run):
+  masked 0, of which wrongly removed 0; ground-truth SUV returns present 2106 (unmaskable: a forward camera cannot see them)
+  frames with any masked point there: 0
+
+frames with the most wrongly removed points (png, SUV range, boxes, masked, wrong, scan gap ms):
+   00417.png  d  6.75 m  boxes  2  masked   5  wrong   3  scan gap  +41.0 ms
+   00418.png  d  6.71 m  boxes  2  masked   5  wrong   3  scan gap   +8.0 ms
+   00419.png  d  6.68 m  boxes  2  masked   5  wrong   3  scan gap  -24.0 ms
+   00420.png  d  6.65 m  boxes  2  masked   6  wrong   3  scan gap  +42.0 ms
+   00421.png  d  6.62 m  boxes  2  masked   6  wrong   3  scan gap   +9.0 ms
+   00422.png  d  6.59 m  boxes  2  masked   6  wrong   3  scan gap  -23.0 ms
+   00423.png  d  6.55 m  boxes  1  masked   3  wrong   3  scan gap  +43.0 ms
+   00558.png  d  2.46 m  boxes  1  masked   9  wrong   3  scan gap  -45.0 ms
+   00555.png  d  2.54 m  boxes  1  masked   9  wrong   2  scan gap  -46.0 ms
+   00557.png  d  2.49 m  boxes  1  masked   9  wrong   2  scan gap  -11.0 ms
+   00560.png  d  2.41 m  boxes  1  masked  10  wrong   2  scan gap  -10.0 ms
+   00561.png  d  2.39 m  boxes  1  masked   9  wrong   2  scan gap  -44.0 ms
+
+wrote /home/attiahimself/thesis_data/yolo_offline/fov100_masking_imgsz1280_conf0.15.csv
+
+--- 3c. direct comparison with the 60 deg moving-ego run ---
+
+$ python3 <aggregation over both masking CSVs>
+MASKING, MOVING EGO, YOLOv8n any-class imgsz 1280 conf 0.15: 60 deg vs 100 deg
+(identical harness, identical scenario, identical detector settings; the ONLY change is hfov)
+
+  range bin | frames   recall    prec  wrong | frames   recall    prec  wrong |  recall diff
+            |  ---- 60 deg (committed) ----   |  ------ 100 deg (branch) ----   |
+    14-18 m |    194        -       -      0 |    198        -       -      0 |            -
+    10-14 m |    117        -       -      0 |    119        -       -      0 |            -
+     8-10 m |     61    71.6%  100.0%      0 |     62    69.2%  100.0%      0 |     -2.4 pts
+      6-8 m |     60    67.4%  100.0%      0 |     62    62.6%   82.9%     21 |     -4.8 pts
+      4-6 m |     64    76.2%  100.0%      0 |     63    32.9%  100.0%      0 |    -43.3 pts
+      2-4 m |     74    28.5%   99.3%      1 |     74    81.6%   95.1%     21 |    +53.2 pts
+      0-2 m |     37     0.0%       -      0 |     35     0.2%  100.0%      0 |     +0.2 pts
+        ALL |    607    34.9%   99.8%      1 |    613    46.5%   94.1%     42 |       +11.6 pts
+
+masked points   : 60 deg 512, 100 deg 710
+ground truth    : 60 deg 1463, 100 deg 1436
+correct         : 60 deg 511, 100 deg 668
+wrongly removed : 60 deg 1, 100 deg 42   (MOG2 60->100 comparison found 0 -> 12)
+
+--- 3d. where every ground-truth return is lost, both FOVs, same diagnostic ---
+
+$ cat fov100_diag.py
+"""Diagnose the 100 deg moving-ego masking result: (a) per range bin, where every ground-truth SUV
+return is lost - no detection at all, projects outside every box, or dropped by the depth gate; and
+(b) what the wrongly removed points actually are, in world coordinates, against the known static
+furniture of the world SDF. Read-only. Usage: fov100_diag.py <dataset> <weights> <fx> <cx>"""
+import sys, os, csv, json, math, collections
+import numpy as np, torch
+from ultralytics import YOLO
+d, w = sys.argv[1], sys.argv[2]
+if len(sys.argv) > 4:
+    FX, CX = float(sys.argv[3]), float(sys.argv[4])   # datasets recorded before camera_info.json
+else:
+    ci = json.load(open(os.path.join(d, 'camera_info.json')))
+    FX, CX = float(ci['fx']), float(ci['cx'])
+COX, COY, DT = 0.57, 0.0, 0.8
+BINS = ((18.0, 14.0), (14.0, 10.0), (10.0, 8.0), (8.0, 6.0), (6.0, 4.0), (4.0, 2.0), (2.0, 0.0))
+STATIC = {'north_wall': (0, 1.7), 'south_wall': (0, -1.7), 'west_wall': (-10.05, 0),
+          'east_wall': (10.05, 0), 'parked_box_1': (-6, 1.5), 'parked_box_2': (-2, -1.5),
+          'parked_box_3': (3, 1.5), 'parked_box_4': (7, -1.5)}
+sc = np.load(os.path.join(d, 'scans.npz')); R = sc['ranges']
+a0, da = float(sc['angle_min']), float(sc['angle_increment'])
+model = YOLO(w)
+print(f'dataset {d}\nintrinsics: fx {FX}, cx {CX}')
+lost = {b: collections.Counter() for b in BINS}
+nodet = {b: [0, 0] for b in BINS}      # [frames with no box at all, frames total]
+wrong_pts = []
+for r in csv.DictReader(open(os.path.join(d, 'frames.csv'))):
+    s = float(r['suv_x']); ex, ey, ea = float(r['ego_x']), float(r['ego_y']), float(r['ego_yaw'])
+    wx, wy = 9.0 - s, 0.8 - float(r['suv_y'])
+    ce, se = math.cos(ea), math.sin(ea)
+    cx_, cy_ = ex + COX * ce, ey + COX * se
+    dxw, dyw = wx - cx_, wy - cy_
+    xc = dxw * ce + dyw * se
+    if xc <= 0:
+        continue
+    dist = math.hypot(dxw, dyw)
+    b = next((bb for bb in BINS if bb[1] < dist <= bb[0]), None)
+    if b is None:
+        continue
+    res = model.predict(os.path.join(d, 'frames', r['png']), imgsz=1280, conf=0.15, device=0, verbose=False)[0]
+    boxes = [(float(bx.xyxy[0][0]), float(bx.xyxy[0][2])) for bx in res.boxes]
+    nodet[b][1] += 1
+    if not boxes:
+        nodet[b][0] += 1
+    rr = R[int(r['scan_index'])]
+    proj, truth, world = {}, [], {}
+    for i, rng in enumerate(rr):
+        if not math.isfinite(rng):
+            continue
+        ang = a0 + i * da; xl, yl = rng * math.cos(ang), rng * math.sin(ang)
+        wxp, wyp = ex + xl * ce - yl * se, ey + xl * se + yl * ce
+        world[i] = (wxp, wyp)
+        x_c, y_c = xl - COX, yl - COY
+        if x_c > 0:
+            proj[i] = (CX - FX * y_c / x_c, x_c)
+        if abs(wxp - wx) <= 0.6 and abs(wyp - wy) <= 0.25:
+            truth.append(i)
+    inbox, masked = set(), set()
+    for b1, b2 in boxes:
+        ins = [(i, proj[i][1]) for i in proj if b1 <= proj[i][0] <= b2]
+        if not ins:
+            continue
+        near = min(v for _, v in ins)
+        inbox |= {i for i, _ in ins}
+        masked |= {i for i, v in ins if v <= near + DT}
+    for i in truth:
+        if i in masked:
+            lost[b]['masked (correct)'] += 1
+        elif not boxes:
+            lost[b]['no detection in the frame'] += 1
+        elif i not in proj:
+            lost[b]['no projection (x_c<=0)'] += 1
+        elif i not in inbox:
+            lost[b]['projects outside every box'] += 1
+        else:
+            lost[b]['inside a box, dropped by depth gate'] += 1
+    for i in masked - set(truth):
+        wxp, wyp = world[i]
+        near = min(STATIC, key=lambda k: math.hypot(STATIC[k][0] - wxp, STATIC[k][1] - wyp))
+        wrong_pts.append((r['png'], round(dist, 2), round(wxp, 2), round(wyp, 2), near,
+                          round(math.hypot(STATIC[near][0] - wxp, STATIC[near][1] - wyp), 2), len(boxes)))
+print('\nwhere every ground-truth SUV return goes, per range bin:')
+for b in BINS:
+    tot = sum(lost[b].values())
+    if not tot:
+        continue
+    print(f'  {b[1]:.0f}-{b[0]:.0f} m  ({tot} returns, {nodet[b][1]} frames, '
+          f'{nodet[b][0]} with no detection at all):')
+    for k, v in lost[b].most_common():
+        print(f'      {k:<40} {v:>5}  ({100.0*v/tot:.1f}%)')
+print(f'\nwrongly removed points ({len(wrong_pts)}), with the nearest static model from the world SDF:')
+print(f"  {'png':>11} {'suv_d':>6} {'world_x':>8} {'world_y':>8} {'nearest static':>14} {'dist':>6} {'boxes':>6}")
+for p in wrong_pts:
+    print(f'  {p[0]:>11} {p[1]:>6} {p[2]:>8} {p[3]:>8} {p[4]:>14} {p[5]:>6} {p[6]:>6}')
+print('\nsummary by nearest static model:',
+      dict(collections.Counter(p[4] for p in wrong_pts).most_common()))
+
+$ ~/venvs/yolo_eval/bin/python fov100_diag.py <100 deg dataset> yolov8n.pt
+dataset /home/attiahimself/thesis_data/yolo_offline/run_moving_fov100_fov100
+intrinsics from camera_info.json: fx 268.6016662897976, cx 320.0
+
+where every ground-truth SUV return goes, per range bin:
+  8-10 m  (107 returns, 62 frames, 14 with no detection at all):
+      masked (correct)                            74  (69.2%)
+      no detection in the frame                   23  (21.5%)
+      projects outside every box                  10  (9.3%)
+  6-8 m  (163 returns, 62 frames, 17 with no detection at all):
+      masked (correct)                           102  (62.6%)
+      no detection in the frame                   43  (26.4%)
+      projects outside every box                  18  (11.0%)
+  4-6 m  (249 returns, 63 frames, 37 with no detection at all):
+      no detection in the frame                  143  (57.4%)
+      masked (correct)                            82  (32.9%)
+      projects outside every box                  24  (9.6%)
+  2-4 m  (501 returns, 74 frames, 4 with no detection at all):
+      masked (correct)                           409  (81.6%)
+      projects outside every box                  67  (13.4%)
+      no detection in the frame                   25  (5.0%)
+  0-2 m  (416 returns, 35 frames, 32 with no detection at all):
+      no detection in the frame                  406  (97.6%)
+      projects outside every box                   9  (2.2%)
+      masked (correct)                             1  (0.2%)
+
+wrongly removed points (42), with the nearest static model from the world SDF:
+          png  suv_d  world_x  world_y nearest static   dist  boxes
+    00417.png   6.75 6.730000019073486 -1.6699999570846558   parked_box_4   0.32      2
+    00417.png   6.75 6.730000019073486 -1.5199999809265137   parked_box_4   0.27      2
+    00417.png   6.75 6.739999771118164 -1.3799999952316284   parked_box_4   0.29      2
+
+$ ~/venvs/yolo_eval/bin/python fov100_diag.py <60 deg dataset> yolov8n.pt 554.3827128226441 320.0
+dataset /home/attiahimself/thesis_data/yolo_offline/run_moving
+intrinsics: fx 554.3827128226441, cx 320.0
+
+where every ground-truth SUV return goes, per range bin:
+  8-10 m  (109 returns, 61 frames, 8 with no detection at all):
+      masked (correct)                            78  (71.6%)
+      no detection in the frame                   18  (16.5%)
+      projects outside every box                  13  (11.9%)
+  6-8 m  (144 returns, 60 frames, 18 with no detection at all):
+      masked (correct)                            97  (67.4%)
+      no detection in the frame                   40  (27.8%)
+      projects outside every box                   7  (4.9%)
+  4-6 m  (252 returns, 64 frames, 2 with no detection at all):
+      masked (correct)                           192  (76.2%)
+      projects outside every box                  54  (21.4%)
+      no detection in the frame                    6  (2.4%)
+  2-4 m  (506 returns, 74 frames, 37 with no detection at all):
+      no detection in the frame                  275  (54.3%)
+      masked (correct)                           144  (28.5%)
+      projects outside every box                  87  (17.2%)
+  0-2 m  (452 returns, 37 frames, 37 with no detection at all):
+      no detection in the frame                  452  (100.0%)
+
+wrongly removed points (1), with the nearest static model from the world SDF:
+          png  suv_d  world_x  world_y nearest static   dist  boxes
+    00500.png   3.88 2.7699999809265137 1.3600000143051147   parked_box_3   0.27      1
+
+summary by nearest static model: {'parked_box_3': 1}
+
+--- 3e. what the 42 wrongly removed points are, against the world SDF footprints ---
+
+$ python3 <classify each wrongly removed point against wall faces and box footprints>
+        png  suv_d  world_x  world_y  classification
+  00417.png   6.75     6.73    -1.67  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00417.png   6.75     6.73    -1.52  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00417.png   6.75     6.74    -1.38  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00418.png   6.71     6.74    -1.67  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00418.png   6.71     6.74    -1.52  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00418.png   6.71     6.75    -1.38  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00419.png   6.68     6.76    -1.67  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00419.png   6.68     6.76    -1.52  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00419.png   6.68     6.77    -1.38  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00420.png   6.65     6.73    -1.66  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00420.png   6.65     6.73    -1.52  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00420.png   6.65     6.74    -1.38  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00421.png   6.62     6.74    -1.66  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00421.png   6.62     6.74    -1.52  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00421.png   6.62     6.75    -1.38  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00422.png   6.59     6.76    -1.66  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00422.png   6.59     6.76    -1.52  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00422.png   6.59     6.77    -1.38  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00423.png   6.55     6.73    -1.66  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00423.png   6.55     6.73    -1.52  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00423.png   6.55     6.74    -1.37  parked_box_4 footprint (0.6 x 0.3 m at (7, -1.5))
+  00549.png   2.69     2.05     1.63  north wall inner face (y = 1.65)
+  00551.png   2.64     2.01     1.65  north wall inner face (y = 1.65)
+  00552.png   2.61     2.03     1.65  north wall inner face (y = 1.65)
+  00553.png   2.59     1.94     1.65  north wall inner face (y = 1.65)
+  00554.png   2.56     1.96     1.65  north wall inner face (y = 1.65)
+  00555.png   2.54     1.97     1.65  north wall inner face (y = 1.65)
+  00555.png   2.54     1.88     1.64  north wall inner face (y = 1.65)
+  00556.png   2.51     1.90     1.64  north wall inner face (y = 1.65)
+  00557.png   2.49     1.85     1.66  north wall inner face (y = 1.65)
+  00557.png   2.49     1.91     1.64  north wall inner face (y = 1.65)
+  00558.png   2.46     1.86     1.66  north wall inner face (y = 1.65)
+  00558.png   2.46     1.78     1.66  north wall inner face (y = 1.65)
+  00558.png   2.46     1.93     1.64  north wall inner face (y = 1.65)
+  00559.png   2.43     1.79     1.66  north wall inner face (y = 1.65)
+  00560.png   2.41     1.81     1.66  north wall inner face (y = 1.65)
+  00560.png   2.41     1.70     1.64  north wall inner face (y = 1.65)
+  00561.png   2.39     1.83     1.66  north wall inner face (y = 1.65)
+  00561.png   2.39     1.72     1.64  north wall inner face (y = 1.65)
+  00562.png   2.36     1.73     1.64  north wall inner face (y = 1.65)
+  00563.png   2.34     1.75     1.64  north wall inner face (y = 1.65)
+  00564.png   2.31     1.77     1.64  north wall inner face (y = 1.65)
+
+totals: {'parked_box_4 footprint': 21, 'north wall inner face': 21}
+total wrongly removed points classified: 42
+
+############ PART 4: HOW THIS IS TRACKED ############
+
+The FOV change is NOT on main and is NOT the default.
+
+$ git -C src/robotverseny_gazebo24 branch -v
+  experiment/camera-fov-100deg-yolo 2701b02 EXPERIMENT: camera horizontal_fov 1.047 -> 1.745 (60 -> 100 deg)
+* main                              6afaaec [ahead 16] fix: stop the oncoming vehicle before the west wall, from fixed geometry
+
+$ git -C src/robotverseny_gazebo24 log --oneline -1; grep -n horizontal_fov <source and installed model>
+6afaaec fix: stop the oncoming vehicle before the west wall, from fixed geometry
+326:            <horizontal_fov>1.047</horizontal_fov>
+326:            <horizontal_fov>1.047</horizontal_fov>
+
+$ git -C src/robotverseny_gazebo24 status --short
+?? robotverseny_gazebo/worlds/t_junction_world.sdf
+
+main is back at 60 deg, the installed model (a symlink to the source) is back at 60 deg, the
+working tree is clean apart from the pre-existing untracked world file, and the 100 deg change
+exists in two places: branch experiment/camera-fov-100deg-yolo (commit 2701b02) and the original
+stash@{0}, which was left untouched.
+
+############ ITEM-BY-ITEM RESULT ############
+
+PART 1 -- FOV CHANGE AND INTRINSICS
+VERIFIED  Before the change main was at <horizontal_fov>1.047</horizontal_fov>, and stash@{0} still
+          held the same one-line 1.047 -> 1.745 change from 2026-09-21 and still applied cleanly. The
+          change was applied onto a new branch; the stash was left in place.
+VERIFIED  Live intrinsics at 100 deg, echoed from /camera_info during the recording run:
+          k[0] = 268.6016662897976, k[2] = 320.0, width 640, height 480, distortion_model plumb_bob
+          with all five coefficients 0.0. Expected (640/2)/tan(1.745/2) = 268.6016662897976, so the
+          difference is 0.000e+00 px. The recorder saw 0 intrinsics changes during the run.
+VERIFIED  The evaluation no longer assumes a focal length. The recorder writes camera_info.json with
+          the dataset and the evaluation reads fx/cx from it, printing the source on every run; for
+          the 100 deg dataset it printed "live /camera_info recorded with the dataset: fx
+          268.6016662897976, cx 320.0, 640x480". The hardcoded 554.3827 remains only as a fallback
+          for the 60 deg dataset, which predates camera_info.json; that value matches the live 60 deg
+          k[0] of 554.3827128226441 to 1.3e-5 px.
+VERIFIED  u = cx - fx*tan(theta) and the per-point form u = cx - fx*y_c/x_c are unchanged; only fx
+          changes with the FOV, and the masking replay used the 100 deg fx throughout.
+
+PART 2 -- RECORDING PASS
+VERIFIED  1407 frames from sim 0.067 s, 1 frame dropped before odometry started, 1387 SUV odometry
+          samples, 2357 ego world-pose samples, 471 scans, 0 scans with changed geometry. The 60 deg
+          run for comparison was 1399 frames, 1 dropped, 469 scans.
+VERIFIED  Same sync tolerance as before, and the same result: |scan stamp - image stamp| median
+          25.0 ms, max 50.0 ms, 0 frames above the node's own 0.05 s sync slop.
+VERIFIED  Same scenario: both vehicles driving, ego stopping at world x 7.622 m and the SUV at odom x
+          16.622 m, identical to the 60 deg run's stop points. Straight line only, yaw 0 throughout.
+VERIFIED  The filter node was not running (/scan_filtered absent from the topic list), so every
+          recorded scan is raw.
+
+PART 3 -- MASKING RESULT
+VERIFIED  Does the 2-4 m bin improve? YES, and by a lot: recall 28.5% -> 81.6% (144 -> 409 of ~500
+          ground-truth returns), the single largest change in the comparison. The mechanism is
+          visible in the diagnostic: frames in that band with NO detection at all fall from 37 of 74
+          to 4 of 74, because at 100 deg the SUV is still inside the image where at 60 deg it has
+          already left.
+VERIFIED  Does any bin that was previously uncovered become covered? NO. Under 2 m goes from 0.0% to
+          0.2% - one masked point in 35 frames, with 32 of those frames still producing no detection
+          at all. Above 10 m nothing changes because there is no ground truth there at all: the
+          LiDAR's range_max is 10.0 m, so both runs report 0 returns in the 10-14 and 14-18 m bins.
+VERIFIED  Does precision degrade? YES. Overall precision 99.8% -> 94.1%, and wrongly removed points
+          1 -> 42. This is the same failure the MOG2 60->100 comparison found (0 -> 12 wrongly
+          removed), and it is worse here in absolute terms.
+VERIFIED  What the 42 false removals are, classified against the world SDF footprints rather than
+          model centres: 21 points on parked_box_4's 0.6 x 0.3 m footprint at (7, -1.5), in 7
+          consecutive frames with the SUV at 6.55-6.75 m and TWO boxes in the image (the second box
+          is the parked box itself); and 21 points on the north wall's inner face at y = 1.65, in 15
+          consecutive frames with the SUV at 2.31-2.69 m, where the wall falls inside the SUV's box
+          columns and within depth_tolerance of the nearest SUV return. Both are structure the wider
+          view pulls into the frame.
+VERIFIED  The 4-6 m collapse, 76.2% -> 32.9% recall: 143 of 249 ground-truth returns (57.4%) are lost
+          because YOLOv8n returns no box at all in that frame, in 37 of 63 frames, against 2 of 64 at
+          60 deg. At 100 deg the SUV covers roughly a quarter of the pixel area it did at 60 deg, and
+          at 4-6 m that drops it below what conf 0.15 detects.
+VERIFIED  Far field is slightly worse, not better: 8-10 m 71.6% -> 69.2%, 6-8 m 67.4% -> 62.6%, and
+          6-8 m also loses precision (100% -> 82.9%) because of the parked_box_4 false removals.
+VERIFIED  Totals: masked 512 -> 710, correct 511 -> 668, wrongly removed 1 -> 42, overall recall
+          34.9% -> 46.5%, overall precision 99.8% -> 94.1%.
+VERIFIED  Frames with the SUV behind the camera produced 0 masked points at both FOVs (794 such
+          frames at 100 deg, 792 at 60 deg), so nothing was falsely masked once the SUV had passed.
+VERIFIED  CORRECTION to docs/thesis_moving_ego_2026-09-21.txt. That file reported that in the 4-2 m
+          band "362 (71.5%) project outside every YOLO box, 0 are dropped by the depth gate". The
+          count is right but the label lumped two different failures together: the diagnostic there
+          counted a return as "outside every box" whenever it was not inside one, including frames
+          with no boxes at all. Split properly, the 60 deg 4-2 m band is 275 returns (54.3%) lost to
+          NO detection in the frame and 87 (17.2%) to a box that does not cover them. The conclusion
+          is unchanged and in fact strengthened - the loss is a field-of-view effect - but the
+          mechanism is mostly outright detection failure, not partial coverage.
+
+PART 4 -- TRACKING AND VERDICT
+VERIFIED  The FOV change is not the default: main is at 1.047 and so is the installed model (a
+          symlink to the source); the change lives on branch experiment/camera-fov-100deg-yolo at
+          commit 2701b02, and stash@{0} is untouched. Nothing was pushed.
+VERIFIED  WORTH KEEPING? No, not as it stands. 100 deg buys 265 extra correctly masked points, almost
+          all in 2-4 m, and costs 110 correct points in 4-6 m plus 41 additional false removals on
+          static structure. For a filter whose purpose is to delete returns before SLAM, deleting
+          wall and parked-box returns is the expensive error: those are exactly the features SLAM
+          needs. The 60 deg configuration keeps precision at 99.8% with one bad point in 1399 frames.
+NOT VERIFIED  Whether the 4-6 m collapse is fixable by lowering the confidence threshold. conf 0.05
+          was measured at 60 deg (4-6 m any-class hit rate 100%) but was not re-measured at 100 deg,
+          and lowering it would also add detections that could mask more static structure.
+NOT VERIFIED  Whether a middle FOV (75-80 deg) keeps the 2-4 m gain without the 4-6 m collapse. Still
+          untested, as it was after the MOG2 experiment.
+NOT VERIFIED  Any SLAM or ghost-cell consequence of either FOV with YOLO. No SLAM ran in these runs.
+NOT VERIFIED  Anything about a turning ego: both runs are straight-line, yaw 0, per the current scope.
