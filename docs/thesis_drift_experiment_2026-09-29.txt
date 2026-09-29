@@ -2036,3 +2036,367 @@ GATE /home/attiahimself/thesis_data/drift/n5/extract/scans.npz: SUV-band returns
 saved /home/attiahimself/thesis_data/drift/n5/replay_raw/replay.npz: slam tf 1234, gt 2483, scans 496, maps 6 (last 401x67 @ 0.05000000074505806)
 slam log warnings/errors: 0
 OFFLINE DONE
+
+
+####################################################################################################
+####################################################################################################
+CORRECTION -- 2026-09-29 (later the same day), requested by the project owner
+####################################################################################################
+####################################################################################################
+Scope   : reprocessing of the SAME saved 5 + 5 recordings and 30 replays in ~/thesis_data/drift.
+          No simulator runs, no new replays. Computation: the script at the end of this section
+          (reuses drift()/ghosts() from scripts/drift_analyze.py at 0981952); its raw output follows it.
+Status  : this section SUPERSEDES the statements listed under "Superseded" below. Everything above
+          this line is left as it was committed (6c9baa6), for the record.
+
+C1. GHOST-CELL METRIC -- the confirmed definition (i)/(ii) is INVALID for the moving-ego scenario
+--------------------------------------------------------------------------------------------------
+VERIFIED  The unchanged definition (occupied >= 65, y [0.5, 1.1], x > -9.8) counts the EAST WALL. Every
+          occupied cell it counted, in all 30 replays, lies at x >= 9.8 (column "old: x>=9.8" equals
+          column "old (i)" in every row of the raw output). It is not a secondary reading of the SUV; it
+          measures where the east wall lands in the map. It is withdrawn.
+VERIFIED  Corrected metric, now the primary and only ghost-cell metric: occupied >= 65, y [0.5, 1.1],
+          -9.8 < x < 9.8 (both end walls excluded). The maps are ternary (-1 / 0 / 100 only, checked over
+          all 30), so the threshold hides no partially occupied cells.
+          Per condition (n = 5 each), corrected ghost cells:
+            RAW       0, 0, 0, 0, 0   mean 0.0 sd 0.0
+            YOLO      0, 0, 0, 0, 0   mean 0.0 sd 0.0
+            ORACLE-A  0, 0, 0, 0, 0   mean 0.0 sd 0.0
+            ORACLE-B  0, 0, 0, 0, 0   mean 0.0 sd 0.0   (reference)
+            NO-SUV    0, 0, 0, 0, 0   mean 0.0 sd 0.0
+            RAW replay 2 (control) 0, 0, 0, 0, 0
+          Pairwise RAW vs YOLO, YOLO vs ORACLE-A, YOLO vs NO-SUV, RAW vs NO-SUV: every value is 0, so
+          every difference is 0, the ranges are identical, and no test statistic can be computed.
+FINDING   THE SUV CONTRIBUTES NO OCCUPIED CELL TO THE FINAL MAP IN ANY CONDITION, INCLUDING RAW.
+VERIFIED  Checked per replay, all 30: 0 occupied cells in the SUV's lane (y 0.5-1.1) and 0 in a wider
+          lane (y 0.4-1.2), between the end walls; all 4704 lane cells are mapped FREE and 0 are unknown,
+          in every map. The SUV's swept footprint (lane centre y 0.8 +- 0.111 m) lies inside both lanes.
+          Consequence: with a moving ego, the ghost-cell metric cannot separate RAW, YOLO, ORACLE-A,
+          ORACLE-B or NO-SUV. There is nothing for masking to remove from the final map.
+NOT VERIFIED  Why RAW leaves no ghost cells here, when the parked-ego batch (2026-09-20) left 64-73 in its camera-visible zone: the
+          likely mechanism is that later scans pass through the lane after the SUV has moved on and mark
+          those cells free, and that the parked-ego batch ran with minimum_travel_distance/heading = 0
+          while this one used the committed 0.1. Neither was isolated.
+
+C2. WHAT "ROUNDED VALUES BEFORE THE STATISTICS" MEANS, AND WHAT IT CHANGED
+--------------------------------------------------------------------------
+VERIFIED  Which values: in scripts/drift_analyze.py (0981952), vals() returns
+          np.round(values, 6) -- every metric value (final drift, max drift, final heading error, max
+          |heading error|, and the ghost-cell counts) rounded to 6 decimal places (1e-6 m or 1e-6 deg)
+          before it is used. Rounded data feed EVERYTHING computed from vals(): the per-condition
+          mean +- sd [min .. max] tables, every pairwise test, the range-overlap verdicts and the
+          "where YOLO sits" ratios. NOT rounded: the per-run table at the top of PART 4 (printed from
+          the raw floats with 4-decimal formatting). Ghost counts are integers, so rounding cannot change
+          them.
+VERIFIED  Which p-values in the report were computed on rounded data: ALL of them. Every p-value in the
+          RESULT SUMMARY and in PART 4 comes from the rounded analysis run committed in 6c9baa6. The only
+          analysis run on unrounded data was the first one, whose output is not in the report; it was
+          replaced because its heading-error tests ran on floating-point noise.
+VERIFIED  Why the raw values need rounding: drift comes out in exact 0.005 m steps plus float noise
+          (e.g. RAW s1 = 0.150000000000011, RAW s2 = 0.07499999999999218, NO-SUV n2 = 0.0750000000000064);
+          heading errors are ~1e-14 deg. Rounding to 6 decimals removes only that noise.
+VERIFIED  Every reported p-value recomputed both ways (full table in the raw output below). The p-values
+          that differ:
+            YOLO vs ORACLE-A, final drift, Wilcoxon: unrounded 0.8125 vs rounded n/a. Three of the five
+              differences are exact zeros once the noise is removed; unrounded, Wilcoxon ranks ~1e-14
+              noise as if it were data. The rounded result is the correct one. The RESULT SUMMARY quoted
+              only the paired t (p = 0.2080, identical both ways) for this comparison.
+            Heading error (final and max), NO-SUV vs YOLO and NO-SUV vs RAW: unrounded Welch p = 0.5454 /
+              1.0000 and Mann-Whitney p = 0.6905 / 1.0000 are tests on ~1e-14 deg noise; rounded, all
+              values are 0 and no test is possible. The report states heading error 0 in all replays.
+            Mann-Whitney U for NO-SUV vs RAW (final and max drift) changes by 0.5 (see below), with the
+              exact p-value unchanged.
+          All other p-values are identical to 4 decimals.
+VERIFIED  RAW vs NO-SUV, final drift, side by side:
+                         Welch t          Welch p     Mann-Whitney exact U   MW exact p   (MW asymptotic, tie-corrected p)
+            UNROUNDED    2.235202         0.059483    21.0                   0.095238     (0.094693)
+            ROUNDED      2.235202         0.059483    21.5                   0.095238     (0.074026)
+          U differs because RAW s2 and NO-SUV n2 are both 0.075 m: unrounded they differ by 1.4e-14 and
+          rank as two values; rounded they tie and count 0.5. scipy's exact Mann-Whitney does not correct
+          for ties, so its p is the same for both (0.095238); the tie-corrected asymptotic p (not
+          reported before) is 0.0947 unrounded and 0.0740 rounded.
+FINDING   ROUNDING DID NOT CHANGE THE CONCLUSION. RAW vs NO-SUV final drift is p > 0.05 on every version
+          (Welch 0.0595 both; Mann-Whitney exact 0.0952 both; tie-corrected asymptotic 0.0947 / 0.0740),
+          and the ranges overlap both ways (RAW min 0.065 < NO-SUV max 0.075). RAW remains statistically
+          indistinguishable from NO-SUV at n = 5.
+
+C3. PRIMARY FINDING: A FORWARD 60 DEG CAMERA CANNOT REACH MOST OF THE SUV'S LIDAR RETURNS
+------------------------------------------------------------------------------------------
+FINDING   Even a PERFECT detector on this camera cannot mask most of the SUV's LiDAR returns. Of 5948
+          SUV returns over s1-s5, 1156 (19.4%) fall in the camera's view. 1341 (22.5%) are ahead of the
+          camera but outside its 60 deg field of view. 3451 (58.0%) are beside or behind the camera.
+          ORACLE-A, the perfect box from ground truth, masked 1008 (16.9%). YOLO masked 903 (15.2%).
+          So in both the YOLO and the ORACLE-A replays, 83-85% of the SUV's returns reach SLAM exactly
+          as in RAW (YOLO leaves 5045 = 84.8%, ORACLE-A 4940 = 83.1%, per recording 82.8-85.7%).
+          This camera-coverage ceiling, not detector quality, is the most likely explanation for why
+          RAW, YOLO and ORACLE-A do not separate on any metric. The detector question (YOLO vs a perfect
+          box) is worth at most 105 returns out of 5948 (1.8%) here, and the measured YOLO vs ORACLE-A
+          difference is correspondingly near zero: final drift -0.010, -0.005, 0, 0, 0 m, identical
+          numbers in three of five recordings. Every drift and ghost-cell number in this report has to be
+          read against this: the three camera-based conditions feed SLAM inputs that are 83-85% identical
+          in their SUV content.
+VERIFIED  The coverage numbers, the per-recording split, the masked counts and the 83-85% identical
+          share (raw output below; per recording 229-235 in view, 267-271 ahead-out, 686-694 beside/behind).
+VERIFIED  The SUV is beside/behind the camera for most of its visible time because the vehicles pass each
+          other in adjacent lanes 1.6 m apart: the SUV leaves the 60 deg view while it is still ~2.4-2.8 m
+          ahead of the camera (1.6 m / tan 30 deg = 2.8 m for its centre; the s1 ORACLE-A and YOLO boxes
+          slide off the image's left edge at 17.4-17.8 s, PART 3 check 4), and the 360 deg LiDAR keeps
+          returning hits from it until it is 10 m (max range) away behind the ego.
+NOT VERIFIED  That the coverage ceiling is the CAUSE of the non-separation. It is an inference; no run
+          isolates it. What the data say about it, both ways:
+            consistent: ORACLE-B, which removes 100% of SUV returns, gives mean final drift 0.047 m
+              (RAW 0.086, NO-SUV 0.042), lower than RAW in 4 of 5 recordings.
+            not established: RAW vs ORACLE-B final drift is not significant (paired t and Wilcoxon
+              p = 0.125); ORACLE-B has the HIGHEST mean max drift (0.128 m vs RAW 0.089, higher in 4 of 5);
+              and RAW vs NO-SUV itself does not separate (C2). At n = 5, it is not shown that removing
+              the SUV's returns, by any means, reduces drift in this scenario. The coverage ceiling
+              explains why the camera-based conditions CANNOT differ much from RAW; it does not show that a
+              wider view would produce a separation.
+
+Superseded statements in the committed text above (6c9baa6):
+  - RESULT SUMMARY, "ghost cells (i) ... = (ii) in every run" rows, and all ghost (i)/(ii) numbers and
+    p-values in the Pairwise block, THE THREE QUESTIONS ("ghost cells (14.4 vs 12.0)", "ghost cells by 0
+    in all five"), finding G's framing of (iii) as a diagnostic, and every ghost (i)/(ii) row in PART 4:
+    replaced by C1 (corrected metric = 0 everywhere; SUV contributes no occupied cells).
+  - "ghost (iii) DIAG" wording: (iii) is now the only ghost-cell metric, not a diagnostic.
+  - PART 1, "Values rounded to 1e-6 before statistics": made precise by C2.
+  - Finding D: stated as a coverage fact there; C3 makes it the primary interpretive finding.
+  The drift numbers, drift p-values and heading results in the committed text stand as reported.
+
+--- raw output of the correction script ---
+====================================================================================================
+ITEM 1: CORRECTED GHOST-CELL METRIC AND SUV-LANE OCCUPANCY, ALL 30 REPLAYS
+corrected ghost cells = cells with value >= 65 (all maps are ternary -1/0/100) whose centre lies in
+y [0.5, 1.1] and -9.8 < x < 9.8. Also: occupied cells in a WIDER lane y [0.4, 1.2], -9.8 < x < 9.8;
+the SUV-footprint swept region (lane centre 0.8 +- 0.111 m mesh half-width) lies inside both.
+rec         cond | corrected wide lane | old (i) old: x>=9.8 | lane cells free lane unknown | occupied total
+ s1          RAW |         0         0 |      24          24 |            4704            0 |           1524
+ s1         YOLO |         0         0 |      12          12 |            4704            0 |           1399
+ s1     ORACLE-A |         0         0 |      12          12 |            4704            0 |           1405
+ s1     ORACLE-B |         0         0 |      24          24 |            4704            0 |           1523
+ s1 RAW replay 2 |         0         0 |      24          24 |            4704            0 |           1524
+ s2          RAW |         0         0 |      12          12 |            4704            0 |           1440
+ s2         YOLO |         0         0 |      12          12 |            4704            0 |           1448
+ s2     ORACLE-A |         0         0 |      12          12 |            4704            0 |           1416
+ s2     ORACLE-B |         0         0 |      12          12 |            4704            0 |           1416
+ s2 RAW replay 2 |         0         0 |      12          12 |            4704            0 |           1440
+ s3          RAW |         0         0 |      12          12 |            4704            0 |           1460
+ s3         YOLO |         0         0 |      23          23 |            4704            0 |           1463
+ s3     ORACLE-A |         0         0 |      23          23 |            4704            0 |           1463
+ s3     ORACLE-B |         0         0 |      13          13 |            4704            0 |           1419
+ s3 RAW replay 2 |         0         0 |      12          12 |            4704            0 |           1460
+ s4          RAW |         0         0 |      12          12 |            4704            0 |           1433
+ s4         YOLO |         0         0 |      24          24 |            4704            0 |           1496
+ s4     ORACLE-A |         0         0 |      24          24 |            4704            0 |           1496
+ s4     ORACLE-B |         0         0 |      12          12 |            4704            0 |           1446
+ s4 RAW replay 2 |         0         0 |      12          12 |            4704            0 |           1433
+ s5          RAW |         0         0 |      12          12 |            4704            0 |           1444
+ s5         YOLO |         0         0 |      12          12 |            4704            0 |           1446
+ s5     ORACLE-A |         0         0 |      12          12 |            4704            0 |           1446
+ s5     ORACLE-B |         0         0 |       7           7 |            4704            0 |           1381
+ s5 RAW replay 2 |         0         0 |      12          12 |            4704            0 |           1444
+ n1       NO-SUV |         0         0 |      12          12 |            4704            0 |           1447
+ n2       NO-SUV |         0         0 |      12          12 |            4704            0 |           1447
+ n3       NO-SUV |         0         0 |      11          11 |            4704            0 |           1400
+ n4       NO-SUV |         0         0 |      24          24 |            4704            0 |           1490
+ n5       NO-SUV |         0         0 |       1           1 |            4704            0 |           1398
+per condition, corrected ghost cells (n=5 each):
+              RAW: values [0, 0, 0, 0, 0], mean 0.0, sd 0.0
+             YOLO: values [0, 0, 0, 0, 0], mean 0.0, sd 0.0
+         ORACLE-A: values [0, 0, 0, 0, 0], mean 0.0, sd 0.0
+   ORACLE-B (ref): values [0, 0, 0, 0, 0], mean 0.0, sd 0.0
+     RAW replay 2: values [0, 0, 0, 0, 0], mean 0.0, sd 0.0
+           NO-SUV: values [0, 0, 0, 0, 0], mean 0.0, sd 0.0
+
+====================================================================================================
+ITEM 2: ROUNDED vs UNROUNDED STATISTICS
+final drift, exact float values as computed (repr), then rounded to 6 decimals:
+       raw: 0.150000000000011, 0.07499999999999218, 0.07000000000000206, 0.0649999999999995, 0.07000000000000028
+            0.15, 0.075, 0.07, 0.065, 0.07
+      yolo: 0.07500000000001528, 0.04499999999998039, 0.08000000000000362, 0.09499999999998998, 0.11999999999997968
+            0.075, 0.045, 0.08, 0.095, 0.12
+  oracle_a: 0.06500000000001727, 0.03999999999998849, 0.08000000000000718, 0.09499999999999531, 0.11999999999998323
+            0.065, 0.04, 0.08, 0.095, 0.12
+  oracle_b: 0.03999999999998671, 0.04500000000001059, 0.03999999999999915, 0.08000000000000007, 0.03000000000000469
+            0.04, 0.045, 0.04, 0.08, 0.03
+    NO-SUV: 0.01000000000000334, 0.0750000000000064, 0.02499999999999858, 0.05499999999998195, 0.044999999999987494
+            0.01, 0.075, 0.025, 0.055, 0.045
+
+every p-value in the report, recomputed both ways (P = paired t / Wilcoxon exact; U = Welch t / Mann-Whitney exact):
+            comparison  metric |                    UNROUNDED |   ROUNDED 1e-6 (as reported) | same?
+           raw vs yolo   final |    0.8997 / 1.0000           |    0.8997 / 1.0000           | yes
+           raw vs yolo     max |    0.8928 / 0.6250           |    0.8928 / 0.6250           | yes
+           raw vs yolo  hfinal |       nan / n/a              |       nan / n/a              | yes
+           raw vs yolo    hmax |       nan / n/a              |       nan / n/a              | yes
+      yolo vs oracle_a   final |    0.2080 / 0.8125           |    0.2080 / n/a              | NO
+      yolo vs oracle_a     max |    0.3739 / n/a              |    0.3739 / n/a              | yes
+      yolo vs oracle_a  hfinal |       nan / n/a              |       nan / n/a              | yes
+      yolo vs oracle_a    hmax |       nan / n/a              |       nan / n/a              | yes
+        NO-SUV vs yolo   final |    0.0402 / 0.0556 U=22.0    |    0.0402 / 0.0556 U=22.0    | yes
+        NO-SUV vs yolo     max |    0.6241 / 0.8413 U=11.0    |    0.6241 / 0.8413 U=11.0    | yes
+        NO-SUV vs yolo  hfinal |    0.5454 / 0.6905 U=10.0    |       nan / nan              | NO
+        NO-SUV vs yolo    hmax |    1.0000 / 1.0000 U=12.5    |       nan / nan              | NO
+         NO-SUV vs raw   final |    0.0595 / 0.0952 U=21.0    |    0.0595 / 0.0952 U=21.5    | NO
+         NO-SUV vs raw     max |    0.6056 / 0.6905 U=10.0    |    0.6056 / 0.6905 U=9.5     | NO
+         NO-SUV vs raw  hfinal |    0.5454 / 0.6905 U=10.0    |       nan / nan              | NO
+         NO-SUV vs raw    hmax |    1.0000 / 1.0000 U=12.5    |       nan / nan              | NO
+       raw vs oracle_b   final |    0.1250 / 0.1250           |    0.1250 / 0.1250           | yes
+       raw vs oracle_b     max |    0.0433 / 0.1250           |    0.0433 / 0.1250           | yes
+       raw vs oracle_b  hfinal |       nan / n/a              |       nan / n/a              | yes
+       raw vs oracle_b    hmax |       nan / n/a              |       nan / n/a              | yes
+
+RAW vs NO-SUV, final drift, side by side:
+  UNROUNDED: Welch t=2.235202 p=0.059483 | Mann-Whitney exact U=21.0 p=0.095238 | (asymptotic, tie-corrected p=0.094693) | cross-group values equal to 1e-9: [0.075]
+             exact equality between the RAW and NO-SUV values at 0.075: [0.07499999999999218] vs [0.0750000000000064]
+  ROUNDED  : Welch t=2.235202 p=0.059483 | Mann-Whitney exact U=21.5 p=0.095238 | (asymptotic, tie-corrected p=0.074026) | cross-group values equal to 1e-9: [0.075]
+             exact equality between the RAW and NO-SUV values at 0.075: [0.075] vs [0.075]
+
+====================================================================================================
+ITEM 3: CAMERA COVERAGE OF THE SUV'S LIDAR RETURNS (s1-s5, from extract/scans.npz + masks.npz)
+truth = ORACLE-B gate (world position inside the SUV footprint + 0.15 m). Where each truth return lies
+relative to the camera: IN VIEW (x_c > 0 and 0 <= u <= 639), AHEAD OUT OF FOV (x_c > 0, u outside),
+BESIDE/BEHIND (x_c <= 0). Masked counts are returns removed by each condition.
+rec | SUV returns  in view ahead-out beside/behind |  YOLO  OR-A  OR-B | left in RAW-equal form: YOLO   OR-A
+s1  |        1186      230       267           689 |   187   200  1186 |                   999 (84.2%)  986 (83.1%)
+s2  |        1186      230       267           689 |   185   200  1186 |                  1001 (84.4%)  986 (83.1%)
+s3  |        1195      235       267           693 |   182   203  1195 |                  1013 (84.8%)  992 (83.0%)
+s4  |        1186      229       271           686 |   178   204  1186 |                  1008 (85.0%)  982 (82.8%)
+s5  |        1195      232       269           694 |   171   201  1195 |                  1024 (85.7%)  994 (83.2%)
+all |        5948     1156      1341          3451 |   903  1008  5948 |                  5045 (84.8%) 4940 (83.1%)
+shares of all SUV returns: in view 19.4%, ahead but outside the 60 deg FOV 22.5%, beside/behind the camera 58.0%; masked by YOLO 15.2%, ORACLE-A 16.9%, ORACLE-B 100%
+
+--- correction script (run with the ROS 2 Humble system Python) ---
+#!/usr/bin/env python3
+"""2026-09-29 correction pass over the saved drift-experiment replays (no sim runs).
+1. Corrected ghost-cell metric (x < 9.8 also excluded) for all 30 replays, plus a per-replay check of every
+   occupied cell in the SUV's lane.
+2. Rounded vs unrounded statistics, side by side, for every p-value in the report.
+3. Camera coverage of the SUV's LiDAR returns, per recording and by where the SUV is relative to the camera.
+Reuses drift() / ghosts() from scripts/drift_analyze.py at 0981952 by exec'ing its function section.
+"""
+import csv, math, os, numpy as np
+from scipy import stats
+R = '/home/attiahimself/thesis_data/drift'
+src = open('/home/attiahimself/ros2_ws/scripts/drift_analyze.py').read()
+ns = {}
+exec(src.split('# parked SUV poses')[0].replace("root = sys.argv[1]", f"root = '{R}'"), ns)
+drift = ns['drift']
+
+runs = [(f's{k}', c) for k in range(1, 6) for c in ('raw', 'yolo', 'oracle_a', 'oracle_b', 'raw_rep')] + \
+       [(f'n{k}', 'raw') for k in range(1, 6)]
+NAME = {'raw': 'RAW', 'yolo': 'YOLO', 'oracle_a': 'ORACLE-A', 'oracle_b': 'ORACLE-B', 'raw_rep': 'RAW replay 2'}
+
+print('=' * 100)
+print('ITEM 1: CORRECTED GHOST-CELL METRIC AND SUV-LANE OCCUPANCY, ALL 30 REPLAYS')
+print('corrected ghost cells = cells with value >= 65 (all maps are ternary -1/0/100) whose centre lies in')
+print('y [0.5, 1.1] and -9.8 < x < 9.8. Also: occupied cells in a WIDER lane y [0.4, 1.2], -9.8 < x < 9.8;')
+print('the SUV-footprint swept region (lane centre 0.8 +- 0.111 m mesh half-width) lies inside both.')
+print(f'{"rec":>3} {"cond":>12} | {"corrected":>9} {"wide lane":>9} | {"old (i)":>7} {"old: x>=9.8":>11} | '
+      f'{"lane cells free":>15} {"lane unknown":>12} | {"occupied total":>14}')
+G = {}
+for rec, c in runs:
+    z = np.load(f'{R}/{rec}/replay_{c}/replay.npz')
+    g = z['map_data'].astype(int); res = float(z['map_res']); ox, oy = z['map_origin']
+    H, W = g.shape
+    yy, xx = np.mgrid[0:H, 0:W]
+    wx, wy = ox + (xx + .5) * res, oy + (yy + .5) * res
+    occ = g >= 65
+    band = (wy >= .5) & (wy <= 1.1) & (wx > -9.8)
+    corr = band & (wx < 9.8)
+    wide = (wy >= .4) & (wy <= 1.2) & (wx > -9.8) & (wx < 9.8)
+    G[(rec, c)] = int((occ & corr).sum())
+    print(f'{rec:>3} {NAME[c] if rec[0] == "s" else "NO-SUV":>12} | {int((occ & corr).sum()):9d} {int((occ & wide).sum()):9d} | '
+          f'{int((occ & band).sum()):7d} {int((occ & band & (wx >= 9.8)).sum()):11d} | '
+          f'{int(((g == 0) & corr).sum()):15d} {int(((g < 0) & corr).sum()):12d} | {int(occ.sum()):14d}')
+print('per condition, corrected ghost cells (n=5 each):')
+for c, lab in [('raw', 'RAW'), ('yolo', 'YOLO'), ('oracle_a', 'ORACLE-A'), ('oracle_b', 'ORACLE-B (ref)'),
+               ('raw_rep', 'RAW replay 2'), (None, 'NO-SUV')]:
+    v = [G[(f'n{k}', 'raw')] for k in range(1, 6)] if c is None else [G[(f's{k}', c)] for k in range(1, 6)]
+    print(f'  {lab:>15}: values {v}, mean {np.mean(v):.1f}, sd {np.std(v, ddof=1):.1f}')
+
+print()
+print('=' * 100)
+print('ITEM 2: ROUNDED vs UNROUNDED STATISTICS')
+D = {r: drift(np.load(f'{R}/{r[0]}/replay_{r[1]}/replay.npz')) for r in runs}
+def v(cond, m, rnd):
+    rs = [(f'n{k}', 'raw') for k in range(1, 6)] if cond == 'NO-SUV' else [(f's{k}', cond) for k in range(1, 6)]
+    a = np.array([D[r][m] for r in rs], dtype=float)
+    return np.round(a, 6) if rnd else a
+print('final drift, exact float values as computed (repr), then rounded to 6 decimals:')
+for cond in ('raw', 'yolo', 'oracle_a', 'oracle_b', 'NO-SUV'):
+    print(f'  {cond:>8}: ' + ', '.join(repr(x) for x in v(cond, 'final', False)))
+    print(f'  {"":>8}  ' + ', '.join(repr(x) for x in v(cond, 'final', True)))
+
+def paired(a, b):
+    d = b - a
+    t = stats.ttest_rel(b, a).pvalue if np.any(d != 0) else float('nan')
+    w = stats.wilcoxon(b, a, zero_method='wilcox', mode='exact').pvalue if np.count_nonzero(d) == len(d) else None
+    return t, w
+def unpaired(a, b):
+    if np.ptp(np.concatenate([a, b])) == 0:
+        return float('nan'), float('nan'), None
+    t = stats.ttest_ind(b, a, equal_var=False).pvalue
+    u = stats.mannwhitneyu(b, a, alternative='two-sided', method='exact')
+    return t, u.pvalue, u.statistic
+fmt = lambda p: 'n/a' if p is None else ('nan' if isinstance(p, float) and math.isnan(p) else f'{p:.4f}')
+print('\nevery p-value in the report, recomputed both ways (P = paired t / Wilcoxon exact; U = Welch t / Mann-Whitney exact):')
+print(f'{"comparison":>22} {"metric":>7} | {"UNROUNDED":>28} | {"ROUNDED 1e-6 (as reported)":>28} | same?')
+pairs = [('raw', 'yolo', 'P'), ('yolo', 'oracle_a', 'P'), ('NO-SUV', 'yolo', 'U'), ('NO-SUV', 'raw', 'U'), ('raw', 'oracle_b', 'P')]
+for a_, b_, kind in pairs:
+    for m in ('final', 'max', 'hfinal', 'hmax'):
+        out = []
+        for rnd in (False, True):
+            a, b = v(a_, m, rnd), v(b_, m, rnd)
+            if kind == 'P':
+                t, w = paired(a, b); out.append((fmt(t), fmt(w)))
+            else:
+                t, u, U = unpaired(a, b); out.append((fmt(t), fmt(u) + (f' U={U}' if U is not None else '')))
+        same = 'yes' if out[0] == out[1] else 'NO'
+        print(f'{(a_ + " vs " + b_):>22} {m:>7} | {out[0][0]:>9} / {out[0][1]:<16} | {out[1][0]:>9} / {out[1][1]:<16} | {same}')
+
+print('\nRAW vs NO-SUV, final drift, side by side:')
+for rnd in (False, True):
+    a, b = v('NO-SUV', 'final', rnd), v('raw', 'final', rnd)
+    t = stats.ttest_ind(b, a, equal_var=False)
+    u = stats.mannwhitneyu(b, a, alternative='two-sided', method='exact')
+    ua = stats.mannwhitneyu(b, a, alternative='two-sided', method='asymptotic')
+    ties = sorted(set(np.round(a, 9)) & set(np.round(b, 9)))
+    print(f'  {"UNROUNDED" if not rnd else "ROUNDED  "}: Welch t={t.statistic:.6f} p={t.pvalue:.6f} | Mann-Whitney exact U={u.statistic} '
+          f'p={u.pvalue:.6f} | (asymptotic, tie-corrected p={ua.pvalue:.6f}) | cross-group values equal to 1e-9: {ties}')
+    print(f'             exact equality between the RAW and NO-SUV values at 0.075: '
+          f'{[x for x in b if abs(x - 0.075) < 1e-9]} vs {[x for x in a if abs(x - 0.075) < 1e-9]}')
+
+print()
+print('=' * 100)
+print('ITEM 3: CAMERA COVERAGE OF THE SUV\'S LIDAR RETURNS (s1-s5, from extract/scans.npz + masks.npz)')
+print('truth = ORACLE-B gate (world position inside the SUV footprint + 0.15 m). Where each truth return lies')
+print('relative to the camera: IN VIEW (x_c > 0 and 0 <= u <= 639), AHEAD OUT OF FOV (x_c > 0, u outside),')
+print('BESIDE/BEHIND (x_c <= 0). Masked counts are returns removed by each condition.')
+CX_OFF = 0.57
+tot = np.zeros(8, int)
+print(f'{"rec":>3} | {"SUV returns":>11} {"in view":>8} {"ahead-out":>9} {"beside/behind":>13} | {"YOLO":>5} {"OR-A":>5} {"OR-B":>5} | '
+      f'{"left in RAW-equal form: YOLO":>28} {"OR-A":>6}')
+for k in range(1, 6):
+    e = np.load(f'{R}/s{k}/extract/scans.npz'); m = np.load(f'{R}/s{k}/extract/masks.npz')
+    fx, cx = 554.3827128226441, 320.0
+    Rg = e['ranges']; N, M = Rg.shape
+    iv = ah = bb = 0
+    for i in range(N):
+        t = m['oracle_b'][i]
+        if not t.any():
+            continue
+        ang = e['angle_min'][i] + e['angle_inc'][i] * np.arange(M)
+        r = np.where(np.isfinite(Rg[i]), Rg[i], 0.0)
+        xc = r * np.cos(ang) - CX_OFF; yc = r * np.sin(ang)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            u = cx - fx * yc / xc
+        front = t & (xc > 0)
+        inv = front & (u >= 0) & (u <= 639)
+        iv += int(inv.sum()); ah += int((front & ~inv).sum()); bb += int((t & (xc <= 0)).sum())
+    T = int(m['oracle_b'].sum()); y = int(m['yolo'].sum()); a = int(m['oracle_a'].sum())
+    tot += [T, iv, ah, bb, y, a, T, 0]
+    print(f's{k:<2} | {T:11d} {iv:8d} {ah:9d} {bb:13d} | {y:5d} {a:5d} {T:5d} | {T - y:21d} ({100*(T-y)/T:4.1f}%) {T - a:4d} ({100*(T-a)/T:4.1f}%)')
+T, iv, ah, bb, y, a = tot[:6]
+print(f'all | {T:11d} {iv:8d} {ah:9d} {bb:13d} | {y:5d} {a:5d} {T:5d} | {T - y:21d} ({100*(T-y)/T:4.1f}%) {T - a:4d} ({100*(T-a)/T:4.1f}%)')
+print(f'shares of all SUV returns: in view {100*iv/T:.1f}%, ahead but outside the 60 deg FOV {100*ah/T:.1f}%, '
+      f'beside/behind the camera {100*bb/T:.1f}%; masked by YOLO {100*y/T:.1f}%, ORACLE-A {100*a/T:.1f}%, ORACLE-B 100%')
