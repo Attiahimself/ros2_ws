@@ -190,3 +190,826 @@ s5: 1525 frames, min_side 6.0 px, min_vis 0.0: label 456, no_suv_pose 2, not_in_
    10-17 m                                  labels  1150   truncated    0
    >= 17 m                                  labels     0   truncated    0
    label range span: 2.91 .. 16.89 m
+
+
+==========================================================================================================
+STAGE 2 - RECORDINGS: OWNER CHANGES (2026-10-06), suv_move, RUN DESIGN, DRY RUNS
+==========================================================================================================
+Owner's changes to the Stage 2 plan (2026-10-06):
+  1. suv_move launch argument (default true), own package commit, one launch to show default behaviour
+     is identical, not pushed.
+  2. Written confirmation that no val/test parameter combination appears in train (all 26 listed).
+  3. Dry runs before the batch: (a) SUV 0.8 / ego 0.7 wall clearance of both vehicles; (b) SUV y = 1.05
+     lateral drift and minimum distance to the parked boxes; set_pose and /world/demo/dynamic_pose/info
+     must exist; true pose vs odometry cross-checked. Then wait for go before the 26 recordings.
+  4. Stage 4 addition: masking precision split by SUV lateral position (0.55 / 0.80 / 1.05), because at
+     1.05 the SUV passes 0.119 m from parked_box_1/3 and box returns may fall inside the depth gate.
+  5. Stage 1 committed (ros2_ws 39b7546 scripts, d523d99 evidence); overlays reviewed by the owner.
+
+-- suv_move (package repo f25d9c4, not pushed) ------------------------------------------------------------
+roboworks.launch.py: crossing_driver TimerAction gets condition=IfCondition(suv_move), and
+DeclareLaunchArgument('suv_move', default 'true'), mirroring ego_move. Install is symlinked, no rebuild.
+VERIFIED  default behaviour unchanged, from one launch with the unchanged drift recorder
+          (scripts/drift_record_pass.sh <dir> suv: rviz:=false slam:=false, defaults otherwise) vs the five
+          drift recordings s1-s5 made before the change:
+          - same 8 processes started (crossing_vehicle_driver, ego_vehicle_driver, gz_sim, parameter_bridge,
+            path_and_steering, robot_state_publisher, scan_merger, static_transform_publisher)
+          - SUV stop trigger at odom x 16.636 (s1-s5: 16.623..16.632), ego at 7.630 (7.621..7.625); both
+            reach 0.5000 m/s; final SUV odom x 17.9105 (s1-s5: 17.8810..17.8955), ego 8.8855 (8.8735..8.8950)
+          - 201 scans with SUV-band returns (s1-s5: 200..201)
+          The SUV final odom x is 15 mm past the s1-s5 range and the driver start 0.2 s earlier in sim time
+          (0.24 s vs 0.44..0.75 s). The start is set by a 3 s WALL-clock TimerAction against gz start-up,
+          and the stop trigger is sampled from 30 Hz odometry (17 mm per sample at 0.5 m/s); I read both as
+          run-to-run jitter, not a change: the driver node and its parameters are byte-identical.
+
+-- Stage 2 recorder ----------------------------------------------------------------------------------------
+scripts/stage2_record_pass.sh <run_dir> suv <suv_speed> <suv_x0> <suv_y0> <ego_speed> | nosuv <ego_speed>
+  launch rviz:=false slam:=false ego_move:=false suv_move:=false; set_pose (or remove) the SUV; then both
+  drivers started together with speed and stop points from the coasting formula; params.json per run.
+scripts/stage2_stop_watch.py: exits when every moving vehicle has stood still 5 s of sim time.
+scripts/stage2_gt_pose_logger.py: true world poses of crossing_vehicle and roboworks to gt_pose.csv,
+  read from /world/demo/dynamic_pose/info with gz-transport.
+scripts/stage2_dryrun_check.py: clearances, drift, box distances, truth vs odometry from one recording.
+VERIFIED  /world/demo/set_pose exists and works: reply "data: true"; gz model -p after the call:
+          [9.000000 1.050000 0.062501] [0 0 3.141590]; the requested pose first appears in the true-pose
+          log at 1.449 s sim (dry_b), 2.6 s before the drivers move the SUV (4.087 s).
+VERIFIED  /world/demo/dynamic_pose/info exists (about 59 Hz, median dt 17 ms) and carries both vehicles by
+          name with sim-time stamps.
+NOT USABLE via ros_gz_bridge: the first dry run (dry_a) bridged it to tf2_msgs/TFMessage. All 2498
+          messages arrived with 33 transforms each, but every frame_id and child_frame_id was '' and every
+          stamp 0, so names and times were lost. Replaced by the gz-transport logger; dry_a is kept as the
+          evidence and dry_a2 repeats it with the logger.
+VERIFIED  truth vs odometry (odometry linearly interpolated to the true-pose stamps):
+          SUV world pose from wheel odometry (x0 - odom x, y0 - odom y, pi + odom yaw) vs truth:
+          max |dx| 0.015 mm, |dy| 0.000 mm, |dyaw| 0.000 deg in both dry runs, after excluding the poses
+          logged before set_pose took effect (88 poses in dry_b, at the spawn pose y 0.80).
+          Ego /odom_combined vs truth: max |dx| 0.005 mm, |dy| 0, |dyaw| 0.
+          So in this sim the wheel odometry is exact; the labeller will still use gt_pose.csv (no
+          dependence on the start pose being applied exactly) and drop frames before set_pose took effect.
+Cosmetic: crossing_vehicle_driver's log line prints "world x = 9 - odom x", which is wrong when x0 != 9.
+          Its stop logic uses odom x only and is unaffected.
+
+-- Dry runs ------------------------------------------------------------------------------------------------
+(a) dry_a2: SUV 0.8 m/s from (9.0, 0.80), ego 0.7 m/s; stop_x 6.419, SUV stop_odom_x 14.669
+VERIFIED  ego wall clearance 0.711 m, SUV wall clearance 0.721 m (target 0.75: coasting 2.48 / 3.20 m vs
+          predicted 2.45 / 3.20, plus the stop triggers firing 10 / 25 mm late on 30 Hz odometry).
+          Neither vehicle touches a wall; lateral drift 0.000 mm, yaw 0.000 deg.
+(b) dry_b: SUV 0.5 m/s from (9.0, 1.05), ego 0.5 m/s
+VERIFIED  SUV lateral drift over the whole pass 0.000 mm (y 1.0500..1.0500), yaw 0.000 deg, z constant.
+          Minimum footprint distance to parked_box_1 and parked_box_3: 0.119 m (= the geometric 1.35 - 1.231);
+          north wall face 0.419 m; ego 1.488 m. Wall clearance SUV 0.736 m, ego 0.736 m.
+So the driving is open-loop but exactly straight in this sim; y = 1.05 keeps its 0.119 m gap for the whole
+pass. NOT VERIFIED: the 0.8 m/s SUV at y = 1.05 (t07, t11, v3) was not driven in a dry run; given zero drift
+at 0.5 and 0.8 m/s I don't expect a difference.
+
+-- Run design: all 26 combinations (VERIFIED by script: no val/test 4-tuple in train, val and test
+   disjoint, val and test each cover every level of every parameter exactly once, no-SUV ego speeds
+   disjoint across splits; train covers all 54 two-parameter level pairs) ------------------------------
+Levels: SUV speed 0.3/0.5/0.8 m/s, SUV x0 5/7/9 m, SUV y0 0.55/0.80/1.05 m, ego speed 0.3/0.5/0.7 m/s.
+Train: L9 orthogonal array t01-t09 + t10 (= the committed default) + 4 extremes; val v1-v3, test x1-x3:
+Latin sets. No-SUV: ego speeds 0.30/0.40/0.60/0.70 train, 0.45 val, 0.55 test (0.40-0.60 are between the
+dry-run-verified extremes). Caveat: the no-SUV frames and the SUV-out-of-view frames all show the same static
+scene along the same path, so splitting by recording cannot keep test backgrounds out of train. Test FP/frame
+therefore measures this scene, not unseen backgrounds, which matches the stated goal (this scenario only).
+Not part of any split: s1-s5 / n1-n5 (held-out baseline test), dry_a, dry_a2, dry_b, verify_default.
+
+Stage 4 addition (owner, item 4): masking precision will be reported per SUV lateral position 0.55 / 0.80 /
+1.05. Test has one SUV recording per position (x1 0.80, x2 1.05, x3 0.55), plus s1-s5 at 0.80.
+
+############ RAW: design check (~/thesis_data/yolo_train/stage2/design_check.txt) ############
+Latin triples disjoint from train: 117
+val/test shared levels per same-SUV-speed run: 0
+train t01  L9     SUV 0.3 m/s  x0 5  y0 0.55  ego 0.3 m/s   ego stop_x  8.42  SUV stop world x  -8.42 (odom 13.42)
+train t02  L9     SUV 0.3 m/s  x0 7  y0 0.80  ego 0.5 m/s   ego stop_x  7.62  SUV stop world x  -8.42 (odom 15.42)
+train t03  L9     SUV 0.3 m/s  x0 9  y0 1.05  ego 0.7 m/s   ego stop_x  6.42  SUV stop world x  -8.42 (odom 17.42)
+train t04  L9     SUV 0.5 m/s  x0 5  y0 0.80  ego 0.7 m/s   ego stop_x  6.42  SUV stop world x  -7.62 (odom 12.62)
+train t05  L9     SUV 0.5 m/s  x0 7  y0 1.05  ego 0.3 m/s   ego stop_x  8.42  SUV stop world x  -7.62 (odom 14.62)
+train t06  L9     SUV 0.5 m/s  x0 9  y0 0.55  ego 0.5 m/s   ego stop_x  7.62  SUV stop world x  -7.62 (odom 16.62)
+train t07  L9     SUV 0.8 m/s  x0 5  y0 1.05  ego 0.5 m/s   ego stop_x  7.62  SUV stop world x  -5.67 (odom 10.67)
+train t08  L9     SUV 0.8 m/s  x0 7  y0 0.55  ego 0.7 m/s   ego stop_x  6.42  SUV stop world x  -5.67 (odom 12.67)
+train t09  L9     SUV 0.8 m/s  x0 9  y0 0.80  ego 0.3 m/s   ego stop_x  8.42  SUV stop world x  -5.67 (odom 14.67)
+train t10  extra  SUV 0.5 m/s  x0 9  y0 0.80  ego 0.5 m/s   ego stop_x  7.62  SUV stop world x  -7.62 (odom 16.62)
+train t11  extra  SUV 0.8 m/s  x0 9  y0 1.05  ego 0.7 m/s   ego stop_x  6.42  SUV stop world x  -5.67 (odom 14.67)
+train t12  extra  SUV 0.3 m/s  x0 9  y0 1.05  ego 0.3 m/s   ego stop_x  8.42  SUV stop world x  -8.42 (odom 17.42)
+train t13  extra  SUV 0.8 m/s  x0 5  y0 0.55  ego 0.7 m/s   ego stop_x  6.42  SUV stop world x  -5.67 (odom 10.67)
+train t14  extra  SUV 0.3 m/s  x0 7  y0 1.05  ego 0.7 m/s   ego stop_x  6.42  SUV stop world x  -8.42 (odom 15.42)
+val   v1   Latin  SUV 0.3 m/s  x0 5  y0 0.55  ego 0.5 m/s   ego stop_x  7.62  SUV stop world x  -8.42 (odom 13.42)
+val   v2   Latin  SUV 0.5 m/s  x0 7  y0 0.80  ego 0.7 m/s   ego stop_x  6.42  SUV stop world x  -7.62 (odom 14.62)
+val   v3   Latin  SUV 0.8 m/s  x0 9  y0 1.05  ego 0.3 m/s   ego stop_x  8.42  SUV stop world x  -5.67 (odom 14.67)
+test  x1   Latin  SUV 0.3 m/s  x0 7  y0 0.80  ego 0.7 m/s   ego stop_x  6.42  SUV stop world x  -8.42 (odom 15.42)
+test  x2   Latin  SUV 0.5 m/s  x0 9  y0 1.05  ego 0.3 m/s   ego stop_x  8.42  SUV stop world x  -7.62 (odom 16.62)
+test  x3   Latin  SUV 0.8 m/s  x0 5  y0 0.55  ego 0.5 m/s   ego stop_x  7.62  SUV stop world x  -5.67 (odom 10.67)
+train tn1  nosuv  ego 0.30 m/s   ego stop_x  8.42
+train tn2  nosuv  ego 0.40 m/s   ego stop_x  8.07
+train tn3  nosuv  ego 0.60 m/s   ego stop_x  7.07
+train tn4  nosuv  ego 0.70 m/s   ego stop_x  6.42
+val   vn1  nosuv  ego 0.45 m/s   ego stop_x  7.86
+test  xn1  nosuv  ego 0.55 m/s   ego stop_x  7.36
+CHECK PASSED: 20 SUV + 6 no-SUV = 26; no val/test 4-tuple in train; no val/test overlap; val and test each cover every level of every parameter once; no-SUV ego speeds disjoint across splits
+train covers all 54 of 54 level pairs
+val SUV 0.3 m/s  x0 5  y0 0.55  ego 0.5 m/s level triples also in train: 1
+val SUV 0.5 m/s  x0 7  y0 0.80  ego 0.7 m/s level triples also in train: 1
+val SUV 0.8 m/s  x0 9  y0 1.05  ego 0.3 m/s level triples also in train: 3
+test SUV 0.3 m/s  x0 7  y0 0.80  ego 0.7 m/s level triples also in train: 2
+test SUV 0.5 m/s  x0 9  y0 1.05  ego 0.3 m/s level triples also in train: 2
+test SUV 0.8 m/s  x0 5  y0 0.55  ego 0.5 m/s level triples also in train: 2
+
+############ RAW: default-behaviour launch vs s1-s5 (verify_default_compare.txt) ############
+== drift/s1
+ego x : -9.000 -> 8.885 m
+SUV-band returns (y in [0.5,1.1], x in (-9.8,9.8)): total 1181, scans with any 201
+parked_box_1 control returns: total 1236, scans with any 180
+Crossing vehicle stop point reached at odom x = 16.623 m (world x = -7.623 m); commanding 0.
+Ego stop point reached at x = 7.625 m (stop_x 7.62); commanding 0.
+processes started: crossing_vehicle_driver ego_vehicle_driver gz_sim parameter_bridge path_and_steering robot_state_publisher scan_merger static_transform_publisher 
+== drift/s2
+ego x : -9.000 -> 8.895 m
+SUV-band returns (y in [0.5,1.1], x in (-9.8,9.8)): total 1181, scans with any 201
+parked_box_1 control returns: total 1248, scans with any 182
+Ego stop point reached at x = 7.625 m (stop_x 7.62); commanding 0.
+Crossing vehicle stop point reached at odom x = 16.625 m (world x = -7.625 m); commanding 0.
+processes started: crossing_vehicle_driver ego_vehicle_driver gz_sim parameter_bridge path_and_steering robot_state_publisher scan_merger static_transform_publisher 
+== drift/s3
+ego x : -9.000 -> 8.873 m
+SUV-band returns (y in [0.5,1.1], x in (-9.8,9.8)): total 1189, scans with any 200
+parked_box_1 control returns: total 1305, scans with any 197
+Crossing vehicle stop point reached at odom x = 16.631 m (world x = -7.631 m); commanding 0.
+Ego stop point reached at x = 7.623 m (stop_x 7.62); commanding 0.
+processes started: crossing_vehicle_driver ego_vehicle_driver gz_sim parameter_bridge path_and_steering robot_state_publisher scan_merger static_transform_publisher 
+== drift/s4
+ego x : -9.000 -> 8.874 m
+SUV-band returns (y in [0.5,1.1], x in (-9.8,9.8)): total 1182, scans with any 201
+parked_box_1 control returns: total 1248, scans with any 183
+Ego stop point reached at x = 7.621 m (stop_x 7.62); commanding 0.
+Crossing vehicle stop point reached at odom x = 16.632 m (world x = -7.632 m); commanding 0.
+processes started: crossing_vehicle_driver ego_vehicle_driver gz_sim parameter_bridge path_and_steering robot_state_publisher scan_merger static_transform_publisher 
+== drift/s5
+ego x : -9.000 -> 8.881 m
+SUV-band returns (y in [0.5,1.1], x in (-9.8,9.8)): total 1190, scans with any 200
+parked_box_1 control returns: total 1253, scans with any 183
+Ego stop point reached at x = 7.621 m (stop_x 7.62); commanding 0.
+Crossing vehicle stop point reached at odom x = 16.630 m (world x = -7.630 m); commanding 0.
+processes started: crossing_vehicle_driver ego_vehicle_driver gz_sim parameter_bridge path_and_steering robot_state_publisher scan_merger static_transform_publisher 
+== yolo_train/stage2/verify_default
+ego x : -9.000 -> 8.885 m
+SUV-band returns (y in [0.5,1.1], x in (-9.8,9.8)): total 1170, scans with any 201
+parked_box_1 control returns: total 1223, scans with any 179
+Ego stop point reached at x = 7.630 m (stop_x 7.62); commanding 0.
+Crossing vehicle stop point reached at odom x = 16.636 m (world x = -7.636 m); commanding 0.
+processes started: crossing_vehicle_driver ego_vehicle_driver gz_sim parameter_bridge path_and_steering robot_state_publisher scan_merger static_transform_publisher 
+drift/s1                           SUV odom: start t  0.44 s  vmax 0.5000  final x 17.8855 y +0.0000 | ego: start t  0.46 s  vmax 0.5000  final x 8.8855 y -0.8000
+drift/s2                           SUV odom: start t  0.65 s  vmax 0.5000  final x 17.8950 y +0.0000 | ego: start t  0.66 s  vmax 0.5000  final x 8.8950 y -0.8000
+drift/s3                           SUV odom: start t  0.71 s  vmax 0.5000  final x 17.8955 y +0.0000 | ego: start t  1.62 s  vmax 0.5000  final x 8.8735 y -0.8000
+drift/s4                           SUV odom: start t  0.75 s  vmax 0.5000  final x 17.8950 y +0.0000 | ego: start t  0.74 s  vmax 0.5000  final x 8.8740 y -0.8000
+drift/s5                           SUV odom: start t  0.68 s  vmax 0.5000  final x 17.8810 y +0.0000 | ego: start t  0.68 s  vmax 0.5000  final x 8.8810 y -0.8000
+yolo_train/stage2/verify_default   SUV odom: start t  0.24 s  vmax 0.5000  final x 17.9105 y +0.0000 | ego: start t  0.22 s  vmax 0.5000  final x 8.8855 y -0.8000
+
+############ RAW: verify_default.log ############
+13:45:06.581 run /home/attiahimself/thesis_data/yolo_train/stage2/verify_default mode suv, package HEAD 6afaaec
+13:45:08.588 checker 14999, recorder 15000, launch 15027
+13:46:02.684 stopping recorder, then launch
+--- band check ---
+ego stopped for 8.0 s of sim time; exiting
+scans checked: 489
+scan stamps  : 0.100 .. 48.900 s sim (48.80 s)
+ego x        : -9.000 -> 8.885 m
+max |pose dt|: 20.0 ms (nearest /odom_combined to scan stamp)
+SUV-band returns (y in [0.5,1.1], x in (-9.8,9.8)): total 1170, scans with any 201
+parked_box_1 control returns: total 1223, scans with any 179
+last /crossing_vehicle/odom seen: (48.994, 17.91050000000762)
+  [ego_vehicle_driver-8] [INFO] [1791287148.545336564] [ego_vehicle_driver]: Ego stop point reached at x = 7.630 m (stop_x 7.62); commanding 0.
+  [crossing_vehicle_driver-7] [INFO] [1791287148.557578316] [crossing_vehicle_driver]: Crossing vehicle stop point reached at odom x = 16.636 m (world x = -7.636 m); commanding 0.
+--- leftovers ---
+none
+
+############ RAW: dry_a.log ############
+13:48:22.885 run /home/attiahimself/thesis_data/yolo_train/stage2/dry_a: {"mode": "suv", "suv_speed": 0.8, "suv_x0": 9.0, "suv_y0": 0.80, "ego_speed": 0.7, "ego_stop_x": 6.419, "suv_stop_world_x": -5.669, "suv_stop_odom_x": 14.669}
+13:48:22.888 package HEAD f25d9c4
+13:48:24.895 watcher 15611, recorder 15612, launch 15639, gt bridge 15640
+13:48:26.992 services: /world/demo/remove /world/demo/set_pose 
+13:48:29.088 sim clock: system {   sec: 1791287309   nsec: 201095373 } real {   sec: 3   nsec: 428133314 } sim {   sec: 1   nsec: 220000000 }  
+13:48:29.205 $ gz service -s /world/demo/set_pose --reqtype gz.msgs.Pose --reptype gz.msgs.Boolean --timeout 3000 --req name: "crossing_vehicle" position {x: 9.0 y: 0.80 z: 0.0625} orientation {x: 0 y: 0 z: 1 w: 0}
+13:48:29.207 reply: data: true  
+13:48:30.521 models: -ground_plane -north_wall -south_wall -west_wall -east_wall -parked_box_1 -parked_box_2 -parked_box_3 -parked_box_4 -crossing_vehicle -roboworks 
+13:48:31.211 SUV pose after set_pose:  - Pose [ XYZ (m) ] [ RPY (rad) ]: [9.000000 0.800000 0.062501] [-0.000000 -0.000000 3.141590] 
+13:48:31.900 ego driver 15988, suv driver 15989
+13:49:10.969 stopping drivers, recorder, gt bridge, then launch
+--- stop watch ---
+[INFO] [1791287343.102527180] [stage2_stop_watch]: suv still at x = 17.918 (t = 34.31)
+[INFO] [1791287345.250165289] [stage2_stop_watch]: ego still at x = 8.884 (t = 36.46)
+[INFO] [1791287350.359717744] [stage2_stop_watch]: all vehicles stopped for 5.0 s of sim time: ego odom x 8.884, suv odom x 17.918
+  [INFO] [1791287338.121773581] [ego_vehicle_driver]: Ego stop point reached at x = 6.428 m (stop_x 6.419); commanding 0.
+  [INFO] [1791287334.882089745] [crossing_vehicle_driver]: Crossing vehicle stop point reached at odom x = 14.678 m (world x = -5.678 m); commanding 0.
+--- leftovers ---
+none
+--- stage2_dryrun_check.py dry_a ---
+== /home/attiahimself/thesis_data/yolo_train/stage2/dry_a
+params: {"mode": "suv", "suv_speed": 0.8, "suv_x0": 9.0, "suv_y0": 0.8, "ego_speed": 0.7, "ego_stop_x": 6.419, "suv_stop_world_x": -5.669, "suv_stop_odom_x": 14.669}
+/gt/dynamic_pose: 2498 messages; (frame_id, child_frame_id) pairs seen: 1
+   ''           -> ''
+   (+ 0 link-level entries "model::link")
+   crossing_vehicle: NO POSES
+   roboworks: NO POSES
+
+############ RAW: dry_a2.log ############
+13:50:27.075 run /home/attiahimself/thesis_data/yolo_train/stage2/dry_a2: {"mode": "suv", "suv_speed": 0.8, "suv_x0": 9.0, "suv_y0": 0.80, "ego_speed": 0.7, "ego_stop_x": 6.419, "suv_stop_world_x": -5.669, "suv_stop_odom_x": 14.669}
+13:50:27.078 package HEAD f25d9c4
+13:50:29.085 watcher 16228, recorder 16229, launch 16256, gt logger 16257
+13:50:31.180 services: /world/demo/remove /world/demo/set_pose 
+13:50:33.272 sim clock: system {   sec: 1791287433   nsec: 377615854 } real {   sec: 3   nsec: 416693274 } sim {   sec: 1   nsec: 200000000 }  
+13:50:33.382 $ gz service -s /world/demo/set_pose --reqtype gz.msgs.Pose --reptype gz.msgs.Boolean --timeout 3000 --req name: "crossing_vehicle" position {x: 9.0 y: 0.80 z: 0.0625} orientation {x: 0 y: 0 z: 1 w: 0}
+13:50:33.385 reply: data: true  
+13:50:34.696 models: -ground_plane -north_wall -south_wall -west_wall -east_wall -parked_box_1 -parked_box_2 -parked_box_3 -parked_box_4 -crossing_vehicle -roboworks 
+13:50:35.383 SUV pose after set_pose:  - Pose [ XYZ (m) ] [ RPY (rad) ]: [9.000000 0.800000 0.062501] [-0.000000 -0.000000 3.141590] 
+13:50:36.071 ego driver 16594, suv driver 16595
+13:51:15.141 stopping drivers, recorder, gt logger, then launch
+--- gt logger ---
+subscribed to /world/demo/dynamic_pose/info
+2527 Pose_V messages logged
+--- stop watch ---
+[INFO] [1791287467.250346644] [stage2_stop_watch]: suv still at x = 17.898 (t = 34.27)
+[INFO] [1791287469.433810249] [stage2_stop_watch]: ego still at x = 8.907 (t = 36.46)
+[INFO] [1791287474.524374371] [stage2_stop_watch]: all vehicles stopped for 5.0 s of sim time: ego odom x 8.907, suv odom x 17.898
+  [INFO] [1791287462.259207182] [ego_vehicle_driver]: Ego stop point reached at x = 6.429 m (stop_x 6.419); commanding 0.
+  [INFO] [1791287459.047323252] [crossing_vehicle_driver]: Crossing vehicle stop point reached at odom x = 14.694 m (world x = -5.694 m); commanding 0.
+--- leftovers ---
+none
+--- stage2_dryrun_check.py dry_a2 ---
+== /home/attiahimself/thesis_data/yolo_train/stage2/dry_a2
+params: {"mode": "suv", "suv_speed": 0.8, "suv_x0": 9.0, "suv_y0": 0.8, "ego_speed": 0.7, "ego_stop_x": 6.419, "suv_stop_world_x": -5.669, "suv_stop_odom_x": 14.669}
+gt_pose.csv:
+   crossing_vehicle: 2527 poses, 0.001..42.591 s, median dt 17.0 ms
+   roboworks: 2527 poses, 0.001..42.591 s, median dt 17.0 ms
+ego  wall clearance (east face x 10.0 - max footprint x): 0.711 m; final true pose x 8.907 y -0.8000 yaw +0.00 deg; max |y + 0.8| 0.0 mm
+SUV  requested start pose first seen at 0.001 s sim (0 earlier poses at the spawn pose; excluded below)
+SUV  spawn pose (0.001 s): x 9.0000 y 0.8000 yaw 180.00 deg
+SUV  last pose before moving (4.019 s, starts at 4.036 s): x 8.9990 y 0.8000 z 0.0625 yaw 180.00 deg  (requested x 9.0 y 0.8 z 0.0625 yaw 180)
+SUV  wall clearance (min footprint x - west face x -10.0): 0.721 m; final true pose x -8.898 y 0.8000
+SUV  lateral drift over the pass: max |y - y0| 0.000 mm (y range 0.8000..0.8000); max |yaw - 180| 0.000 deg; max z 0.0625 min z 0.0625
+SUV  min distance to parked_box_1 (centre -6, +1.5): 0.369 m
+SUV  min distance to parked_box_2 (centre -2, -1.5): 1.969 m
+SUV  min distance to parked_box_3 (centre +3, +1.5): 0.369 m
+SUV  min distance to parked_box_4 (centre +7, -1.5): 1.969 m
+SUV  min distance to the north wall face (y 1.65): 0.669 m
+SUV  min distance to the ego footprint: 1.238 m
+SUV  odometry vs truth over 2493 poses (odom interpolated, max gap to a sample 17.0 ms): max |dx| 0.015 mm (t 6.55), max |dy| 0.000 mm, max |dyaw| 0.000 deg; final dx +0.0 mm dy -0.0 mm
+SUV  wheel odometry final x 17.8976 (stop_odom_x 14.669), max speed 0.8000 m/s
+ego  /odom_combined vs truth over 2493 poses (interpolated, max gap to a sample 10.0 ms): max |dx| 0.005 mm, max |dy| 0.000 mm, max |dyaw| 0.000 deg; max speed 0.7000 m/s (stop_x 6.419)
+
+############ RAW: dry_b.log ############
+13:51:51.852 run /home/attiahimself/thesis_data/yolo_train/stage2/dry_b: {"mode": "suv", "suv_speed": 0.5, "suv_x0": 9.0, "suv_y0": 1.05, "ego_speed": 0.5, "ego_stop_x": 7.619, "suv_stop_world_x": -7.619, "suv_stop_odom_x": 16.619}
+13:51:51.856 package HEAD f25d9c4
+13:51:53.863 watcher 16806, recorder 16807, launch 16834, gt logger 16835
+13:51:55.958 services: /world/demo/remove /world/demo/set_pose 
+13:51:58.051 sim clock: system {   sec: 1791287518   nsec: 158961409 } real {   sec: 3   nsec: 416239988 } sim {   sec: 1   nsec: 218000000 }  
+13:51:58.163 $ gz service -s /world/demo/set_pose --reqtype gz.msgs.Pose --reptype gz.msgs.Boolean --timeout 3000 --req name: "crossing_vehicle" position {x: 9.0 y: 1.05 z: 0.0625} orientation {x: 0 y: 0 z: 1 w: 0}
+13:51:58.166 reply: data: true  
+13:51:59.477 models: -ground_plane -north_wall -south_wall -west_wall -east_wall -parked_box_1 -parked_box_2 -parked_box_3 -parked_box_4 -crossing_vehicle -roboworks 
+13:52:00.167 SUV pose after set_pose:  - Pose [ XYZ (m) ] [ RPY (rad) ]: [9.000000 1.050000 0.062501] [-0.000000 -0.000000 3.141590] 
+13:52:00.873 ego driver 17173, suv driver 17174
+13:52:47.955 stopping drivers, recorder, gt logger, then launch
+--- gt logger ---
+subscribed to /world/demo/dynamic_pose/info
+2995 Pose_V messages logged
+--- stop watch ---
+[INFO] [1791287562.516908596] [stage2_stop_watch]: ego still at x = 8.882 (t = 44.70)
+[INFO] [1791287562.517919302] [stage2_stop_watch]: suv still at x = 17.883 (t = 44.71)
+[INFO] [1791287567.576779946] [stage2_stop_watch]: all vehicles stopped for 5.0 s of sim time: ego odom x 8.882, suv odom x 17.883
+  [INFO] [1791287557.390447539] [ego_vehicle_driver]: Ego stop point reached at x = 7.625 m (stop_x 7.619); commanding 0.
+  [INFO] [1791287557.386807742] [crossing_vehicle_driver]: Crossing vehicle stop point reached at odom x = 16.623 m (world x = -7.623 m); commanding 0.
+--- leftovers ---
+none
+--- stage2_dryrun_check.py dry_b ---
+== /home/attiahimself/thesis_data/yolo_train/stage2/dry_b
+params: {"mode": "suv", "suv_speed": 0.5, "suv_x0": 9.0, "suv_y0": 1.05, "ego_speed": 0.5, "ego_stop_x": 7.619, "suv_stop_world_x": -7.619, "suv_stop_odom_x": 16.619}
+gt_pose.csv:
+   crossing_vehicle: 2995 poses, 0.001..50.557 s, median dt 17.0 ms
+   roboworks: 2995 poses, 0.001..50.557 s, median dt 17.0 ms
+ego  wall clearance (east face x 10.0 - max footprint x): 0.736 m; final true pose x 8.883 y -0.8000 yaw +0.00 deg; max |y + 0.8| 0.0 mm
+SUV  requested start pose first seen at 1.449 s sim (88 earlier poses at the spawn pose; excluded below)
+SUV  spawn pose (0.001 s): x 9.0000 y 0.8000 yaw 180.00 deg
+SUV  last pose before moving (4.070 s, starts at 4.087 s): x 8.9990 y 1.0500 z 0.0625 yaw 180.00 deg  (requested x 9.0 y 1.05 z 0.0625 yaw 180)
+SUV  wall clearance (min footprint x - west face x -10.0): 0.736 m; final true pose x -8.883 y 1.0500
+SUV  lateral drift over the pass: max |y - y0| 0.000 mm (y range 1.0500..1.0500); max |yaw - 180| 0.000 deg; max z 0.0625 min z 0.0625
+SUV  min distance to parked_box_1 (centre -6, +1.5): 0.119 m
+SUV  min distance to parked_box_2 (centre -2, -1.5): 2.219 m
+SUV  min distance to parked_box_3 (centre +3, +1.5): 0.119 m
+SUV  min distance to parked_box_4 (centre +7, -1.5): 2.219 m
+SUV  min distance to the north wall face (y 1.65): 0.419 m
+SUV  min distance to the ego footprint: 1.488 m
+SUV  odometry vs truth over 2876 poses (odom interpolated, max gap to a sample 17.0 ms): max |dx| 0.015 mm (t 6.89), max |dy| 0.000 mm, max |dyaw| 0.000 deg; final dx -0.0 mm dy -0.0 mm
+SUV  wheel odometry final x 17.8830 (stop_odom_x 16.619), max speed 0.5000 m/s
+ego  /odom_combined vs truth over 2962 poses (interpolated, max gap to a sample 10.0 ms): max |dx| 0.005 mm, max |dy| 0.000 mm, max |dyaw| 0.000 deg; max speed 0.5000 m/s (stop_x 7.619)
+
+
+==========================================================================================================
+STAGE 2 - BATCH (26 recordings), LABELS ON TRUE POSE, DATASETS (2026-10-06)
+==========================================================================================================
+Owner's conditions (2026-10-06): (1) commit the verified pieces separately before the batch; (2) per recording
+check and log set_pose, true-pose coverage, both vehicles stopped without wall contact, SUV-band returns
+(> 0 SUV, 0 no-SUV), stop the batch on any failure, no silent reruns; (3) after the batch, label one SUV
+recording on the true pose and report truth vs odometry and IoU vs pretrained before building; (4) record the
+minimum clearance at 0.8 m/s and that test shares scenario and backgrounds with train; (5) build the dataset,
+report counts per split, commit verification + builder, stop before Stage 3.
+
+-- (1) Commits before the batch (ros2_ws) ----------------------------------------------------------------
+defba3f pose logger (stage2_gt_pose_logger.py)
+0140e13 set_pose start-up step (stage2_place_suv.sh)
+5ff9b13 driver parameters (stage2_stop_points.py)
+997b300 recorder wiring (stage2_record_pass.sh, stage2_stop_watch.py)
+The set_pose step and the driver parameters were moved out of the dry-run recorder verbatim, with two
+additions: stage2_place_suv.sh now fails unless the reply is true AND the pose read back with gz model -p
+matches within 1 mm (or, for remove, the model is gone), and the recorder then starts no driver. Verified
+offline: stage2_stop_points.py reproduces both dry-run params.json exactly, and the read-back test accepts
+the dry-run output and rejects a wrong pose. The batch was the first live use of the refactored recorder.
+
+-- (2) Per-recording check (scripts/stage2_check_run.py, run by scripts/stage2_batch.sh) -----------------
+place, gt cover, stopped, clearance (>= 0.60 m; contact would be <= 0), band; definitions in the script.
+Band choice, decided before the batch from evidence: the band is y 0.30..1.10, x -9.8..9.8. The first draft
+(0.30..1.25) was rejected when the five drift no-SUV recordings n1-n5 showed static returns down to y 1.252:
+the parked_box_1 face (y 1.35), seen from ~8.7 m, is spread by the merged scan's angular error. With 1.10 no
+static return comes within 0.15 m; the SUV's ego-facing side (y0 - 0.181 = 0.369..0.869) stays inside.
+VERIFIED  all 26 recordings PASS, first attempt, no re-recording; the batch never stopped; no leftover
+          processes after any run (each record.log ends with "leftovers: none").
+          SUV runs: 732..2033 lane-band returns, 85.6-100 % of them within 5 cm of the true SUV footprint
+          (lowest t08 85.6 %, t13 85.9 %, t11 89.1 %: the runs with the highest closing speed, 1.5 m/s, where
+          the scan stamp vs pose timing shifts returns by several cm; the band has no static content, so these
+          are SUV returns as well); no-SUV runs: 0.
+          SUV lateral drift 0.000 mm and odometry vs truth <= 0.015 mm in all 20 SUV runs.
+          t09 and t10 start at the spawn pose (9.0, 0.80): there the true-pose log cannot show set_pose
+          taking effect; the gz model -p read-back (PLACE OK) is the evidence for those two.
+
+-- (4) Minimum wall clearance, and what the test set measures ---------------------------------------------
+Minimum clearance over the 26 recordings: ego 0.711 m (t08, t14 at 0.7 m/s; tn3 at 0.6 m/s), SUV 0.694 m
+(t11, 0.8 m/s). The dry runs gave 0.711 m (ego, 0.7 m/s) and 0.721 m (SUV, 0.8 m/s); the batch went 27 mm
+lower for the SUV at 0.8 m/s (t07 0.704, v3 0.706, t11 0.694 m). Cause: the stop trigger fires up to one
+30 Hz odometry sample late (27 mm at 0.8 m/s). No contact anywhere; all clearances 0.694..0.749 m against
+the 0.75 m design value.
+Test scope: the test recordings (x1-x3, xn1, and the baseline s1-s5, n1-n5) use the same world, the same
+static scene and the same driving path as train; only the parameter combinations differ. Backgrounds,
+lighting and the parked boxes are identical, so near-identical background views occur in train and test.
+Test scores therefore measure THIS scenario only. They say nothing about other scenes, backgrounds or vehicles.
+
+-- (3) Label source switch to the true pose (scripts/yolo_autolabel.py) -----------------------------------
+With <run_dir>/gt_pose.csv both vehicles' poses AND heights come from Gazebo's true poses. The run is
+refused if the true z deviates > 1 mm from 0.0625, so the Stage 1 height assumption is checked for every
+Stage 2 frame (observed max deviation 0.002 mm). Excluded per run: frames before set_pose took effect
+(excluded_pre_place) and before either vehicle first moves (excluded_static_start, ~4 s of identical frames
+while the drivers start; my decision, to keep ~120 duplicates per run out of the data).
+VERIFIED  unchanged for recordings without gt_pose.csv: relabelling drift s1 and n1 gives byte-identical
+          meta.csv and labels to the committed Stage 1 output.
+VERIFIED  on t10 (the committed default configuration):
+          true vs odometry, per frame: SUV max |dx| 0.014 mm, |dy| 0.000 mm, |dyaw| 0.000 deg (1424 frames);
+          label box drawn from the odometry poses differs by max 0.0001 px (all 452 labels); ego /odom_combined
+          vs truth max 0.005 mm.
+          IoU vs pretrained YOLOv8n (imgsz 1280, conf 0.15, any class), same check as Stage 1:
+            t10 (true pose) : overlap 349/452, median IoU 0.874, du -0.07 dv -0.00 dw +1.72 dh -0.46 px
+            Stage 1 s1-s5   : overlap 1839/2279, median IoU 0.877, du -0.07 dv +0.01 dw +1.61 dh -0.43 px
+          Same agreement and the same +1.7 px width bias as Stage 1 (known bias D4). Overlays in
+          ~/thesis_data/yolo_train/stage2_check_t10/overlays; #06 (7.0 m) and #15 (3.3 m, truncated) inspected.
+
+-- Labels, all 26 recordings (before subsampling) -------------------------------------------------------
+Main set: min_side 6 px, min_vis 0.25 (~/thesis_data/yolo_train/stage2_labels); ablation: min_vis 0
+(~/thesis_data/yolo_train/stage2_labels_slivers_kept). Per run see the table below; per split see counts.
+
+-- (5) Datasets (scripts/yolo_build_dataset.py) -----------------------------------------------------------
+train/val subsampled to 10 Hz (first frame of each 0.1 s sim-time bin, chosen before the status filter);
+negatives 12.5 % of train and of val, spread evenly over recordings, half with a parked box in the outer
+40 px of the image; test and test_baseline keep every kept frame.
+~/thesis_data/yolo_train/datasets/main          positives / negatives (share, edge-box) / total
+  train          18 rec   2109 (2-10 m 1034, 10-17 m 1075, trunc 79)   301 (12.5 %, 157)   2410
+  val             4 rec    435 (2-10 m  218, 10-17 m  217, trunc 15)    62 (12.5 %,  32)    497
+  test            4 rec   1381 (2-10 m  663, 10-17 m  718, trunc 52)  5149 (78.9 %, 844)   6530
+  test_baseline  10 rec   2253 (2-10 m 1103, 10-17 m 1150, trunc 88) 12405 (84.6 %, 1889) 14658
+~/thesis_data/yolo_train/datasets/slivers_kept  (ablation, owner decision D1)
+  train          18 rec   2135 (2-10 m 1060, 10-17 m 1075, trunc 105)  301 (12.4 %)        2436
+  val             4 rec    441 (2-10 m  224, 10-17 m  217, trunc 21)    62 (12.3 %)         503
+  test, test_baseline: identical to main
+Design decision (mine): the ablation changes ONLY the training data. It reuses main's negatives (same 363
+frames), and its test and test_baseline splits carry the MAIN labels (byte-identical files), so Stage 4
+scores both models against the same ground truth.
+VERIFIED  per split: every image has its label file, 0 broken symlinks, no recording in two splits,
+          positives = 1-line labels, negatives = empty labels; ultralytics (check_det_dataset + YOLODataset)
+          sees train 2410 images / 2109 boxes / 301 backgrounds, val 497 / 435 / 62 (main) and 2436 / 2135 /
+          301, 503 / 441 / 62 (ablation), 0 corrupt.
+Stage 4 note (owner item 4 of the plan): one test SUV recording per lateral position: x3 0.55, x1 0.80,
+x2 1.05 (plus s1-s5 at 0.80).
+
+############ RAW: batch table (~/thesis_data/yolo_train/stage2/runs/batch_table.txt) ############
+run  split SUVv  x0   y0 egov | ego clr SUV clr box min  band | labels  2-10 10-17   neg trunc | result
+t01  train  0.3 5.0 0.55  0.3 |   0.749   0.742   0.619  2033 |    610   391   219  1432    29 | PASS
+t02  train  0.3 7.0  0.8  0.5 |   0.735   0.747   0.369  1485 |    546   275   271  1322    21 | PASS
+t03  train  0.3 9.0 1.05  0.7 |   0.716   0.742   0.119  1152 |    450   206   244  1531    18 | PASS
+t04  train  0.5 5.0  0.8  0.7 |   0.731   0.737   0.369   996 |    363   185   178   787    15 | PASS
+t05  train  0.5 7.0 1.05  0.3 |   0.743   0.727   0.119  1371 |    535   258   277  1512    22 | PASS
+t06  train  0.5 9.0 0.55  0.5 |   0.734   0.734   0.619  1222 |    463   234   229   854    17 | PASS
+t07  train  0.8 5.0 1.05  0.5 |   0.744   0.704   0.119   853 |    342   163   179  1047    14 | PASS
+t08  train  0.8 7.0 0.55  0.7 |   0.711   0.721   0.619   817 |    378   157   221   774    12 | PASS
+t09  train  0.8 9.0  0.8  0.3 |   0.739   0.721   0.369  1223 |    434   200   234  1546    15 | PASS
+t10  train  0.5 9.0  0.8  0.5 |   0.724   0.739   0.369  1182 |    452   221   231   883    18 | PASS
+t11  train  0.8 9.0 1.05  0.7 |   0.731   0.694   0.119   732 |    330   137   193   747    11 | PASS
+t12  train  0.3 9.0 1.05  0.3 |   0.736   0.734   0.119  1804 |    699   344   355  1285    29 | PASS
+t13  train  0.8 5.0 0.55  0.7 |   0.740   0.715   0.619   816 |    337   162   175   812    11 | PASS
+t14  train  0.3 7.0 1.05  0.7 |   0.711   0.736   0.119  1089 |    459   206   253  1407    17 | PASS
+v1   val    0.3 5.0 0.55  0.5 |   0.735   0.729   0.619  1529 |    486   293   193  1169    21 | PASS
+v2   val    0.5 7.0  0.8  0.7 |   0.726   0.728   0.369   989 |    413   184   229   857    14 | PASS
+v3   val    0.8 9.0 1.05  0.3 |   0.745   0.706   0.119  1110 |    422   187   235  1556    16 | PASS
+x1   test   0.3 7.0  0.8  0.7 |   0.721   0.731   0.369  1199 |    472   220   252  1395    17 | PASS
+x2   test   0.5 9.0 1.05  0.3 |   0.732   0.722   0.119  1357 |    535   257   278  1440    22 | PASS
+x3   test   0.8 5.0 0.55  0.5 |   0.736   0.716   0.619   974 |    374   186   188  1008    13 | PASS
+tn1  train    -   -    -  0.3 |   0.741       -       -     0 |      0     0     0  2055     0 | PASS
+tn2  train    -   -    -  0.4 |   0.741       -       -     0 |      0     0     0  1636     0 | PASS
+tn3  train    -   -    -  0.6 |   0.711       -       -     0 |      0     0     0  1245     0 | PASS
+tn4  train    -   -    -  0.7 |   0.731       -       -     0 |      0     0     0  1155     0 | PASS
+vn1  val      -   -    - 0.45 |   0.736       -       -     0 |      0     0     0  1514     0 | PASS
+xn1  test     -   -    - 0.55 |   0.738       -       -     0 |      0     0     0  1306     0 | PASS
+
+############ RAW: batch.log ############
+18:10:38 batch start, ros2_ws HEAD 997b300
+18:10:38 t01 recording: suv 0.3 5.0 0.55 0.3
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.276 s, SUV moves at 3.987 s
+    PASS  gt cover  ego 0.001..72.207 s, max gap 18 ms; SUV 0.001..72.207 s, max gap 18 ms (images 0.010..71.716 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.749 m, SUV 0.742 m; SUV-parked box min 0.619 m, SUV-ego min 0.988 m (wall threshold 0.6 m)
+    PASS  band      2033 lane-band returns in 336 scans (2033 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 4177 poses
+18:12:04 t01 PASS
+18:12:04 t02 recording: suv 0.3 7.0 0.80 0.5
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.204 s, SUV moves at 3.887 s
+    PASS  gt cover  ego 0.001..66.301 s, max gap 18 ms; SUV 0.001..66.301 s, max gap 18 ms (images 0.011..65.813 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.735 m, SUV 0.747 m; SUV-parked box min 0.369 m, SUV-ego min 1.238 m (wall threshold 0.6 m)
+    PASS  band      1485 lane-band returns in 250 scans (1485 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 3826 poses
+18:13:24 t02 PASS
+18:13:24 t03 recording: suv 0.3 9.0 1.05 0.7
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.237 s, SUV moves at 3.97 s
+    PASS  gt cover  ego 0.001..72.362 s, max gap 18 ms; SUV 0.001..72.362 s, max gap 18 ms (images 0.010..71.851 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.716 m, SUV 0.742 m; SUV-parked box min 0.119 m, SUV-ego min 1.488 m (wall threshold 0.6 m)
+    PASS  band      1152 lane-band returns in 235 scans (1152 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 4179 poses
+18:14:50 t03 PASS
+18:14:50 t04 recording: suv 0.5 5.0 0.80 0.7
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.376 s, SUV moves at 4.036 s
+    PASS  gt cover  ego 0.001..42.683 s, max gap 18 ms; SUV 0.001..42.683 s, max gap 18 ms (images 0.011..42.153 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.731 m, SUV 0.737 m; SUV-parked box min 0.369 m, SUV-ego min 1.238 m (wall threshold 0.6 m)
+    PASS  band      996 lane-band returns in 167 scans (996 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 2415 poses
+18:15:44 t04 PASS
+18:15:44 t05 recording: suv 0.5 7.0 1.05 0.3
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.443 s, SUV moves at 4.406 s
+    PASS  gt cover  ego 0.001..72.446 s, max gap 18 ms; SUV 0.001..72.446 s, max gap 18 ms (images 0.010..71.919 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.743 m, SUV 0.727 m; SUV-parked box min 0.119 m, SUV-ego min 1.488 m (wall threshold 0.6 m)
+    PASS  band      1371 lane-band returns in 254 scans (1371 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 4172 poses
+18:17:10 t05 PASS
+18:17:10 t06 recording: suv 0.5 9.0 0.55 0.5
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.337 s, SUV moves at 4.002 s
+    PASS  gt cover  ego 0.001..50.524 s, max gap 18 ms; SUV 0.001..50.524 s, max gap 18 ms (images 0.011..50.000 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.734 m, SUV 0.734 m; SUV-parked box min 0.619 m, SUV-ego min 0.988 m (wall threshold 0.6 m)
+    PASS  band      1222 lane-band returns in 201 scans (1222 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 2882 poses
+18:18:13 t06 PASS
+18:18:13 t07 recording: suv 0.8 5.0 1.05 0.5
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.384 s, SUV moves at 4.036 s
+    PASS  gt cover  ego 0.002..50.520 s, max gap 18 ms; SUV 0.002..50.520 s, max gap 18 ms (images 0.011..50.039 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.744 m, SUV 0.704 m; SUV-parked box min 0.119 m, SUV-ego min 1.488 m (wall threshold 0.6 m)
+    PASS  band      853 lane-band returns in 163 scans (844 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 2881 poses
+18:19:16 t07 PASS
+18:19:16 t08 recording: suv 0.8 7.0 0.55 0.7
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.322 s, SUV moves at 3.987 s
+    PASS  gt cover  ego 0.001..42.649 s, max gap 18 ms; SUV 0.001..42.649 s, max gap 18 ms (images 0.010..42.120 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.711 m, SUV 0.721 m; SUV-parked box min 0.619 m, SUV-ego min 0.988 m (wall threshold 0.6 m)
+    PASS  band      817 lane-band returns in 135 scans (699 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 2416 poses
+18:20:10 t08 PASS
+18:20:10 t09 recording: suv 0.8 9.0 0.80 0.3
+    PASS  place     record.log PLACE OK True; requested pose in gt at 0.001 s, SUV moves at 3.97 s
+    PASS  gt cover  ego 0.001..72.349 s, max gap 18 ms; SUV 0.001..72.349 s, max gap 18 ms (images 0.010..71.849 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.739 m, SUV 0.721 m; SUV-parked box min 0.369 m, SUV-ego min 1.238 m (wall threshold 0.6 m)
+    PASS  band      1223 lane-band returns in 247 scans (1223 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 4249 poses
+18:21:36 t09 PASS
+18:21:36 t10 recording: suv 0.5 9.0 0.80 0.5
+    PASS  place     record.log PLACE OK True; requested pose in gt at 0.001 s, SUV moves at 4.852 s
+    PASS  gt cover  ego 0.001..51.422 s, max gap 18 ms; SUV 0.001..51.422 s, max gap 18 ms (images 0.011..50.926 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.724 m, SUV 0.739 m; SUV-parked box min 0.369 m, SUV-ego min 1.238 m (wall threshold 0.6 m)
+    PASS  band      1182 lane-band returns in 200 scans (1182 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 3017 poses
+18:22:40 t10 PASS
+18:22:40 t11 recording: suv 0.8 9.0 1.05 0.7
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.21 s, SUV moves at 3.887 s
+    PASS  gt cover  ego 0.001..42.455 s, max gap 18 ms; SUV 0.001..42.455 s, max gap 18 ms (images 0.011..41.918 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.731 m, SUV 0.694 m; SUV-parked box min 0.119 m, SUV-ego min 1.488 m (wall threshold 0.6 m)
+    PASS  band      732 lane-band returns in 131 scans (652 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 2413 poses
+18:23:34 t11 PASS
+18:23:34 t12 recording: suv 0.3 9.0 1.05 0.3
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.285 s, SUV moves at 3.97 s
+    PASS  gt cover  ego 0.001..73.036 s, max gap 18 ms; SUV 0.001..73.036 s, max gap 18 ms (images 0.011..72.549 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.736 m, SUV 0.734 m; SUV-parked box min 0.119 m, SUV-ego min 1.488 m (wall threshold 0.6 m)
+    PASS  band      1804 lane-band returns in 328 scans (1804 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 4230 poses
+18:25:01 t12 PASS
+18:25:01 t13 recording: suv 0.8 5.0 0.55 0.7
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.325 s, SUV moves at 3.975 s
+    PASS  gt cover  ego 0.001..42.586 s, max gap 18 ms; SUV 0.001..42.586 s, max gap 18 ms (images 0.011..42.055 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.740 m, SUV 0.715 m; SUV-parked box min 0.619 m, SUV-ego min 0.988 m (wall threshold 0.6 m)
+    PASS  band      816 lane-band returns in 138 scans (701 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 2416 poses
+18:25:55 t13 PASS
+18:25:55 t14 recording: suv 0.3 7.0 1.05 0.7
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.416 s, SUV moves at 4.138 s
+    PASS  gt cover  ego 0.001..66.452 s, max gap 18 ms; SUV 0.001..66.452 s, max gap 18 ms (images 0.011..65.943 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.711 m, SUV 0.736 m; SUV-parked box min 0.119 m, SUV-ego min 1.488 m (wall threshold 0.6 m)
+    PASS  band      1089 lane-band returns in 205 scans (1089 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 3824 poses
+18:27:15 t14 PASS
+18:27:15 v1 recording: suv 0.3 5.0 0.55 0.5
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.387 s, SUV moves at 4.07 s
+    PASS  gt cover  ego 0.001..59.483 s, max gap 18 ms; SUV 0.001..59.483 s, max gap 18 ms (images 0.011..58.980 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.735 m, SUV 0.729 m; SUV-parked box min 0.619 m, SUV-ego min 0.988 m (wall threshold 0.6 m)
+    PASS  band      1529 lane-band returns in 252 scans (1529 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 3414 poses
+18:28:27 v1 PASS
+18:28:27 v2 recording: suv 0.5 7.0 0.80 0.7
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.308 s, SUV moves at 3.97 s
+    PASS  gt cover  ego 0.001..46.571 s, max gap 18 ms; SUV 0.001..46.571 s, max gap 18 ms (images 0.011..46.078 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.726 m, SUV 0.728 m; SUV-parked box min 0.369 m, SUV-ego min 1.238 m (wall threshold 0.6 m)
+    PASS  band      989 lane-band returns in 167 scans (989 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 2652 poses
+18:29:25 v2 PASS
+18:29:25 v3 recording: suv 0.8 9.0 1.05 0.3
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.343 s, SUV moves at 3.987 s
+    PASS  gt cover  ego 0.001..72.306 s, max gap 18 ms; SUV 0.001..72.306 s, max gap 18 ms (images 0.010..71.784 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.745 m, SUV 0.706 m; SUV-parked box min 0.119 m, SUV-ego min 1.488 m (wall threshold 0.6 m)
+    PASS  band      1110 lane-band returns in 238 scans (1110 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 4169 poses
+18:30:52 v3 PASS
+18:30:52 x1 recording: suv 0.3 7.0 0.80 0.7
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.253 s, SUV moves at 3.918 s
+    PASS  gt cover  ego 0.001..66.253 s, max gap 18 ms; SUV 0.001..66.253 s, max gap 18 ms (images 0.009..65.759 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.721 m, SUV 0.731 m; SUV-parked box min 0.369 m, SUV-ego min 1.238 m (wall threshold 0.6 m)
+    PASS  band      1199 lane-band returns in 209 scans (1199 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 3821 poses
+18:32:11 x1 PASS
+18:32:11 x2 recording: suv 0.5 9.0 1.05 0.3
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.279 s, SUV moves at 3.936 s
+    PASS  gt cover  ego 0.001..72.196 s, max gap 18 ms; SUV 0.001..72.196 s, max gap 18 ms (images 0.011..71.685 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.732 m, SUV 0.722 m; SUV-parked box min 0.119 m, SUV-ego min 1.488 m (wall threshold 0.6 m)
+    PASS  band      1357 lane-band returns in 248 scans (1357 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 4174 poses
+18:33:38 x2 PASS
+18:33:38 x3 recording: suv 0.8 5.0 0.55 0.5
+    PASS  place     record.log PLACE OK True; requested pose in gt at 1.371 s, SUV moves at 4.958 s
+    PASS  gt cover  ego 0.001..50.559 s, max gap 18 ms; SUV 0.001..50.559 s, max gap 18 ms (images 0.010..50.072 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm, SUV 0.000 mm
+    PASS  clearance ego 0.736 m, SUV 0.716 m; SUV-parked box min 0.619 m, SUV-ego min 0.988 m (wall threshold 0.6 m)
+    PASS  band      974 lane-band returns in 167 scans (957 within 5 cm of the SUV footprint)
+    info  SUV lateral drift max |y - y0| 0.000 mm, max |yaw - 180| 0.000 deg
+    info  SUV odometry vs truth: max |dx| 0.015 mm, max |dy| 0.000 mm over 2882 poses
+18:34:40 x3 PASS
+18:34:40 tn1 recording: nosuv 0.30   
+    PASS  place     record.log PLACE OK True; last crossing_vehicle pose 1.388 s, ego moves at 3.423 s
+    PASS  gt cover  ego 0.001..71.733 s, max gap 18 ms (images 0.011..71.223 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm
+    PASS  clearance ego 0.741 m (wall threshold 0.6 m)
+    PASS  band      0 lane-band returns in 0 scans (must be 0)
+18:36:03 tn1 PASS
+18:36:03 tn2 recording: nosuv 0.40   
+    PASS  place     record.log PLACE OK True; last crossing_vehicle pose 1.284 s, ego moves at 3.304 s
+    PASS  gt cover  ego 0.001..57.790 s, max gap 18 ms (images 0.010..57.297 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm
+    PASS  clearance ego 0.741 m (wall threshold 0.6 m)
+    PASS  band      0 lane-band returns in 0 scans (must be 0)
+18:37:11 tn2 PASS
+18:37:11 tn3 recording: nosuv 0.60   
+    PASS  place     record.log PLACE OK True; last crossing_vehicle pose 1.212 s, ego moves at 3.228 s
+    PASS  gt cover  ego 0.001..44.826 s, max gap 18 ms (images 0.011..44.300 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm
+    PASS  clearance ego 0.711 m (wall threshold 0.6 m)
+    PASS  band      0 lane-band returns in 0 scans (must be 0)
+18:38:06 tn3 PASS
+18:38:06 tn4 recording: nosuv 0.70   
+    PASS  place     record.log PLACE OK True; last crossing_vehicle pose 1.236 s, ego moves at 3.272 s
+    PASS  gt cover  ego 0.001..41.901 s, max gap 18 ms (images 0.011..41.396 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm
+    PASS  clearance ego 0.731 m (wall threshold 0.6 m)
+    PASS  band      0 lane-band returns in 0 scans (must be 0)
+18:38:58 tn4 PASS
+18:38:58 vn1 recording: nosuv 0.45   
+    PASS  place     record.log PLACE OK True; last crossing_vehicle pose 1.262 s, ego moves at 3.298 s
+    PASS  gt cover  ego 0.001..53.738 s, max gap 18 ms (images 0.010..53.238 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm
+    PASS  clearance ego 0.736 m (wall threshold 0.6 m)
+    PASS  band      0 lane-band returns in 0 scans (must be 0)
+18:40:02 vn1 PASS
+18:40:02 xn1 recording: nosuv 0.55   
+    PASS  place     record.log PLACE OK True; last crossing_vehicle pose 1.235 s, ego moves at 3.259 s
+    PASS  gt cover  ego 0.001..46.818 s, max gap 18 ms (images 0.010..46.343 s)
+    PASS  stopped   stop watch: all vehicles stopped; motion over last 2 s: ego 0.000 mm
+    PASS  clearance ego 0.738 m (wall threshold 0.6 m)
+    PASS  band      0 lane-band returns in 0 scans (must be 0)
+18:40:59 xn1 PASS
+18:40:59 batch complete: all 26 passed
+
+############ RAW: example record.log (t11, lowest SUV clearance) ############
+18:22:40.687 run /home/attiahimself/thesis_data/yolo_train/stage2/runs/t11: {"mode": "suv", "suv_speed": 0.8, "suv_x0": 9.0, "suv_y0": 1.05, "ego_speed": 0.7, "ego_stop_x": 6.419, "suv_stop_world_x": -5.669, "suv_stop_odom_x": 14.669}
+18:22:40.690 package HEAD f25d9c4
+18:22:42.697 watcher 28157, recorder 28158, launch 28185, gt logger 28186
+18:22:44.797 services: /world/demo/remove /world/demo/set_pose 
+18:22:46.888 sim clock: system {   sec: 1791303766   nsec: 999542033 } real {   sec: 3   nsec: 398158576 } sim {   nsec: 998000000 }  
+18:22:47.003 $ gz service -s /world/demo/set_pose --reqtype gz.msgs.Pose --reptype gz.msgs.Boolean --timeout 3000 --req name: "crossing_vehicle" position {x: 9.0 y: 1.05 z: 0.0625} orientation {x: 0 y: 0 z: 1 w: 0}
+18:22:47.315 reply: data: true  
+18:22:49.018 models: -ground_plane -north_wall -south_wall -west_wall -east_wall -parked_box_1 -parked_box_2 -parked_box_3 -parked_box_4 -crossing_vehicle -roboworks 
+18:22:49.743 SUV pose after set_pose:  - Pose [ XYZ (m) ] [ RPY (rad) ]: [9.000000 1.050000 0.062501] [-0.000000 -0.000000 3.141590] 
+18:22:49.766 PLACE OK (set)
+18:22:49.769 ego driver 28531, suv driver 28532
+18:23:28.839 stopping drivers, recorder, gt logger, then launch
+--- gt logger ---
+subscribed to /world/demo/dynamic_pose/info
+2519 Pose_V messages logged
+--- stop watch ---
+[INFO] [1791303800.991801846] [stage2_stop_watch]: suv still at x = 17.925 (t = 34.17)
+[INFO] [1791303803.104537735] [stage2_stop_watch]: ego still at x = 8.888 (t = 36.30)
+[INFO] [1791303808.196480507] [stage2_stop_watch]: all vehicles stopped for 5.0 s of sim time: ego odom x 8.888, suv odom x 17.925
+  [INFO] [1791303795.984108510] [ego_vehicle_driver]: Ego stop point reached at x = 6.423 m (stop_x 6.419); commanding 0.
+  [INFO] [1791303792.764221291] [crossing_vehicle_driver]: Crossing vehicle stop point reached at odom x = 14.693 m (world x = -5.693 m); commanding 0.
+--- leftovers ---
+none
+
+############ RAW: example record.log (xn1, no-SUV) ############
+18:40:02.961 run /home/attiahimself/thesis_data/yolo_train/stage2/runs/xn1: {"mode": "nosuv", "ego_speed": 0.55, "ego_stop_x": 7.356}
+18:40:02.965 package HEAD f25d9c4
+18:40:04.972 watcher 36147, recorder 36148, launch 36182, gt logger 36183
+18:40:07.069 services: /world/demo/remove /world/demo/set_pose 
+18:40:09.162 sim clock: system {   sec: 1791304809   nsec: 273606117 } real {   sec: 3   nsec: 410501973 } sim {   sec: 1   nsec: 23000000 }  
+18:40:09.277 $ gz service -s /world/demo/remove --reqtype gz.msgs.Entity --reptype gz.msgs.Boolean --timeout 3000 --req name: "crossing_vehicle" type: MODEL
+18:40:09.589 reply: data: true  
+18:40:11.237 models: -ground_plane -north_wall -south_wall -west_wall -east_wall -parked_box_1 -parked_box_2 -parked_box_3 -parked_box_4 -roboworks 
+18:40:11.243 PLACE OK (remove)
+18:40:11.245 ego driver 36509, suv driver none
+18:40:55.326 stopping drivers, recorder, gt logger, then launch
+--- gt logger ---
+subscribed to /world/demo/dynamic_pose/info
+2781 Pose_V messages logged
+--- stop watch ---
+[INFO] [1791304850.091929893] [stage2_stop_watch]: ego still at x = 8.880 (t = 41.14)
+[INFO] [1791304855.130198941] [stage2_stop_watch]: all vehicles stopped for 5.0 s of sim time: ego odom x 8.880
+  [INFO] [1791304844.463786517] [ego_vehicle_driver]: Ego stop point reached at x = 7.364 m (stop_x 7.356); commanding 0.
+--- leftovers ---
+none
+
+############ RAW: labeller, all runs (stage2_labeller_sorted.log) ############
+[stage2_labels] t04: 1278 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 42, excluded_static_start 81, label 363, not_in_view 787, sliver 4, too_small 1; kept 1150; truncated 15; occluded(partial) 0
+[stage2_labels] t06: 1516 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 41, excluded_static_start 81, label 463, not_in_view 854, sliver 6, too_small 71; kept 1317; truncated 17; occluded(partial) 0
+[stage2_labels] t02: 1995 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 37, excluded_static_start 81, label 546, not_in_view 1322, sliver 7, too_small 2; kept 1868; truncated 21; occluded(partial) 0
+[stage2_labels] t03: 2178 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 38, excluded_static_start 83, label 450, not_in_view 1531, sliver 5, too_small 71; kept 1981; truncated 18; occluded(partial) 0
+[stage2_labels] t01: 2174 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 39, excluded_static_start 82, label 610, not_in_view 1432, sliver 9, too_small 2; kept 2042; truncated 29; occluded(partial) 0
+[stage2_labels] t05: 2180 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 44, excluded_static_start 81, label 535, not_in_view 1512, sliver 6, too_small 2; kept 2047; truncated 22; occluded(partial) 0
+[stage2_labels] t07: 1517 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 42, excluded_static_start 81, label 342, not_in_view 1047, sliver 3, too_small 2; kept 1389; truncated 14; occluded(partial) 0
+[stage2_labels] t08: 1277 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 41, excluded_static_start 80, label 378, not_in_view 774, sliver 4; kept 1152; truncated 12; occluded(partial) 0
+[stage2_labels] t13: 1275 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 41, excluded_static_start 80, label 337, not_in_view 812, sliver 4, too_small 1; kept 1149; truncated 11; occluded(partial) 0
+[stage2_labels] t11: 1271 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 37, excluded_static_start 81, label 330, not_in_view 747, sliver 3, too_small 73; kept 1077; truncated 11; occluded(partial) 0
+[stage2_labels] t09: 2178 frames, min_side 6.0 px, min_vis 0.25: excluded_static_start 121, label 434, not_in_view 1546, sliver 5, too_small 72; kept 1980; truncated 15; occluded(partial) 0
+[stage2_labels] t12: 2199 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 39, excluded_static_start 82, label 699, not_in_view 1285, sliver 8, too_small 86; kept 1984; truncated 29; occluded(partial) 0
+[stage2_labels] v1: 1788 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 42, excluded_static_start 82, label 486, not_in_view 1169, sliver 7, too_small 2; kept 1655; truncated 21; occluded(partial) 0
+[stage2_labels] t14: 1999 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 43, excluded_static_start 83, label 459, not_in_view 1407, sliver 5, too_small 2; kept 1866; truncated 17; occluded(partial) 0
+[stage2_labels] v2: 1397 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 40, excluded_static_start 81, label 413, not_in_view 857, sliver 4, too_small 2; kept 1270; truncated 14; occluded(partial) 0
+[stage2_labels] v3: 2176 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 41, excluded_static_start 80, label 422, not_in_view 1556, sliver 4, too_small 73; kept 1978; truncated 16; occluded(partial) 0
+[stage2_labels] x1: 1993 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 38, excluded_static_start 81, label 472, not_in_view 1395, sliver 5, too_small 2; kept 1867; truncated 17; occluded(partial) 0
+[stage2_labels] x3: 1518 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 42, excluded_static_start 88, label 374, not_in_view 1008, sliver 5, too_small 1; kept 1382; truncated 13; occluded(partial) 0
+[stage2_labels] tn2: 1737 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 42, excluded_static_start 59, no_suv 1636; kept 1636; truncated 0; occluded(partial) 0
+[stage2_labels] x2: 2173 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 39, excluded_static_start 81, label 535, not_in_view 1440, sliver 6, too_small 72; kept 1975; truncated 22; occluded(partial) 0
+[stage2_labels] tn1: 2159 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 46, excluded_static_start 58, no_suv 2055; kept 2055; truncated 0; occluded(partial) 0
+[stage2_labels] tn3: 1343 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 40, excluded_static_start 58, no_suv 1245; kept 1245; truncated 0; occluded(partial) 0
+[stage2_labels] tn4: 1255 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 41, excluded_static_start 59, no_suv 1155; kept 1155; truncated 0; occluded(partial) 0
+[stage2_labels] xn1: 1405 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 41, excluded_static_start 58, no_suv 1306; kept 1306; truncated 0; occluded(partial) 0
+[stage2_labels] vn1: 1614 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_place 42, excluded_static_start 58, no_suv 1514; kept 1514; truncated 0; occluded(partial) 0
+[stage2_labels] t10: 1544 frames, min_side 6.0 px, min_vis 0.25: excluded_static_start 120, label 452, not_in_view 883, sliver 5, too_small 84; kept 1335; truncated 18; occluded(partial) 0
+[stage2_labels_slivers_kept] t10: 1544 frames, min_side 6.0 px, min_vis 0.0: excluded_static_start 120, label 457, not_in_view 883, too_small 84; kept 1340; truncated 23; occluded(partial) 0
+[stage2_labels_slivers_kept] t02: 1995 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 37, excluded_static_start 81, label 553, not_in_view 1322, too_small 2; kept 1875; truncated 28; occluded(partial) 0
+[stage2_labels_slivers_kept] t01: 2174 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 39, excluded_static_start 82, label 619, not_in_view 1432, too_small 2; kept 2051; truncated 38; occluded(partial) 0
+[stage2_labels_slivers_kept] t04: 1278 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 42, excluded_static_start 81, label 367, not_in_view 787, too_small 1; kept 1154; truncated 19; occluded(partial) 0
+[stage2_labels_slivers_kept] t03: 2178 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 38, excluded_static_start 83, label 455, not_in_view 1531, too_small 71; kept 1986; truncated 23; occluded(partial) 0
+[stage2_labels_slivers_kept] t06: 1516 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 41, excluded_static_start 81, label 469, not_in_view 854, too_small 71; kept 1323; truncated 23; occluded(partial) 0
+[stage2_labels_slivers_kept] t05: 2180 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 44, excluded_static_start 81, label 541, not_in_view 1512, too_small 2; kept 2053; truncated 28; occluded(partial) 0
+[stage2_labels_slivers_kept] t08: 1277 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 41, excluded_static_start 80, label 382, not_in_view 774; kept 1156; truncated 16; occluded(partial) 0
+[stage2_labels_slivers_kept] t07: 1517 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 42, excluded_static_start 81, label 345, not_in_view 1047, too_small 2; kept 1392; truncated 17; occluded(partial) 0
+[stage2_labels_slivers_kept] t11: 1271 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 37, excluded_static_start 81, label 333, not_in_view 747, too_small 73; kept 1080; truncated 14; occluded(partial) 0
+[stage2_labels_slivers_kept] t09: 2178 frames, min_side 6.0 px, min_vis 0.0: excluded_static_start 121, label 439, not_in_view 1546, too_small 72; kept 1985; truncated 20; occluded(partial) 0
+[stage2_labels_slivers_kept] t13: 1275 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 41, excluded_static_start 80, label 341, not_in_view 812, too_small 1; kept 1153; truncated 15; occluded(partial) 0
+[stage2_labels_slivers_kept] t12: 2199 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 39, excluded_static_start 82, label 707, not_in_view 1285, too_small 86; kept 1992; truncated 37; occluded(partial) 0
+[stage2_labels_slivers_kept] v1: 1788 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 42, excluded_static_start 82, label 493, not_in_view 1169, too_small 2; kept 1662; truncated 28; occluded(partial) 0
+[stage2_labels_slivers_kept] v2: 1397 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 40, excluded_static_start 81, label 417, not_in_view 857, too_small 2; kept 1274; truncated 18; occluded(partial) 0
+[stage2_labels_slivers_kept] t14: 1999 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 43, excluded_static_start 83, label 464, not_in_view 1407, too_small 2; kept 1871; truncated 22; occluded(partial) 0
+[stage2_labels_slivers_kept] x1: 1993 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 38, excluded_static_start 81, label 477, not_in_view 1395, too_small 2; kept 1872; truncated 22; occluded(partial) 0
+[stage2_labels_slivers_kept] v3: 2176 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 41, excluded_static_start 80, label 426, not_in_view 1556, too_small 73; kept 1982; truncated 20; occluded(partial) 0
+[stage2_labels_slivers_kept] x3: 1518 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 42, excluded_static_start 88, label 379, not_in_view 1008, too_small 1; kept 1387; truncated 18; occluded(partial) 0
+[stage2_labels_slivers_kept] tn2: 1737 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 42, excluded_static_start 59, no_suv 1636; kept 1636; truncated 0; occluded(partial) 0
+[stage2_labels_slivers_kept] tn1: 2159 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 46, excluded_static_start 58, no_suv 2055; kept 2055; truncated 0; occluded(partial) 0
+[stage2_labels_slivers_kept] tn3: 1343 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 40, excluded_static_start 58, no_suv 1245; kept 1245; truncated 0; occluded(partial) 0
+[stage2_labels_slivers_kept] x2: 2173 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 39, excluded_static_start 81, label 541, not_in_view 1440, too_small 72; kept 1981; truncated 28; occluded(partial) 0
+[stage2_labels_slivers_kept] tn4: 1255 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 41, excluded_static_start 59, no_suv 1155; kept 1155; truncated 0; occluded(partial) 0
+[stage2_labels_slivers_kept] xn1: 1405 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 41, excluded_static_start 58, no_suv 1306; kept 1306; truncated 0; occluded(partial) 0
+[stage2_labels_slivers_kept] vn1: 1614 frames, min_side 6.0 px, min_vis 0.0: excluded_pre_place 42, excluded_static_start 58, no_suv 1514; kept 1514; truncated 0; occluded(partial) 0
+
+############ RAW: label status counts per split (stage2_counts.txt) ############
+== stage2_labels (all frames, before subsampling)
+  train labels  6398 (2-10 m 3139, 10-17 m 3259, truncated 249)  excluded_pre_place 653, excluded_static_start 1451, no_suv 6091, not_in_view 15939, sliver 74, too_small 469
+  val   labels  1321 (2-10 m 664, 10-17 m 657, truncated 51)  excluded_pre_place 165, excluded_static_start 301, no_suv 1514, not_in_view 3582, sliver 15, too_small 77
+  test  labels  1381 (2-10 m 663, 10-17 m 718, truncated 52)  excluded_pre_place 160, excluded_static_start 308, no_suv 1306, not_in_view 3843, sliver 16, too_small 75
+== stage2_labels_slivers_kept (all frames, before subsampling)
+  train labels  6472 (2-10 m 3213, 10-17 m 3259, truncated 323)  excluded_pre_place 653, excluded_static_start 1451, no_suv 6091, not_in_view 15939, too_small 469
+  val   labels  1336 (2-10 m 679, 10-17 m 657, truncated 66)  excluded_pre_place 165, excluded_static_start 301, no_suv 1514, not_in_view 3582, too_small 77
+  test  labels  1397 (2-10 m 679, 10-17 m 718, truncated 68)  excluded_pre_place 160, excluded_static_start 308, no_suv 1306, not_in_view 3843, too_small 75
+
+############ RAW: label check t10 vs pretrained (stage2_check_t10.log) ############
+runs ['t10']; YOLOv8n imgsz 1280 conf 0.15 any class on NVIDIA GeForce RTX 4060
+
+=== status "label" (452 frames) ===
+  range m     n trunc     w px med [min-max]     h px med [min-max] |  overlap  IoU>=.5 IoU med |     du     dv     dw     dh  (label - pretrained, px, overlapping frames)
+ 14-18      109     0     9.2 [  8.5- 10.6]       6.5 [  6.0-  7.3]   |    63.3%    63.3%   0.817 |  +0.01  +0.07  +0.42  -1.00
+ 12-14       61     0    11.6 [ 10.6- 12.7]       7.8 [  7.3-  8.5]   |    54.1%    54.1%   0.880 |  +0.06  -0.02  +0.46  -0.71
+ 10-12       61     0    14.2 [ 12.8- 16.0]       9.3 [  8.5- 10.3]   |    82.0%    82.0%   0.877 |  +0.07  -0.18  +1.08  -0.42
+  8-10       62     0    18.3 [ 16.0- 21.4]      11.5 [ 10.3- 13.0]   |    85.5%    85.5%   0.853 |  -0.08  -0.10  +1.77  -0.73
+  6-8        62     0    25.7 [ 21.5- 31.8]      15.1 [ 13.1- 17.8]   |    77.4%    75.8%   0.880 |  -0.13  -0.11  +2.37  -0.44
+  4-6        64     0    42.2 [ 32.1- 60.1]      22.1 [ 17.9- 28.7]   |    98.4%    98.4%   0.894 |  -0.25  +0.05  +3.95  -0.14
+  3-4        33    18    63.4 [ 25.7- 74.8]      34.2 [ 28.9- 41.8]   |   100.0%   100.0%   0.885 |  +1.02  +0.15  +4.24  +0.30
+
+=== status "too_small" (84 frames) ===
+  range m     n trunc     w px med [min-max]     h px med [min-max] |  overlap  IoU>=.5 IoU med |     du     dv     dw     dh  (label - pretrained, px, overlapping frames)
+ 14-18       83     0     8.2 [  8.1-  8.5]       5.8 [  5.8-  6.0]   |    21.7%    21.7%   0.831 |  +0.13  +0.35  +0.28  -0.23
+  0-3         1     0     3.3 [  3.3-  3.3]      45.5 [ 45.5- 45.5]   |     0.0%     0.0%   0.000 |    n/a    n/a    n/a    n/a
+labels with min side >=  6 px: 452 of 452
+labels with min side >=  8 px: 306 of 452
+labels with min side >= 10 px: 230 of 452
+labels with min side >= 12 px: 180 of 452
+overall label vs pretrained: overlap 349/452, IoU median 0.874, IoU>=0.5 348, du med -0.07 dv med -0.00 dw med +1.72 dh med -0.46 px
+class of the matched pretrained box: {'traffic light': 196, 'truck': 105, 'bench': 47, 'airplane': 1}
+
+############ RAW: dataset counts ############
+dataset /home/attiahimself/thesis_data/yolo_train/datasets/main
+  train/val labels /home/attiahimself/thesis_data/yolo_train/stage2_labels
+  test labels /home/attiahimself/thesis_data/yolo_train/stage2_labels
+  test_baseline labels /home/attiahimself/thesis_data/yolo_train/stage1
+  negatives 0.125 of train/val
+train         recordings 18  positives  2109 (2-10 m  1034, 10-17 m  1075, truncated   79)  negatives   301 (12.5 %, edge-box 157)  total  2410
+    per recording (pos/neg): t01 201/17, t02 180/17, t03 149/17, t04 120/17, t05 177/17, t06 152/17, t07 113/17, t08 125/17, t09 143/17, t10 149/17, t11 108/17, t12 230/17, t13 111/17, t14 151/16, tn1 0/16, tn2 0/16, tn3 0/16, tn4 0/16
+val           recordings  4  positives   435 (2-10 m   218, 10-17 m   217, truncated   15)  negatives    62 (12.5 %, edge-box 32)  total   497
+    per recording (pos/neg): v1 160/16, v2 136/16, v3 139/15, vn1 0/15
+test          recordings  4  positives  1381 (2-10 m   663, 10-17 m   718, truncated   52)  negatives  5149 (78.9 %, edge-box 844)  total  6530
+    per recording (pos/neg): x1 472/1395, x2 535/1440, x3 374/1008, xn1 0/1306
+test_baseline recordings 10  positives  2253 (2-10 m  1103, 10-17 m  1150, truncated   88)  negatives 12405 (84.6 %, edge-box 1889)  total 14658
+    per recording (pos/neg): s1 451/971, s2 450/969, s3 451/986, s4 450/974, s5 451/973, n1 0/1506, n2 0/1508, n3 0/1508, n4 0/1508, n5 0/1502
+
+dataset /home/attiahimself/thesis_data/yolo_train/datasets/slivers_kept
+  train/val labels /home/attiahimself/thesis_data/yolo_train/stage2_labels_slivers_kept
+  test labels /home/attiahimself/thesis_data/yolo_train/stage2_labels
+  test_baseline labels /home/attiahimself/thesis_data/yolo_train/stage1
+  negatives reused from /home/attiahimself/thesis_data/yolo_train/datasets/main/negatives.txt
+train         recordings 18  positives  2135 (2-10 m  1060, 10-17 m  1075, truncated  105)  negatives   301 (12.4 %, edge-box 157)  total  2436
+    per recording (pos/neg): t01 204/17, t02 183/17, t03 150/17, t04 121/17, t05 179/17, t06 154/17, t07 114/17, t08 126/17, t09 145/17, t10 151/17, t11 109/17, t12 233/17, t13 113/17, t14 153/16, tn1 0/16, tn2 0/16, tn3 0/16, tn4 0/16
+val           recordings  4  positives   441 (2-10 m   224, 10-17 m   217, truncated   21)  negatives    62 (12.3 %, edge-box 32)  total   503
+    per recording (pos/neg): v1 163/16, v2 138/16, v3 140/15, vn1 0/15
+test          recordings  4  positives  1381 (2-10 m   663, 10-17 m   718, truncated   52)  negatives  5149 (78.9 %, edge-box 844)  total  6530
+    per recording (pos/neg): x1 472/1395, x2 535/1440, x3 374/1008, xn1 0/1306
+test_baseline recordings 10  positives  2253 (2-10 m  1103, 10-17 m  1150, truncated   88)  negatives 12405 (84.6 %, edge-box 1889)  total 14658
+    per recording (pos/neg): s1 451/971, s2 450/969, s3 451/986, s4 450/974, s5 451/973, n1 0/1506, n2 0/1508, n3 0/1508, n4 0/1508, n5 0/1502
