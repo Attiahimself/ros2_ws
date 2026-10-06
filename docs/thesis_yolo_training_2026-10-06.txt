@@ -1,0 +1,192 @@
+YOLOv8n FINE-TUNING FOR THE SUV (two-way-road scenario only) -- STAGE 1: AUTO-LABELLER
+=====================================================================================
+Date    : 2026-10-06
+Run by  : Claude Code (claude-opus-5-5), at the project owner's request
+Scope   : Stage 1 only (auto-labeller on existing recordings, no simulator). Stages 2-4 not started.
+Data    : the ten drift-experiment recordings in ~/thesis_data/drift (2026-09-29): s1-s5 SUV present, n1-n5 SUV
+          removed; every /image_raw frame (30 Hz). Output in ~/thesis_data/yolo_train/stage1 (not committed).
+Scripts : scripts/yolo_autolabel.py (labeller, ROS system Python), scripts/yolo_label_check.py (check +
+          overlays, venv ~/venvs/yolo_eval). Their headers state every geometric input and its source.
+
+RESULT SUMMARY
+--------------
+Labels (single class "suv", YOLO format), all 15,192 frames of the ten recordings:
+  label 2,279 (s1-s5: 456, 455, 456, 456, 456)    too_small 481 (excluded)    not_in_view 4,873 (negatives)
+  no_suv 7,532 (n1-n5, negatives)    excluded_pre_removal 15 (n-runs, sim t < 0.1 s)    no_suv_pose 12 (excluded)
+  truncated (partly out of frame, kept + flagged) 114    occluded by a parked box: 0 partial, 0 full
+VERIFIED  Box geometry: 3D box of the SUV visual mesh (x -0.2036..0.2147, y -0.1057..0.1113, z -0.0632..0.1165 in
+          the SUV base_link, from all 817 vertices of suv.obj x 0.005 with the visual pose), at the SUV odometry
+          pose, ego pose from /odom_combined (frame_id odom_combined only), both interpolated to the image stamp;
+          camera = base_link + (0.570, 0, 0.070), identity rotation; fx = fy = 554.3827, cx 320, cy 240, no
+          distortion (Validations/ 2026-09-16). 8 corners + near-plane edge intersections projected, bbox, clipped.
+VERIFIED  Agreement with pretrained YOLOv8n (imgsz 1280, conf 0.15, any class) where both exist: 1,839 of 2,279
+          labels overlap a pretrained box; median IoU 0.877; IoU >= 0.5 for 1,837 of them. Median offsets label -
+          pretrained: centre du -0.07 px, dv +0.01 px; width +1.61 px; height -0.43 px. Per range bin the centre
+          offsets stay within +-0.26 px from 4 to 18 m, so there is no measurable timing lag, extrinsic error or
+          height error at this resolution. The label is systematically slightly WIDER (+0.4 px at 14-18 m, +3.9 px
+          at 4-6 m, ~9 % of the width): the label is the bounding box of the mesh's 3D box, which encloses the
+          vehicle's rounded corners; the pretrained box hugs the rendered silhouette.
+VERIFIED  Vehicle height: both odometries are planar (z = 0 in every message); the labeller places both base_links
+          at the spawn height 0.0625 m. NOT measured directly, but the label vs pretrained height offset is
+          -0.43 px median (dv +0.01 px), which bounds any height error to well under 1 px here.
+VERIFIED  Occlusion: the ray check (27 rays per frame against the four parked-box AABBs) passes 6/6 synthetic tests
+          (through, above, short of, beside and diagonal into the boxes). 0 frames are occluded, by geometry: both
+          vehicles drive at |y| <= 0.91 m and every parked box lies at |y| >= 1.35 m, so no camera-to-SUV ray can
+          reach a box in this scenario. This will change only if Stage 2 moves a vehicle out of its lane centre.
+VERIFIED  n-runs: the first 3 frames of each (sim t < 0.1 s) are excluded because the SUV is removed only at sim
+          ~0.003 s and could be rendered at 17.5 m; all later frames are negatives with empty label files.
+
+PROPOSED MINIMUM VISIBLE SIZE: 6 px on the shorter side (min(width, height) >= 6 px, after clipping)
+  Evidence (table below): the shorter side is always the height. 6 px height is reached at ~16.9 m range. Labels
+  at 14-18 m (all >= 6 px, 540 frames) are found by the pretrained model 69.6 % of the time with median IoU 0.82;
+  the excluded frames just below the threshold (5.8-6.0 px tall, 474 frames at 14-18 m) only 12.9 %. The LiDAR
+  ends at 10 m, so everything masking needs is far inside the kept range. Frames below the threshold are EXCLUDED
+  (neither positive nor negative), so the model is never shown an unlabelled SUV as background.
+  Alternatives, for reference: >= 8 px keeps 1,551 labels (drops 728, all beyond ~12.5 m); >= 10 px keeps 1,171.
+OPEN      Edge slivers: 114 truncated labels are kept and flagged as requested (median visible fraction 0.50;
+          26 below 0.25, minimum 0.061 = a 6.9 x 44.9 px strip at the left edge, overlay 16, which the pretrained
+          model does not detect). They are all at range < 4 m, inside LiDAR range, right where masking matters.
+
+OVERLAYS FOR REVIEW: ~/thesis_data/yolo_train/stage1_check/overlays/ (20 PNGs, 2x upscaled; green = label,
+dashed green = full box before clipping, red = excluded too_small, yellow = pretrained boxes with class/conf)
+  01-11 range ~14.5 / 12.5 / 11.0 / 9.5 / 8.0 / 7.0 / 6.0 / 5.0 / 4.2 / 3.6 / 3.6 m, rotating over s1-s5
+  12 smallest kept label (16.9 m)            13 excluded too_small, nearest (2.9 m, edge sliver < 6 px)
+  14 excluded too_small, largest (16.9 m)    15 truncated, median visible fraction (3.2 m)
+  16 truncated, lowest visible fraction 0.06 (2.9 m)   17 nearest untruncated label (3.6 m)
+  18 lowest IoU vs pretrained (7.3 m)       19 largest label with no pretrained box (5.3 m)
+  20 first frame after the SUV left the view (empty label, 2.9 m)
+  ("pretrained boxes present but none overlapping the label" never occurs, so that slot went to #20.)
+VERIFIED  The 20 overlays have been looked at by me (#01, #09, #16, #19 in full) and reviewed by the owner
+          (2026-10-06), which was the gate for Stage 1.
+
+############ RAW: labeller (python3 scripts/yolo_autolabel.py ~/thesis_data/drift/<run> ~/thesis_data/yolo_train/stage1) ############
+s1: 1516 frames, min_side 6.0 px: label 456, no_suv_pose 2, not_in_view 971, too_small 87; kept 1427; truncated 23; occluded(partial) 0
+s2: 1521 frames, min_side 6.0 px: label 455, no_suv_pose 2, not_in_view 969, too_small 95; kept 1424; truncated 23; occluded(partial) 0
+s3: 1554 frames, min_side 6.0 px: label 456, no_suv_pose 3, not_in_view 986, too_small 109; kept 1442; truncated 22; occluded(partial) 0
+s4: 1529 frames, min_side 6.0 px: label 456, no_suv_pose 3, not_in_view 974, too_small 96; kept 1430; truncated 23; occluded(partial) 0
+s5: 1525 frames, min_side 6.0 px: label 456, no_suv_pose 2, not_in_view 973, too_small 94; kept 1429; truncated 23; occluded(partial) 0
+n1: 1509 frames, min_side 6.0 px: excluded_pre_removal 3, no_suv 1506; kept 1506; truncated 0; occluded(partial) 0
+n2: 1511 frames, min_side 6.0 px: excluded_pre_removal 3, no_suv 1508; kept 1508; truncated 0; occluded(partial) 0
+n3: 1511 frames, min_side 6.0 px: excluded_pre_removal 3, no_suv 1508; kept 1508; truncated 0; occluded(partial) 0
+n4: 1511 frames, min_side 6.0 px: excluded_pre_removal 3, no_suv 1508; kept 1508; truncated 0; occluded(partial) 0
+n5: 1505 frames, min_side 6.0 px: excluded_pre_removal 3, no_suv 1502; kept 1502; truncated 0; occluded(partial) 0
+
+status totals over all 10 runs:
+{'label': 2279, 'too_small': 481, 'not_in_view': 4873, 'no_suv': 7532, 'excluded_pre_removal': 15, 'no_suv_pose': 12} truncated 114 partly occluded 0
+truncated vis_frac: n 114 min 0.061 median 0.501 count < 0.25: 26 < 0.5: 57
+
+############ RAW: occlusion ray-check self-test ############
+PASS blocked=True expected=True: through parked_box_1 centre
+PASS blocked=False expected=False: above parked_box_1 (z 0.35 > 0.3)
+PASS blocked=False expected=False: ends 5 cm before box_1 face (y 1.35)
+PASS blocked=False expected=False: camera at spawn to SUV lane centre
+PASS blocked=True expected=True: along y=-1.5 through parked_box_2
+PASS blocked=True expected=True: diagonal into parked_box_3
+odometry z check (s1, first 3000 messages): {('/odom_combined','odom_combined'): {0.0}, ('/crossing_vehicle/odom','crossing_vehicle/odom'): {0.0}, ('/odom_combined','roboworks/odom'): {0.0}}
+
+############ RAW: label check (venv: scripts/yolo_label_check.py stage1 yolov8n.pt stage1_check s1 s2 s3 s4 s5) ############
+runs ['s1', 's2', 's3', 's4', 's5']; YOLOv8n imgsz 1280 conf 0.15 any class on NVIDIA GeForce RTX 4060
+
+=== status "label" (2279 frames) ===
+  range m     n trunc     w px med [min-max]     h px med [min-max] |  overlap  IoU>=.5 IoU med |     du     dv     dw     dh  (label - pretrained, px, overlapping frames)
+ 14-18      540     0     9.2 [  8.5- 10.6]       6.5 [  6.0-  7.3]   |    69.6%    69.6%   0.819 |  +0.02  +0.08  +0.44  -1.00
+ 12-14      305     0    11.6 [ 10.6- 12.7]       7.8 [  7.3-  8.5]   |    62.0%    62.0%   0.878 |  +0.04  +0.02  +0.53  -0.60
+ 10-12      305     0    14.2 [ 12.8- 16.0]       9.3 [  8.5- 10.3]   |    89.5%    89.5%   0.882 |  +0.02  -0.16  +1.05  -0.37
+  8-10      309     0    18.3 [ 16.0- 21.4]      11.5 [ 10.3- 13.1]   |    85.8%    85.8%   0.856 |  -0.14  -0.12  +1.73  -0.63
+  6-8       311     0    25.7 [ 21.4- 31.9]      15.1 [ 13.1- 17.9]   |    76.8%    76.2%   0.880 |  -0.13  -0.11  +2.36  -0.45
+  4-6       320     0    42.2 [ 32.0- 60.4]      22.1 [ 17.9- 28.8]   |    97.5%    97.5%   0.892 |  -0.26  +0.03  +3.89  -0.08
+  3-4       172    97    62.8 [ 19.2- 75.2]      34.5 [ 28.9- 42.8]   |   100.0%   100.0%   0.885 |  +1.09  +0.03  +3.96  +0.89
+  0-3        17    17    11.9 [  6.9- 18.5]      44.1 [ 42.9- 44.9]   |    76.5%    76.5%   0.664 |  +1.82  +0.85  +3.65  +5.38
+
+=== status "too_small" (481 frames) ===
+  range m     n trunc     w px med [min-max]     h px med [min-max] |  overlap  IoU>=.5 IoU med |     du     dv     dw     dh  (label - pretrained, px, overlapping frames)
+ 14-18      474     0     8.2 [  8.1-  8.5]       5.8 [  5.8-  6.0]   |    12.9%    12.9%   0.824 |  +0.19  +0.34  +0.50  -0.29
+  0-3         7     0     3.3 [  0.1-  6.0]      45.5 [ 45.1- 46.1]   |     0.0%     0.0%   0.000 |    n/a    n/a    n/a    n/a
+labels with min side >=  6 px: 2279 of 2279
+labels with min side >=  8 px: 1551 of 2279
+labels with min side >= 10 px: 1171 of 2279
+labels with min side >= 12 px: 915 of 2279
+overall label vs pretrained: overlap 1839/2279, IoU median 0.877, IoU>=0.5 1837, du med -0.07 dv med +0.01 dw med +1.61 dh med -0.43 px
+class of the matched pretrained box: {'traffic light': 1074, 'truck': 543, 'bench': 216, 'airplane': 3, 'person': 2, 'car': 1}
+overlay 01: 01_s1_00180_14.5m.png  (range ~14.5 m)
+overlay 02: 02_s2_00247_12.5m.png  (range ~12.5 m)
+overlay 03: 03_s3_00309_11.0m.png  (range ~11.0 m)
+overlay 04: 04_s4_00342_9.5m.png  (range ~9.5 m)
+overlay 05: 05_s5_00386_8.0m.png  (range ~8.0 m)
+overlay 06: 06_s1_00410_7.0m.png  (range ~7.0 m)
+overlay 07: 07_s2_00448_6.0m.png  (range ~6.0 m)
+overlay 08: 08_s3_00495_5.0m.png  (range ~5.0 m)
+overlay 09: 09_s4_00508_4.2m.png  (range ~4.2 m)
+overlay 10: 10_s5_00526_3.6m.png  (range ~3.6 m)
+overlay 11: 11_s1_00520_3.6m.png  (range ~3.2 m)
+overlay 12: 12_s1_00088_16.9m.png  (smallest kept label)
+overlay 13: 13_s2_00551_2.9m.png  (excluded too_small, nearest range)
+overlay 14: 14_s2_00094_16.9m.png  (excluded too_small, largest box)
+overlay 15: 15_s1_00532_3.2m.png  (truncated, median visible fraction)
+overlay 16: 16_s4_00552_2.9m.png  (truncated, lowest visible fraction)
+overlay 17: 17_s3_00542_3.6m.png  (nearest untruncated label)
+overlay 18: 18_s2_00407_7.3m.png  (lowest IoU vs pretrained (overlapping))
+overlay 19: 19_s5_00471_5.3m.png  (largest label with no pretrained box at all)
+overlay 20: 20_s1_00545_2.9m.png  (first frame after the SUV left the view (empty label))
+
+
+####################################################################################################
+STAGE 1 DECISIONS (project owner, 2026-10-06) AND THE RELABEL THEY REQUIRED
+####################################################################################################
+D1. Edge slivers: frames whose truncated label has visible fraction < 0.25 are EXCLUDED as a whole (status
+    "sliver"; neither positive nor negative), the same treatment as too_small. Truncated labels with visible
+    fraction >= 0.25 are kept and flagged. Implemented as the labeller's min_vis_frac argument (default 0.25).
+    Stage 3 ablation: one model is also trained WITH the slivers kept; that label set is
+    ~/thesis_data/yolo_train/stage1_slivers_kept (min_vis_frac 0), identical to the first Stage 1 run.
+D2. Negatives: background frames are subsampled to about 10-15 % of the final training set, evenly across
+    recordings, and must include frames with parked boxes near the image edges. Final positive / negative
+    counts per split are reported when the splits exist (after Stage 2).
+D3. Minimum visible size 6 px (shorter side): accepted.
+D4. KNOWN BIASES of the auto-labels (carry into every result that uses them):
+    (a) labels are ~9 % wider than the visible silhouette (median +1.6 px overall, +3.9 px at 4-6 m), because
+        the box bounds the 3D box of the mesh, whose corners the rounded vehicle does not fill;
+    (b) both vehicles' base_links are ASSUMED to be at the spawn height z = 0.0625 m (both odometries are
+        planar); supported by a -0.43 px median height offset vs pretrained boxes, not measured directly.
+D5. Evaluation weighting: every Stage 4 result is reported for 2-10 m (LiDAR range, the only masking-relevant
+    band) separately from 10-17 m. Note: in these recordings the SUV leaves the 60 deg view at ~3.0 m, so
+    the 2-10 m band holds labels from 3.05 m up.
+
+VERIFIED  Relabel with min_vis_frac 0.25 (raw log below): 26 frames move from label to sliver (5, 5, 5, 6, 5 per
+          SUV recording; exactly the 26 truncated labels below 0.25 counted before). New totals over s1-s5:
+          labels 2,253 (truncated 88), sliver 26, too_small 481. By band: 2-10 m 1,103 labels (88 truncated),
+          10-17 m 1,150, none below 3.05 m or above 16.89 m. Negative frames unchanged (not_in_view 4,873,
+          no_suv 7,532). Ablation set (min_vis_frac 0): 2,279 labels, 114 truncated, as in the first run.
+          Of the 20 review overlays only #16 changes status (its frame is now a sliver, excluded).
+
+############ RAW: relabel, min_vis_frac 0.25 ############
+s1: 1516 frames, min_side 6.0 px, min_vis 0.25: label 451, no_suv_pose 2, not_in_view 971, sliver 5, too_small 87; kept 1422; truncated 18; occluded(partial) 0
+s2: 1521 frames, min_side 6.0 px, min_vis 0.25: label 450, no_suv_pose 2, not_in_view 969, sliver 5, too_small 95; kept 1419; truncated 18; occluded(partial) 0
+s3: 1554 frames, min_side 6.0 px, min_vis 0.25: label 451, no_suv_pose 3, not_in_view 986, sliver 5, too_small 109; kept 1437; truncated 17; occluded(partial) 0
+s4: 1529 frames, min_side 6.0 px, min_vis 0.25: label 450, no_suv_pose 3, not_in_view 974, sliver 6, too_small 96; kept 1424; truncated 17; occluded(partial) 0
+s5: 1525 frames, min_side 6.0 px, min_vis 0.25: label 451, no_suv_pose 2, not_in_view 973, sliver 5, too_small 94; kept 1424; truncated 18; occluded(partial) 0
+n1: 1509 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_removal 3, no_suv 1506; kept 1506; truncated 0; occluded(partial) 0
+n2: 1511 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_removal 3, no_suv 1508; kept 1508; truncated 0; occluded(partial) 0
+n3: 1511 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_removal 3, no_suv 1508; kept 1508; truncated 0; occluded(partial) 0
+n4: 1511 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_removal 3, no_suv 1508; kept 1508; truncated 0; occluded(partial) 0
+n5: 1505 frames, min_side 6.0 px, min_vis 0.25: excluded_pre_removal 3, no_suv 1502; kept 1502; truncated 0; occluded(partial) 0
+
+############ RAW: ablation label set, min_vis_frac 0 (s1-s5) ############
+s1: 1516 frames, min_side 6.0 px, min_vis 0.0: label 456, no_suv_pose 2, not_in_view 971, too_small 87; kept 1427; truncated 23; occluded(partial) 0
+s2: 1521 frames, min_side 6.0 px, min_vis 0.0: label 455, no_suv_pose 2, not_in_view 969, too_small 95; kept 1424; truncated 23; occluded(partial) 0
+s3: 1554 frames, min_side 6.0 px, min_vis 0.0: label 456, no_suv_pose 3, not_in_view 986, too_small 109; kept 1442; truncated 22; occluded(partial) 0
+s4: 1529 frames, min_side 6.0 px, min_vis 0.0: label 456, no_suv_pose 3, not_in_view 974, too_small 96; kept 1430; truncated 23; occluded(partial) 0
+s5: 1525 frames, min_side 6.0 px, min_vis 0.0: label 456, no_suv_pose 2, not_in_view 973, too_small 94; kept 1429; truncated 23; occluded(partial) 0
+
+############ RAW: counts by band ############
+== stage1: labels 2253, truncated 88, sliver-excluded 26, too_small 481
+   < 2 m                                    labels     0   truncated    0
+   2-10 m  (LiDAR range, masking-relevant)  labels  1103   truncated   88
+   10-17 m                                  labels  1150   truncated    0
+   >= 17 m                                  labels     0   truncated    0
+   label range span: 3.05 .. 16.89 m
+== stage1_slivers_kept: labels 2279, truncated 114, sliver-excluded 0, too_small 481
+   < 2 m                                    labels     0   truncated    0
+   2-10 m  (LiDAR range, masking-relevant)  labels  1129   truncated  114
+   10-17 m                                  labels  1150   truncated    0
+   >= 17 m                                  labels     0   truncated    0
+   label range span: 2.91 .. 16.89 m
