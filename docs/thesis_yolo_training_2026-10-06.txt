@@ -1013,3 +1013,554 @@ test          recordings  4  positives  1381 (2-10 m   663, 10-17 m   718, trunc
     per recording (pos/neg): x1 472/1395, x2 535/1440, x3 374/1008, xn1 0/1306
 test_baseline recordings 10  positives  2253 (2-10 m  1103, 10-17 m  1150, truncated   88)  negatives 12405 (84.6 %, edge-box 1889)  total 14658
     per recording (pos/neg): s1 451/971, s2 450/969, s3 451/986, s4 450/974, s5 451/973, n1 0/1506, n2 0/1508, n3 0/1508, n4 0/1508, n5 0/1502
+
+
+==========================================================================================================
+STAGE 3 - FINE-TUNING (owner go 2026-10-06)
+==========================================================================================================
+Owner's conditions: three runs (main seed A, main seed B, slivers_kept seed A); yolov8n.pt, imgsz 1280, single
+class, 100 epochs, patience 20, no vertical flip, other augmentations default; batch 16 only if all three fit
+in 8 GB, otherwise 8 for all; checkpoint and confidence threshold chosen on VAL only, nothing run on test or
+test_baseline in this stage; stop before Stage 4.
+
+-- Note for Stage 4 (owner item 5): the SUV band is a presence check, not ground truth ---------------------
+The lane band used in the Stage 2 per-recording check (scan returns with y 0.30..1.10, x -9.8..9.8, see
+scripts/stage2_check_run.py) only answers "did the LiDAR see the SUV at all in this recording". It is NOT
+SUV ground truth. It must not be used to score masking: at y0 = 1.05 parts of the SUV lie above y 1.10, at
+y0 = 0.55 the band starts only 0.25 m below the SUV centre, and the band says nothing about which return is
+SUV and which is not. Stage 4 scores masking against the SUV's true footprint plus a margin, per scan, from
+gt_pose.csv, as ORACLE-B did in the drift experiment (docs/thesis_drift_experiment_2026-09-29.txt).
+
+-- Setup ---------------------------------------------------------------------------------------------------
+scripts/yolo_train.py (one run), scripts/yolo_train_stage3.sh (the three runs in order, stop on failure),
+scripts/yolo_val_select.py (val-only selection, metrics, speed, curves). Seeds: A = 0, B = 1.
+Environment: ultralytics 8.4.160, torch 2.14.0+cu130, NVIDIA GeForce RTX 4060 (7.62 GiB).
+Ultralytics defaults kept (from its config): fliplr 0.5, mosaic 1.0 (closed for the last 10 epochs), hsv
+0.015/0.7/0.4, translate 0.1, scale 0.5, mixup 0, optimizer auto (SGD lr0 0.01 above 10 000 iterations,
+which every run here exceeds: 302 batches x 100 epochs), AMP on, deterministic on. flipud 0.0 is the default
+and is also set explicitly.
+Batch: 16 does NOT fit. The probe (1 epoch on 10 % of main/train plus the full val pass) hit CUDA out of
+memory at batch 16; ultralytics then silently halved the batch to 8 and continued (args.yaml still says 16).
+At batch 8 the same probe peaked at 3.87 GiB reserved by torch (4.5 GiB in nvidia-smi). So all three runs use
+batch 8. Because of the silent halving, yolo_train.py fails a run whose effective batch (trainer.args.batch,
+which the retry updates, ultralytics trainer.py line 569) differs from the requested one.
+A first start of main seed A (2026-10-06 18:55) was cancelled by the owner after 20 epochs; it is kept
+aside as runs/cancelled_main_seedA_20261006_1910 and is not used. The runs below started at 22:48.
+
+-- Training (all three runs, 2026-10-06 22:48 .. 2026-10-07 02:33) ---------------------------------------
+VERIFIED  all three ran 100/100 epochs at effective batch 8 (no OOM retry), peak 3.84 GiB reserved; early
+          stopping (patience 20) never triggered, because val fitness was still creeping up (best.pt = epoch
+          93 / 96 / 100). Training time 74.6 / 74.7 / 75.8 min.
+Curves: ~/thesis_data/yolo_train/stage3_val/curves.png (train and val losses, val P, R, mAP50, mAP50-95 per
+epoch, all runs). Train and val losses fall together to the end; no sign of over-fitting on val. Seeds A and
+B overlap throughout. The ablation's val dfl_loss sits higher, and its val P/R dip now and then: its val
+split contains the 6 sliver frames that main's val excludes.
+
+-- Val-only selection (scripts/yolo_val_select.py; test and test_baseline not read) ------------------------
+Checkpoint: best.pt (ultralytics, max val fitness 0.1 mAP50 + 0.9 mAP50-95), cross-checked against results.csv.
+Threshold rule (changed after the first pass, see below): midpoint of the val error-free range, i.e. halfway
+between the highest-confidence false positive and the lowest-confidence true positive on val.
+First pass, superseded: max F1 with ties to the lower threshold. Val is saturated (F1 = 1.000 from conf
+0.01 to 0.91 for both main models), so that rule picked conf 0.01, an arbitrary end of a plateau. Its
+output is kept in ~/thesis_data/yolo_train/stage3_val_maxF1_tiebreak_superseded.
+VERIFIED  results (val, FP32, imgsz 1280; 497 images = 435 SUV + 62 negative for main, 503 = 441 + 62 for the
+          ablation):
+                       mAP50   mAP50-95  error-free range     chosen   P / R at chosen   P / R at 0.15, 0.25, 0.50
+  main_seedA  (seed 0) 0.9950  0.9901    (0.0045, 0.9187]     0.462    1.000 / 1.000     1/1, 1/1, 1/1
+  main_seedB  (seed 1) 0.9950  0.9912    (0.0051, 0.9217]     0.463    1.000 / 1.000     1/1, 1/1, 1/1
+  slivers_kept (seed 0) 0.9950 0.9914    (0.3107, 0.4128]     0.362    1.000 / 1.000     .998/1, .998/1, 1/.998
+  FP per negative val frame: 0 for all three at every threshold reported.
+  The ablation's narrow range comes from ONE frame, v1_00616: a sliver (6 % visible, 9 px wide, 2.4 m),
+  which holds both the ablation's weakest TP (0.413) and its strongest FP (0.311). Main's val has no
+  sliver frames.
+Seed A vs seed B (main): mAP50 +0.0000, mAP50-95 +0.0011, chosen threshold +0.001, P/R identical, lowest TP
+  conf +0.003, best epoch +3, training time +0.1 min. On val the seed effect is at the third decimal of
+  mAP50-95 and invisible elsewhere.
+mAP50 = 0.995 is ultralytics' ceiling (its 101-point interpolation), so val cannot rank these models: every
+  run is at the ceiling on mAP50 and within 0.0013 on mAP50-95. Val confirms the models learnt the
+  task; it does not say which is better. That is Stage 4's job, on the test recordings.
+FP16 vs FP32: the curves and ultralytics' own end-of-training validation show mAP50-95 0.975-0.978. Those
+  validations run in FP16. The same best.pt in FP32 gives 0.990 (main_seedA, measured: FP16 0.9775 / FP32
+  0.9901 with rect letterboxing; FP16 0.9661 / FP32 0.9901 with square padding). The FP32 numbers above
+  are the relevant ones: ultralytics predict, and therefore the masking pipeline, runs FP32 by default,
+  and the thresholds and speeds were measured that way.
+Inference speed (val images, imgsz 1280, batch 1, FP32, RTX 4060, median of 300 after 30 warm-up):
+                     preprocess  inference  postprocess  wall per frame (p90)
+  main_seedA         2.14 ms     5.18 ms    0.73 ms      10.82 ms (11.21)
+  main_seedB         2.15 ms     5.13 ms    0.74 ms      10.82 ms (11.27)
+  slivers_kept       2.11 ms     5.13 ms    0.74 ms      10.77 ms (11.13)
+  pretrained yolov8n 2.14 ms     5.84 ms    0.74 ms      11.49 ms (11.86)  (80-class head)
+
+############ RAW: stage3_train.log ############
+22:48:13 start main_seedA
+00:02:56 done main_seedA: "effective_batch": 8 "wall_s": 4478.0 "epochs_trained": 100 
+00:02:56 start main_seedB
+01:17:41 done main_seedB: "effective_batch": 8 "wall_s": 4482.0 "epochs_trained": 100 
+01:17:41 start slivers_kept_seedA
+02:33:34 done slivers_kept_seedA: "effective_batch": 8 "wall_s": 4550.5 "epochs_trained": 100 
+02:33:34 all three runs finished
+
+############ RAW: main_seedA train_info.json ############
+{
+ "imgsz": 1280,
+ "epochs": 100,
+ "patience": 20,
+ "single_cls": true,
+ "flipud": 0.0,
+ "device": 0,
+ "plots": true,
+ "exist_ok": false,
+ "data": "datasets/main/data.yaml",
+ "seed": 0,
+ "batch": 8,
+ "project": "/home/attiahimself/thesis_data/yolo_train/runs",
+ "name": "main_seedA",
+ "weights": "/home/attiahimself/thesis_data/yolo_offline/yolov8n.pt",
+ "effective_batch": 8,
+ "probe": false,
+ "wall_s": 4478.0,
+ "epochs_trained": 100,
+ "best_fitness": 0.97752,
+ "peak_mem_reserved_gib": 3.836,
+ "peak_mem_allocated_gib": 3.514,
+ "gpu": "NVIDIA GeForce RTX 4060",
+ "gpu_total_gib": 7.621,
+ "save_dir": "/home/attiahimself/thesis_data/yolo_train/runs/main_seedA"
+}
+############ RAW: main_seedA args.yaml (ultralytics, full training config) ############
+task: detect
+mode: train
+model: /home/attiahimself/thesis_data/yolo_offline/yolov8n.pt
+data: datasets/main/data.yaml
+epochs: 100
+time: null
+patience: 20
+batch: 8
+imgsz: 1280
+save: true
+save_period: -1
+cache: false
+device: '0'
+workers: 8
+project: /home/attiahimself/thesis_data/yolo_train/runs
+name: main_seedA
+exist_ok: false
+pretrained: true
+cls_remap: true
+optimizer: auto
+verbose: true
+seed: 0
+deterministic: true
+single_cls: true
+rect: false
+cos_lr: false
+close_mosaic: 10
+resume: false
+amp: true
+fraction: 1.0
+profile: false
+freeze: null
+multi_scale: 0.0
+compile: false
+channels_last: null
+overlap_mask: true
+mask_ratio: 4
+dropout: 0.0
+val: true
+split: val
+save_json: false
+conf: null
+iou: 0.7
+max_det: 300
+quantize: null
+dnn: false
+plots: true
+nms: null
+source: null
+vid_stride: 1
+stream_buffer: false
+visualize: false
+augment: false
+agnostic_nms: false
+classes: null
+retina_masks: false
+embed: null
+show: false
+save_frames: false
+save_txt: false
+save_conf: false
+save_crop: false
+show_labels: true
+show_conf: true
+show_boxes: true
+line_width: null
+format: torchscript
+keras: false
+optimize: false
+dynamic: false
+simplify: true
+opset: null
+workspace: null
+lr0: 0.01
+lrf: 0.01
+momentum: 0.937
+weight_decay: 0.0005
+warmup_epochs: 3.0
+warmup_momentum: 0.8
+warmup_bias_lr: 0.1
+distill_model: null
+dis: 6.0
+box: 7.5
+cls: 0.5
+cls_pw: 0.0
+dfl: 1.5
+pose: 12.0
+kobj: 1.0
+rle: 1.0
+angle: 1.0
+dlog: 1.0
+dgrad: 0.5
+dlam: 1.0
+nbs: 64
+hsv_h: 0.015
+hsv_s: 0.7
+hsv_v: 0.4
+degrees: 0.0
+translate: 0.1
+scale: 0.5
+shear: 0.0
+perspective: 0.0
+flipud: 0.0
+fliplr: 0.5
+bgr: 0.0
+mosaic: 1.0
+mixup: 0.0
+cutmix: 0.0
+copy_paste: 0.0
+copy_paste_mode: flip
+auto_augment: randaugment
+erasing: 0.4
+cfg: null
+tracker: tracktrack.yaml
+save_dir: /home/attiahimself/thesis_data/yolo_train/runs/main_seedA
+
+############ RAW: main_seedB train_info.json ############
+{
+ "imgsz": 1280,
+ "epochs": 100,
+ "patience": 20,
+ "single_cls": true,
+ "flipud": 0.0,
+ "device": 0,
+ "plots": true,
+ "exist_ok": false,
+ "data": "datasets/main/data.yaml",
+ "seed": 1,
+ "batch": 8,
+ "project": "/home/attiahimself/thesis_data/yolo_train/runs",
+ "name": "main_seedB",
+ "weights": "/home/attiahimself/thesis_data/yolo_offline/yolov8n.pt",
+ "effective_batch": 8,
+ "probe": false,
+ "wall_s": 4482.0,
+ "epochs_trained": 100,
+ "best_fitness": 0.97838,
+ "peak_mem_reserved_gib": 3.836,
+ "peak_mem_allocated_gib": 3.514,
+ "gpu": "NVIDIA GeForce RTX 4060",
+ "gpu_total_gib": 7.621,
+ "save_dir": "/home/attiahimself/thesis_data/yolo_train/runs/main_seedB"
+}
+############ RAW: main_seedB args.yaml (ultralytics, full training config) ############
+task: detect
+mode: train
+model: /home/attiahimself/thesis_data/yolo_offline/yolov8n.pt
+data: datasets/main/data.yaml
+epochs: 100
+time: null
+patience: 20
+batch: 8
+imgsz: 1280
+save: true
+save_period: -1
+cache: false
+device: '0'
+workers: 8
+project: /home/attiahimself/thesis_data/yolo_train/runs
+name: main_seedB
+exist_ok: false
+pretrained: true
+cls_remap: true
+optimizer: auto
+verbose: true
+seed: 1
+deterministic: true
+single_cls: true
+rect: false
+cos_lr: false
+close_mosaic: 10
+resume: false
+amp: true
+fraction: 1.0
+profile: false
+freeze: null
+multi_scale: 0.0
+compile: false
+channels_last: null
+overlap_mask: true
+mask_ratio: 4
+dropout: 0.0
+val: true
+split: val
+save_json: false
+conf: null
+iou: 0.7
+max_det: 300
+quantize: null
+dnn: false
+plots: true
+nms: null
+source: null
+vid_stride: 1
+stream_buffer: false
+visualize: false
+augment: false
+agnostic_nms: false
+classes: null
+retina_masks: false
+embed: null
+show: false
+save_frames: false
+save_txt: false
+save_conf: false
+save_crop: false
+show_labels: true
+show_conf: true
+show_boxes: true
+line_width: null
+format: torchscript
+keras: false
+optimize: false
+dynamic: false
+simplify: true
+opset: null
+workspace: null
+lr0: 0.01
+lrf: 0.01
+momentum: 0.937
+weight_decay: 0.0005
+warmup_epochs: 3.0
+warmup_momentum: 0.8
+warmup_bias_lr: 0.1
+distill_model: null
+dis: 6.0
+box: 7.5
+cls: 0.5
+cls_pw: 0.0
+dfl: 1.5
+pose: 12.0
+kobj: 1.0
+rle: 1.0
+angle: 1.0
+dlog: 1.0
+dgrad: 0.5
+dlam: 1.0
+nbs: 64
+hsv_h: 0.015
+hsv_s: 0.7
+hsv_v: 0.4
+degrees: 0.0
+translate: 0.1
+scale: 0.5
+shear: 0.0
+perspective: 0.0
+flipud: 0.0
+fliplr: 0.5
+bgr: 0.0
+mosaic: 1.0
+mixup: 0.0
+cutmix: 0.0
+copy_paste: 0.0
+copy_paste_mode: flip
+auto_augment: randaugment
+erasing: 0.4
+cfg: null
+tracker: tracktrack.yaml
+save_dir: /home/attiahimself/thesis_data/yolo_train/runs/main_seedB
+
+############ RAW: slivers_kept_seedA train_info.json ############
+{
+ "imgsz": 1280,
+ "epochs": 100,
+ "patience": 20,
+ "single_cls": true,
+ "flipud": 0.0,
+ "device": 0,
+ "plots": true,
+ "exist_ok": false,
+ "data": "datasets/slivers_kept/data.yaml",
+ "seed": 0,
+ "batch": 8,
+ "project": "/home/attiahimself/thesis_data/yolo_train/runs",
+ "name": "slivers_kept_seedA",
+ "weights": "/home/attiahimself/thesis_data/yolo_offline/yolov8n.pt",
+ "effective_batch": 8,
+ "probe": false,
+ "wall_s": 4550.5,
+ "epochs_trained": 100,
+ "best_fitness": 0.97698,
+ "peak_mem_reserved_gib": 3.818,
+ "peak_mem_allocated_gib": 3.52,
+ "gpu": "NVIDIA GeForce RTX 4060",
+ "gpu_total_gib": 7.621,
+ "save_dir": "/home/attiahimself/thesis_data/yolo_train/runs/slivers_kept_seedA"
+}
+############ RAW: slivers_kept_seedA args.yaml (ultralytics, full training config) ############
+task: detect
+mode: train
+model: /home/attiahimself/thesis_data/yolo_offline/yolov8n.pt
+data: datasets/slivers_kept/data.yaml
+epochs: 100
+time: null
+patience: 20
+batch: 8
+imgsz: 1280
+save: true
+save_period: -1
+cache: false
+device: '0'
+workers: 8
+project: /home/attiahimself/thesis_data/yolo_train/runs
+name: slivers_kept_seedA
+exist_ok: false
+pretrained: true
+cls_remap: true
+optimizer: auto
+verbose: true
+seed: 0
+deterministic: true
+single_cls: true
+rect: false
+cos_lr: false
+close_mosaic: 10
+resume: false
+amp: true
+fraction: 1.0
+profile: false
+freeze: null
+multi_scale: 0.0
+compile: false
+channels_last: null
+overlap_mask: true
+mask_ratio: 4
+dropout: 0.0
+val: true
+split: val
+save_json: false
+conf: null
+iou: 0.7
+max_det: 300
+quantize: null
+dnn: false
+plots: true
+nms: null
+source: null
+vid_stride: 1
+stream_buffer: false
+visualize: false
+augment: false
+agnostic_nms: false
+classes: null
+retina_masks: false
+embed: null
+show: false
+save_frames: false
+save_txt: false
+save_conf: false
+save_crop: false
+show_labels: true
+show_conf: true
+show_boxes: true
+line_width: null
+format: torchscript
+keras: false
+optimize: false
+dynamic: false
+simplify: true
+opset: null
+workspace: null
+lr0: 0.01
+lrf: 0.01
+momentum: 0.937
+weight_decay: 0.0005
+warmup_epochs: 3.0
+warmup_momentum: 0.8
+warmup_bias_lr: 0.1
+distill_model: null
+dis: 6.0
+box: 7.5
+cls: 0.5
+cls_pw: 0.0
+dfl: 1.5
+pose: 12.0
+kobj: 1.0
+rle: 1.0
+angle: 1.0
+dlog: 1.0
+dgrad: 0.5
+dlam: 1.0
+nbs: 64
+hsv_h: 0.015
+hsv_s: 0.7
+hsv_v: 0.4
+degrees: 0.0
+translate: 0.1
+scale: 0.5
+shear: 0.0
+perspective: 0.0
+flipud: 0.0
+fliplr: 0.5
+bgr: 0.0
+mosaic: 1.0
+mixup: 0.0
+cutmix: 0.0
+copy_paste: 0.0
+copy_paste_mode: flip
+auto_augment: randaugment
+erasing: 0.4
+cfg: null
+tracker: tracktrack.yaml
+save_dir: /home/attiahimself/thesis_data/yolo_train/runs/slivers_kept_seedA
+
+############ RAW: val selection report (stage3_val/report.txt) ############
+main_seedA          seed 0 batch 8 | epochs 100/100 best.pt = epoch 93 | train 74.6 min, peak 3.836 GiB
+   val (497 img: 435 pos, 62 neg): mAP50 0.9950  mAP50-95 0.9901
+   error-free range (0.0045, 0.9187]  ->  chosen conf 0.462 (midpoint of the val error-free range)
+   at chosen: P 1.0000 R 1.0000 F1 1.0000  TP 435 FP 0 FN 0  FP/neg frame 0.000
+   at 0.15/0.25/0.50: P 1.0000 R 1.0000 FP 0 FN 0 | P 1.0000 R 1.0000 FP 0 FN 0 | P 1.0000 R 1.0000 FP 0 FN 0
+   speed (1280, batch 1, FP32): pre 2.14 inf 5.18 post 0.73 wall 10.82 ms (p90 11.21)
+main_seedB          seed 1 batch 8 | epochs 100/100 best.pt = epoch 96 | train 74.7 min, peak 3.836 GiB
+   val (497 img: 435 pos, 62 neg): mAP50 0.9950  mAP50-95 0.9912
+   error-free range (0.0051, 0.9217]  ->  chosen conf 0.463 (midpoint of the val error-free range)
+   at chosen: P 1.0000 R 1.0000 F1 1.0000  TP 435 FP 0 FN 0  FP/neg frame 0.000
+   at 0.15/0.25/0.50: P 1.0000 R 1.0000 FP 0 FN 0 | P 1.0000 R 1.0000 FP 0 FN 0 | P 1.0000 R 1.0000 FP 0 FN 0
+   speed (1280, batch 1, FP32): pre 2.15 inf 5.13 post 0.74 wall 10.82 ms (p90 11.27)
+slivers_kept_seedA  seed 0 batch 8 | epochs 100/100 best.pt = epoch 100 | train 75.8 min, peak 3.818 GiB
+   val (503 img: 441 pos, 62 neg): mAP50 0.9950  mAP50-95 0.9914
+   error-free range (0.3107, 0.4128]  ->  chosen conf 0.362 (midpoint of the val error-free range)
+   at chosen: P 1.0000 R 1.0000 F1 1.0000  TP 441 FP 0 FN 0  FP/neg frame 0.000
+   at 0.15/0.25/0.50: P 0.9977 R 1.0000 FP 1 FN 0 | P 0.9977 R 1.0000 FP 1 FN 0 | P 1.0000 R 0.9977 FP 0 FN 1
+   speed (1280, batch 1, FP32): pre 2.11 inf 5.13 post 0.74 wall 10.77 ms (p90 11.13)
+pretrained yolov8n  speed: pre 2.14 inf 5.84 post 0.74 wall 11.49 ms (p90 11.86)
+seed B - seed A: mAP50 +0.0000, mAP50-95 +0.0011, chosen conf +0.001, P +0.0000, R +0.0000, lowest TP conf +0.0031, best epoch +3, train time +0.1 min
+
+############ RAW: val error-free-range measurement (stage3_val_maxF1_tiebreak_superseded/margin.txt; same numbers as error_free_range in stage3_val/summary.json) ############
+main_seedA: TP 435; lowest TP conf 0.9187 (v3_00210.png), 5 lowest [0.919, 0.919, 0.919, 0.92, 0.921]; TP IoU median 0.979 min 0.903
+   FP at conf>=0.001: on SUV frames 2, on negative frames 0; highest FP conf 0.0045 (v1_00607.png), 5 highest [0.001, 0.004]
+   error-free threshold range on val: (0.0045, 0.9187]  midpoint 0.462
+main_seedB: TP 435; lowest TP conf 0.9217 (v3_00197.png), 5 lowest [0.922, 0.924, 0.927, 0.928, 0.928]; TP IoU median 0.980 min 0.918
+   FP at conf>=0.001: on SUV frames 2, on negative frames 0; highest FP conf 0.0051 (v1_00510.png), 5 highest [0.002, 0.005]
+   error-free threshold range on val: (0.0051, 0.9217]  midpoint 0.463
+slivers_kept_seedA: TP 441; lowest TP conf 0.4128 (v1_00616.png), 5 lowest [0.413, 0.806, 0.92, 0.921, 0.922]; TP IoU median 0.978 min 0.646
+   FP at conf>=0.001: on SUV frames 4, on negative frames 0; highest FP conf 0.3107 (v1_00616.png), 5 highest [0.002, 0.018, 0.067, 0.311]
+   error-free threshold range on val: (0.3107, 0.4128]  midpoint 0.362
