@@ -459,3 +459,477 @@ MAP 6 (sim time 50.01..51.26 s across all 15 replays)
   wide: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | YOLO-FT 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
   lane: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | ORACLE-A 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
   wide: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | ORACLE-A 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+
+
+####################################################################################################
+PART 2 - DEPTH-GATE TOLERANCE SWEEP (OFFLINE, MASKS ONLY)
+####################################################################################################
+Setup
+  Tolerances 0.3, 0.45, 0.6, 0.8 m (0.8 = the node's committed depth_tolerance, NOT changed). Masks from YOLO-FT
+  (fine-tuned main_seedA, conf 0.462, FP32) and ORACLE-A, computed with scripts/stage4_masks.run_one unchanged
+  (only its DEPTH_TOL constant set per tolerance), driven by scripts/gate_sweep.py. Truth: SUV footprint +
+  0.15 m (ORACLE-B), true poses. Val recordings v1-v3 extracted with the true SUV pose (drift_extract.py).
+  Precision = correct / masked; recall view = correct / SUV returns in the camera view; recall all = correct /
+  all SUV returns.
+  SELECTION RULE, fixed in the script's docstring before any val number was computed: the tolerance with the
+  highest masking F1 (precision, recall view) of YOLO-FT on v1-v3 pooled, ties to the larger tolerance.
+  Applied on val only and recorded (part2_selection_val.txt) BEFORE the test and s1-s5 reports were run.
+  Face naming: nearest footprint edge in the SUV's own frame. The SUV drives toward -x (yaw pi), so its
+  "left" (+y in its frame) is the side facing the ego lane; "rear" is +x in the world, the end facing away
+  from its travel.
+VERIFIED  regression: at 0.8 the sweep's masks are bit-identical to the Stage 4 masks (x1-x3, s1-s5: YOLO-FT,
+          ORACLE-A and truth) and to the drift YOLO-FT masks (masks_yolo_ft.npz, s1-s5).
+
+-- Choice on VAL (v1-v3) ------------------------------------------------------------------------------------
+VERIFIED  YOLO-FT pooled:      masked corr wrong  precision  recall view  recall all  F1
+            0.30                 596    596   0   100.00 %    83.59 %     15.94 %   0.9106
+            0.45                 619    619   0   100.00 %    86.82 %     16.55 %   0.9294
+            0.60                 623    622   1    99.84 %    87.24 %     16.63 %   0.9311
+            0.80                 625    622   3    99.52 %    87.24 %     16.63 %   0.9297
+          CHOSEN: 0.6 m. The F1 margins are small (0.6 vs 0.8: +0.0014; vs 0.45: +0.0017). Every wrong return
+          is in v3 (y0 1.05), on parked_box_3's face (world y 1.33-1.37): 3 at 0.8, 1 at 0.6, 0 at 0.45 / 0.3.
+          v1 (0.55) and v2 (0.80): precision 100 % at every tolerance.
+          Recall cost vs 0.8 (SUV returns masked at 0.8 but not at the smaller value): 0.6 loses 0; 0.45 loses 3
+          (all on the ego-facing side); 0.3 loses 26 (ego-facing side 23, rear 3). By range, 0.3 costs recall in
+          every bin (4-7 m: 86.2 -> 81.3 %); 0.45 costs 0-0.6 points; 0.6 = 0.8. ORACLE-A gives the same picture
+          (F1 0.9123 / 0.9294 / 0.9311 / 0.9297).
+
+-- Chosen 0.6 vs 0.8 on TEST (x1-x3) and on s1-s5 (choice not revisited) -----------------------------------
+VERIFIED  TEST x1-x3, YOLO-FT: 0.6: P 99.67 %, R view 85.83 %, wrong 2 | 0.8: P 98.87 %, R view 85.83 %, wrong 7
+            by y0: 0.55 (x3) and 0.80 (x1): identical, 100 % precision at both. 1.05 (x2): wrong 7 -> 2,
+            precision 97.08 -> 99.15 %, recall view 84.73 % at both.
+            by range: 0-4 m identical; 4-7 m wrong 4 -> 1; 7-10 m wrong 3 -> 1; recall unchanged in every bin.
+            SUV returns lost going 0.8 -> 0.6: 0.
+          TEST, ORACLE-A: wrong 7 -> 1 (x2), recall view 86.12 % at both, 0 SUV returns lost.
+VERIFIED  s1-s5 (all y0 0.80): the 0.6 and 0.8 masks are BIT-IDENTICAL for YOLO-FT and for ORACLE-A in all five
+          recordings (P 100 %, R view 87.54 % YOLO-FT / 87.20 % ORACLE-A at both). So the chosen tolerance does
+          not change the s1-s5 masks, and per the owner's instruction no drift replay was run: a replay of
+          identical masks reproduces the existing YOLO-FT drift exactly (replays are deterministic, Part 1).
+For information only, NOT used for the choice: on test, 0.45 gives 0 wrong returns (x2 precision 100 %) and loses
+  1 SUV return (YOLO-FT; ORACLE-A loses 0); 0.3 loses 27 (ego-facing side 20, rear 7), recall view 85.83 ->
+  82.05 %. On test the F1 order of 0.45 and 0.6 FLIPS (YOLO-FT F1 0.9230 at 0.45 vs 0.9224 at 0.6; ORACLE-A
+  0.9254 vs 0.9247): had the rule been applied to test it would have picked 0.45. The difference is 1 SUV
+  return against 2 wrong returns; the choice stays 0.6 as instructed.
+
+-- PLAIN ANSWERS ---------------------------------------------------------------------------------------------
+Does the y = 1.05 false masking on parked_box_3 disappear?  At the chosen 0.6: NOT completely. It drops from 7
+  to 2 wrong returns on test x2 (YOLO-FT; ORACLE-A 7 -> 1) and from 3 to 1 on val v3. It disappears completely
+  only at 0.45 or below (0 on val and test).
+What does it cost in recall?  At 0.6: nothing. 0 SUV returns lost on val, test and s1-s5, recall identical in
+  every range bin and at every lateral position. At 0.45: 3 returns on val, 1 on test, all at the far end of
+  the SUV's ego-facing side (the side that recedes in depth from the camera). At 0.3: 26-28 returns, mostly that
+  side plus the rear face; 3-4 points of in-view recall.
+RECOMMENDATION (owner decides; the node's default depth_tolerance is NOT changed):
+  0.6 m, the value the pre-declared val rule chose: it removes most of the parked-box false masking at zero
+  recall cost on every set. Alternative: 0.45 m removes all of it in these recordings for a 1-3 return
+  recall cost; the val rule ranked it marginally lower (F1 0.9294 vs 0.9311).
+  Caveats: (1) the effect is small in absolute terms (wrong returns 7 -> 2 of ~620 masked on test) and
+  exists only when the SUV passes 0.12 m from a box (y0 1.05). (2) Measured with YOLO-FT / ORACLE-A boxes on
+  the moving-ego recordings. The node's depth_tolerance also gates the MOG2 boxes of the parked-ego filter,
+  whose 71 % result used 0.8; the effect of changing it there is NOT VERIFIED. (3) n = 3 val recordings, one
+  at y0 1.05.
+
+############ RAW: tolerance 0.8 regression (part2_regression.txt) ############
+x1 tol 0.8 vs Stage 4: YOLO-FT True | ORACLE-A True | truth True
+x2 tol 0.8 vs Stage 4: YOLO-FT True | ORACLE-A True | truth True
+x3 tol 0.8 vs Stage 4: YOLO-FT True | ORACLE-A True | truth True
+s1 tol 0.8 vs Stage 4: YOLO-FT True | ORACLE-A True | truth True
+s2 tol 0.8 vs Stage 4: YOLO-FT True | ORACLE-A True | truth True
+s3 tol 0.8 vs Stage 4: YOLO-FT True | ORACLE-A True | truth True
+s4 tol 0.8 vs Stage 4: YOLO-FT True | ORACLE-A True | truth True
+s5 tol 0.8 vs Stage 4: YOLO-FT True | ORACLE-A True | truth True
+s1 tol 0.8 YOLO-FT == drift masks_yolo_ft.npz: True
+s2 tol 0.8 YOLO-FT == drift masks_yolo_ft.npz: True
+s3 tol 0.8 YOLO-FT == drift masks_yolo_ft.npz: True
+s4 tol 0.8 YOLO-FT == drift masks_yolo_ft.npz: True
+s5 tol 0.8 YOLO-FT == drift masks_yolo_ft.npz: True
+
+############ RAW: selection on val, recorded before the test reports (part2_selection_val.txt) ############
+SELECTION on v1, v2, v3 (rule: max F1 of YOLO-FT main_seedA@0.462, ties to the larger tolerance)
+  tol 0.30:   596   596    0  P  100.00%  R view  83.59%  R all  15.94%  F1 0.9106
+  tol 0.45:   619   619    0  P  100.00%  R view  86.82%  R all  16.55%  F1 0.9294
+  tol 0.60:   623   622    1  P   99.84%  R view  87.24%  R all  16.63%  F1 0.9311
+  tol 0.80:   625   622    3  P   99.52%  R view  87.24%  R all  16.63%  F1 0.9297
+CHOSEN depth tolerance: 0.6 m
+recorded 2026-10-07 20:24:44
+
+############ RAW: s1-s5 masks, 0.6 vs 0.8 (part2_s_masks_06_vs_08.txt) ############
+s1: YOLO-FT masks at 0.6 and 0.8 bit-identical: True; ORACLE-A: True
+s2: YOLO-FT masks at 0.6 and 0.8 bit-identical: True; ORACLE-A: True
+s3: YOLO-FT masks at 0.6 and 0.8 bit-identical: True; ORACLE-A: True
+s4: YOLO-FT masks at 0.6 and 0.8 bit-identical: True; ORACLE-A: True
+s5: YOLO-FT masks at 0.6 and 0.8 bit-identical: True; ORACLE-A: True
+
+############ RAW: val extraction logs ############
+SUV track from /home/attiahimself/thesis_data/yolo_train/stage2/runs/v1/gt_pose.csv (true pose): 3529 poses
+run /home/attiahimself/thesis_data/yolo_train/stage2/runs/v1
+/scan 589 (stamps 0.100 .. 58.900), beams per scan 448, angle_min set {-3.141592741}, increment set {0.014024967328}
+/odom_combined used 2949 (frame odom_combined), skipped 58 of other frame_id
+/crossing_vehicle/odom 3529, world x 9.000 -> -8.889, world y 0.550..0.800
+/image_raw 1788; scans with a frame within 0.05 s: 589, without: 0; |dt| max over paired 16.0 ms; frames written 589 (encoding rgb8)
+camera_info: {'fx': 554.3827128226441, 'cx': 320.0, 'fy': 554.3827128226441, 'cy': 240.0, 'width': 640, 'height': 480, 'distortion_model': 'plumb_bob', 'd': [0.0, 0.0, 0.0, 0.0, 0.0]}
+SUV-band returns from the bag: total 416, scans with any 224
+SUV track from /home/attiahimself/thesis_data/yolo_train/stage2/runs/v2/gt_pose.csv (true pose): 2763 poses
+run /home/attiahimself/thesis_data/yolo_train/stage2/runs/v2
+/scan 460 (stamps 0.100 .. 46.000), beams per scan 448, angle_min set {-3.141592741}, increment set {0.014024967328}
+/odom_combined used 2304 (frame odom_combined), skipped 46 of other frame_id
+/crossing_vehicle/odom 2763, world x 9.000 -> -8.891, world y 0.800..0.800
+/image_raw 1397; scans with a frame within 0.05 s: 460, without: 0; |dt| max over paired 16.0 ms; frames written 460 (encoding rgb8)
+camera_info: {'fx': 554.3827128226441, 'cx': 320.0, 'fy': 554.3827128226441, 'cy': 240.0, 'width': 640, 'height': 480, 'distortion_model': 'plumb_bob', 'd': [0.0, 0.0, 0.0, 0.0, 0.0]}
+SUV-band returns from the bag: total 989, scans with any 167
+SUV track from /home/attiahimself/thesis_data/yolo_train/stage2/runs/v3/gt_pose.csv (true pose): 4281 poses
+run /home/attiahimself/thesis_data/yolo_train/stage2/runs/v3
+/scan 718 (stamps 0.100 .. 71.800), beams per scan 448, angle_min set {-3.141592741}, increment set {0.014024967328}
+/odom_combined used 3591 (frame odom_combined), skipped 71 of other frame_id
+/crossing_vehicle/odom 4281, world x 9.000 -> -8.913, world y 0.800..1.050
+/image_raw 2176; scans with a frame within 0.05 s: 718, without: 0; |dt| max over paired 24.0 ms; frames written 718 (encoding rgb8)
+camera_info: {'fx': 554.3827128226441, 'cx': 320.0, 'fy': 554.3827128226441, 'cy': 240.0, 'width': 640, 'height': 480, 'distortion_model': 'plumb_bob', 'd': [0.0, 0.0, 0.0, 0.0, 0.0]}
+SUV-band returns from the bag: total 1110, scans with any 238
+
+############ RAW: mask computation (part2_masks.log) ############
+v1: 589 scans, 589 paired, truth returns 1538; main_seedA@0.462 273/273, oracle_a 273/273 (masked/correct)
+v2: 460 scans, 460 paired, truth returns 993; main_seedA@0.462 163/163, oracle_a 164/164 (masked/correct)
+v3: 718 scans, 718 paired, truth returns 1209; main_seedA@0.462 160/160, oracle_a 161/161 (masked/correct)
+x1: 657 scans, 657 paired, truth returns 1204; main_seedA@0.462 193/193, oracle_a 194/194 (masked/correct)
+x2: 717 scans, 717 paired, truth returns 1495; main_seedA@0.462 219/219, oracle_a 220/220 (masked/correct)
+x3: 500 scans, 500 paired, truth returns 981; main_seedA@0.462 173/173, oracle_a 172/172 (masked/correct)
+s1: 500 scans, 500 paired, truth returns 1186; main_seedA@0.462 191/191, oracle_a 190/190 (masked/correct)
+s2: 502 scans, 502 paired, truth returns 1186; main_seedA@0.462 191/191, oracle_a 190/190 (masked/correct)
+s3: 512 scans, 512 paired, truth returns 1195; main_seedA@0.462 193/193, oracle_a 194/194 (masked/correct)
+s4: 504 scans, 504 paired, truth returns 1186; main_seedA@0.462 193/193, oracle_a 193/193 (masked/correct)
+s5: 503 scans, 503 paired, truth returns 1195; main_seedA@0.462 192/192, oracle_a 191/191 (masked/correct)
+v1: 589 scans, 589 paired, truth returns 1538; main_seedA@0.462 286/286, oracle_a 286/286 (masked/correct)
+v2: 460 scans, 460 paired, truth returns 993; main_seedA@0.462 168/168, oracle_a 168/168 (masked/correct)
+v3: 718 scans, 718 paired, truth returns 1209; main_seedA@0.462 165/165, oracle_a 165/165 (masked/correct)
+x1: 657 scans, 657 paired, truth returns 1204; main_seedA@0.462 202/202, oracle_a 202/202 (masked/correct)
+x2: 717 scans, 717 paired, truth returns 1495; main_seedA@0.462 233/233, oracle_a 235/235 (masked/correct)
+x3: 500 scans, 500 paired, truth returns 981; main_seedA@0.462 176/176, oracle_a 177/177 (masked/correct)
+s1: 500 scans, 500 paired, truth returns 1186; main_seedA@0.462 201/201, oracle_a 200/200 (masked/correct)
+s2: 502 scans, 502 paired, truth returns 1186; main_seedA@0.462 201/201, oracle_a 200/200 (masked/correct)
+s3: 512 scans, 512 paired, truth returns 1195; main_seedA@0.462 205/205, oracle_a 203/203 (masked/correct)
+s4: 504 scans, 504 paired, truth returns 1186; main_seedA@0.462 204/204, oracle_a 204/204 (masked/correct)
+s5: 503 scans, 503 paired, truth returns 1195; main_seedA@0.462 201/201, oracle_a 201/201 (masked/correct)
+v1: 589 scans, 589 paired, truth returns 1538; main_seedA@0.462 287/287, oracle_a 288/288 (masked/correct)
+v2: 460 scans, 460 paired, truth returns 993; main_seedA@0.462 168/168, oracle_a 168/168 (masked/correct)
+v3: 718 scans, 718 paired, truth returns 1209; main_seedA@0.462 168/167, oracle_a 167/166 (masked/correct)
+x1: 657 scans, 657 paired, truth returns 1204; main_seedA@0.462 203/203, oracle_a 202/202 (masked/correct)
+x2: 717 scans, 717 paired, truth returns 1495; main_seedA@0.462 235/233, oracle_a 236/235 (masked/correct)
+x3: 500 scans, 500 paired, truth returns 981; main_seedA@0.462 176/176, oracle_a 177/177 (masked/correct)
+s1: 500 scans, 500 paired, truth returns 1186; main_seedA@0.462 201/201, oracle_a 200/200 (masked/correct)
+s2: 502 scans, 502 paired, truth returns 1186; main_seedA@0.462 201/201, oracle_a 200/200 (masked/correct)
+s3: 512 scans, 512 paired, truth returns 1195; main_seedA@0.462 205/205, oracle_a 203/203 (masked/correct)
+s4: 504 scans, 504 paired, truth returns 1186; main_seedA@0.462 204/204, oracle_a 204/204 (masked/correct)
+s5: 503 scans, 503 paired, truth returns 1195; main_seedA@0.462 201/201, oracle_a 201/201 (masked/correct)
+v1: 589 scans, 589 paired, truth returns 1538; main_seedA@0.462 287/287, oracle_a 288/288 (masked/correct)
+v2: 460 scans, 460 paired, truth returns 993; main_seedA@0.462 168/168, oracle_a 168/168 (masked/correct)
+v3: 718 scans, 718 paired, truth returns 1209; main_seedA@0.462 170/167, oracle_a 169/166 (masked/correct)
+x1: 657 scans, 657 paired, truth returns 1204; main_seedA@0.462 203/203, oracle_a 202/202 (masked/correct)
+x2: 717 scans, 717 paired, truth returns 1495; main_seedA@0.462 240/233, oracle_a 242/235 (masked/correct)
+x3: 500 scans, 500 paired, truth returns 981; main_seedA@0.462 176/176, oracle_a 177/177 (masked/correct)
+s1: 500 scans, 500 paired, truth returns 1186; main_seedA@0.462 201/201, oracle_a 200/200 (masked/correct)
+s2: 502 scans, 502 paired, truth returns 1186; main_seedA@0.462 201/201, oracle_a 200/200 (masked/correct)
+s3: 512 scans, 512 paired, truth returns 1195; main_seedA@0.462 205/205, oracle_a 203/203 (masked/correct)
+s4: 504 scans, 504 paired, truth returns 1186; main_seedA@0.462 204/204, oracle_a 204/204 (masked/correct)
+s5: 503 scans, 503 paired, truth returns 1195; main_seedA@0.462 201/201, oracle_a 201/201 (masked/correct)
+
+############ RAW: part2_report_val.txt (scripts/gate_sweep.py report) ############
+
+==============================================================================================================
+VAL (selection set): v1, v2, v3
+
+-- main_seedA@0.462: pooled
+  tol 0.30:   596   596    0  P  100.00%  R view  83.59%  R all  15.94%  F1 0.9106
+  tol 0.45:   619   619    0  P  100.00%  R view  86.82%  R all  16.55%  F1 0.9294
+  tol 0.60:   623   622    1  P   99.84%  R view  87.24%  R all  16.63%  F1 0.9311
+  tol 0.80:   625   622    3  P   99.52%  R view  87.24%  R all  16.63%  F1 0.9297
+-- main_seedA@0.462: by recording (lateral position y0)
+  v1  y0 0.55 tol 0.30:   273   273    0  P  100.00%  R view  85.58%  R all  17.75%  F1 0.9223
+  v1  y0 0.55 tol 0.45:   286   286    0  P  100.00%  R view  89.66%  R all  18.60%  F1 0.9455
+  v1  y0 0.55 tol 0.60:   287   287    0  P  100.00%  R view  89.97%  R all  18.66%  F1 0.9472
+  v1  y0 0.55 tol 0.80:   287   287    0  P  100.00%  R view  89.97%  R all  18.66%  F1 0.9472
+  v2  y0 0.80 tol 0.30:   163   163    0  P  100.00%  R view  84.02%  R all  16.41%  F1 0.9132
+  v2  y0 0.80 tol 0.45:   168   168    0  P  100.00%  R view  86.60%  R all  16.92%  F1 0.9282
+  v2  y0 0.80 tol 0.60:   168   168    0  P  100.00%  R view  86.60%  R all  16.92%  F1 0.9282
+  v2  y0 0.80 tol 0.80:   168   168    0  P  100.00%  R view  86.60%  R all  16.92%  F1 0.9282
+  v3  y0 1.05 tol 0.30:   160   160    0  P  100.00%  R view  80.00%  R all  13.23%  F1 0.8889
+  v3  y0 1.05 tol 0.45:   165   165    0  P  100.00%  R view  82.50%  R all  13.65%  F1 0.9041
+  v3  y0 1.05 tol 0.60:   168   167    1  P   99.40%  R view  83.50%  R all  13.81%  F1 0.9076
+  v3  y0 1.05 tol 0.80:   170   167    3  P   98.24%  R view  83.50%  R all  13.81%  F1 0.9027
+-- main_seedA@0.462: by SUV range bin (pooled)
+  0-4 m tol 0.30:   153   153    0  P  100.00%  R view  84.07%  R all   6.57%  F1 0.9134
+  0-4 m tol 0.45:   158   158    0  P  100.00%  R view  86.81%  R all   6.78%  F1 0.9294
+  0-4 m tol 0.60:   158   158    0  P  100.00%  R view  86.81%  R all   6.78%  F1 0.9294
+  0-4 m tol 0.80:   158   158    0  P  100.00%  R view  86.81%  R all   6.78%  F1 0.9294
+  4-7 m tol 0.30:   282   282    0  P  100.00%  R view  81.27%  R all  33.29%  F1 0.8967
+  4-7 m tol 0.45:   297   297    0  P  100.00%  R view  85.59%  R all  35.06%  F1 0.9224
+  4-7 m tol 0.60:   299   299    0  P  100.00%  R view  86.17%  R all  35.30%  F1 0.9257
+  4-7 m tol 0.80:   299   299    0  P  100.00%  R view  86.17%  R all  35.30%  F1 0.9257
+  7-10 m tol 0.30:   161   161    0  P  100.00%  R view  87.50%  R all  33.33%  F1 0.9333
+  7-10 m tol 0.45:   164   164    0  P  100.00%  R view  89.13%  R all  33.95%  F1 0.9425
+  7-10 m tol 0.60:   166   165    1  P   99.40%  R view  89.67%  R all  34.16%  F1 0.9429
+  7-10 m tol 0.80:   168   165    3  P   98.21%  R view  89.67%  R all  34.16%  F1 0.9375
+-- main_seedA@0.462: SUV returns masked at 0.8 but NOT at the smaller tolerance, by SUV face (nearest footprint edge)
+  tol 0.30: lost 26 SUV returns: front 0, rear 3, left 23, right 0
+  tol 0.45: lost 3 SUV returns: front 0, rear 0, left 3, right 0
+  tol 0.60: lost 0 SUV returns: front 0, rear 0, left 0, right 0
+-- main_seedA@0.462: every wrongly masked return
+  tol 0.30: 0 wrong
+  tol 0.45: 0 wrong
+  tol 0.60: 1 wrong
+     v3 scan 159 beam 241 world (2.964, 1.330) SUV range 7.92 m, nearest parked_box_3
+  tol 0.80: 3 wrong
+     v3 scan 159 beam 241 world (2.964, 1.330) SUV range 7.92 m, nearest parked_box_3
+     v3 scan 160 beam 241 world (2.994, 1.330) SUV range 7.81 m, nearest parked_box_3
+     v3 scan 163 beam 242 world (2.734, 1.371) SUV range 7.49 m, nearest parked_box_3
+
+-- oracle_a: pooled
+  tol 0.30:   598   598    0  P  100.00%  R view  83.87%  R all  15.99%  F1 0.9123
+  tol 0.45:   619   619    0  P  100.00%  R view  86.82%  R all  16.55%  F1 0.9294
+  tol 0.60:   623   622    1  P   99.84%  R view  87.24%  R all  16.63%  F1 0.9311
+  tol 0.80:   625   622    3  P   99.52%  R view  87.24%  R all  16.63%  F1 0.9297
+-- oracle_a: by recording (lateral position y0)
+  v1  y0 0.55 tol 0.30:   273   273    0  P  100.00%  R view  85.58%  R all  17.75%  F1 0.9223
+  v1  y0 0.55 tol 0.45:   286   286    0  P  100.00%  R view  89.66%  R all  18.60%  F1 0.9455
+  v1  y0 0.55 tol 0.60:   288   288    0  P  100.00%  R view  90.28%  R all  18.73%  F1 0.9489
+  v1  y0 0.55 tol 0.80:   288   288    0  P  100.00%  R view  90.28%  R all  18.73%  F1 0.9489
+  v2  y0 0.80 tol 0.30:   164   164    0  P  100.00%  R view  84.54%  R all  16.52%  F1 0.9162
+  v2  y0 0.80 tol 0.45:   168   168    0  P  100.00%  R view  86.60%  R all  16.92%  F1 0.9282
+  v2  y0 0.80 tol 0.60:   168   168    0  P  100.00%  R view  86.60%  R all  16.92%  F1 0.9282
+  v2  y0 0.80 tol 0.80:   168   168    0  P  100.00%  R view  86.60%  R all  16.92%  F1 0.9282
+  v3  y0 1.05 tol 0.30:   161   161    0  P  100.00%  R view  80.50%  R all  13.32%  F1 0.8920
+  v3  y0 1.05 tol 0.45:   165   165    0  P  100.00%  R view  82.50%  R all  13.65%  F1 0.9041
+  v3  y0 1.05 tol 0.60:   167   166    1  P   99.40%  R view  83.00%  R all  13.73%  F1 0.9046
+  v3  y0 1.05 tol 0.80:   169   166    3  P   98.22%  R view  83.00%  R all  13.73%  F1 0.8997
+-- oracle_a: by SUV range bin (pooled)
+  0-4 m tol 0.30:   154   154    0  P  100.00%  R view  84.62%  R all   6.61%  F1 0.9167
+  0-4 m tol 0.45:   159   159    0  P  100.00%  R view  87.36%  R all   6.83%  F1 0.9326
+  0-4 m tol 0.60:   160   160    0  P  100.00%  R view  87.91%  R all   6.87%  F1 0.9357
+  0-4 m tol 0.80:   160   160    0  P  100.00%  R view  87.91%  R all   6.87%  F1 0.9357
+  4-7 m tol 0.30:   283   283    0  P  100.00%  R view  81.56%  R all  33.41%  F1 0.8984
+  4-7 m tol 0.45:   297   297    0  P  100.00%  R view  85.59%  R all  35.06%  F1 0.9224
+  4-7 m tol 0.60:   298   298    0  P  100.00%  R view  85.88%  R all  35.18%  F1 0.9240
+  4-7 m tol 0.80:   298   298    0  P  100.00%  R view  85.88%  R all  35.18%  F1 0.9240
+  7-10 m tol 0.30:   161   161    0  P  100.00%  R view  87.50%  R all  33.33%  F1 0.9333
+  7-10 m tol 0.45:   163   163    0  P  100.00%  R view  88.59%  R all  33.75%  F1 0.9395
+  7-10 m tol 0.60:   165   164    1  P   99.39%  R view  89.13%  R all  33.95%  F1 0.9398
+  7-10 m tol 0.80:   167   164    3  P   98.20%  R view  89.13%  R all  33.95%  F1 0.9345
+-- oracle_a: SUV returns masked at 0.8 but NOT at the smaller tolerance, by SUV face (nearest footprint edge)
+  tol 0.30: lost 24 SUV returns: front 0, rear 3, left 21, right 0
+  tol 0.45: lost 3 SUV returns: front 0, rear 0, left 3, right 0
+  tol 0.60: lost 0 SUV returns: front 0, rear 0, left 0, right 0
+-- oracle_a: every wrongly masked return
+  tol 0.30: 0 wrong
+  tol 0.45: 0 wrong
+  tol 0.60: 1 wrong
+     v3 scan 159 beam 241 world (2.964, 1.330) SUV range 7.92 m, nearest parked_box_3
+  tol 0.80: 3 wrong
+     v3 scan 159 beam 241 world (2.964, 1.330) SUV range 7.92 m, nearest parked_box_3
+     v3 scan 160 beam 241 world (2.994, 1.330) SUV range 7.81 m, nearest parked_box_3
+     v3 scan 163 beam 242 world (2.734, 1.371) SUV range 7.49 m, nearest parked_box_3
+
+############ RAW: part2_report_test.txt (scripts/gate_sweep.py report) ############
+
+==============================================================================================================
+TEST (x1-x3): x1, x2, x3
+
+-- main_seedA@0.462: pooled
+  tol 0.30:   585   585    0  P  100.00%  R view  82.05%  R all  15.90%  F1 0.9014
+  tol 0.45:   611   611    0  P  100.00%  R view  85.69%  R all  16.60%  F1 0.9230
+  tol 0.60:   614   612    2  P   99.67%  R view  85.83%  R all  16.63%  F1 0.9224
+  tol 0.80:   619   612    7  P   98.87%  R view  85.83%  R all  16.63%  F1 0.9189
+-- main_seedA@0.462: by recording (lateral position y0)
+  x1  y0 0.80 tol 0.30:   193   193    0  P  100.00%  R view  82.83%  R all  16.03%  F1 0.9061
+  x1  y0 0.80 tol 0.45:   202   202    0  P  100.00%  R view  86.70%  R all  16.78%  F1 0.9287
+  x1  y0 0.80 tol 0.60:   203   203    0  P  100.00%  R view  87.12%  R all  16.86%  F1 0.9312
+  x1  y0 0.80 tol 0.80:   203   203    0  P  100.00%  R view  87.12%  R all  16.86%  F1 0.9312
+  x2  y0 1.05 tol 0.30:   219   219    0  P  100.00%  R view  79.64%  R all  14.65%  F1 0.8866
+  x2  y0 1.05 tol 0.45:   233   233    0  P  100.00%  R view  84.73%  R all  15.59%  F1 0.9173
+  x2  y0 1.05 tol 0.60:   235   233    2  P   99.15%  R view  84.73%  R all  15.59%  F1 0.9137
+  x2  y0 1.05 tol 0.80:   240   233    7  P   97.08%  R view  84.73%  R all  15.59%  F1 0.9049
+  x3  y0 0.55 tol 0.30:   173   173    0  P  100.00%  R view  84.39%  R all  17.64%  F1 0.9153
+  x3  y0 0.55 tol 0.45:   176   176    0  P  100.00%  R view  85.85%  R all  17.94%  F1 0.9239
+  x3  y0 0.55 tol 0.60:   176   176    0  P  100.00%  R view  85.85%  R all  17.94%  F1 0.9239
+  x3  y0 0.55 tol 0.80:   176   176    0  P  100.00%  R view  85.85%  R all  17.94%  F1 0.9239
+-- main_seedA@0.462: by SUV range bin (pooled)
+  0-4 m tol 0.30:   125   125    0  P  100.00%  R view  77.64%  R all   5.46%  F1 0.8741
+  0-4 m tol 0.45:   131   131    0  P  100.00%  R view  81.37%  R all   5.73%  F1 0.8973
+  0-4 m tol 0.60:   131   131    0  P  100.00%  R view  81.37%  R all   5.73%  F1 0.8973
+  0-4 m tol 0.80:   131   131    0  P  100.00%  R view  81.37%  R all   5.73%  F1 0.8973
+  4-7 m tol 0.30:   292   292    0  P  100.00%  R view  82.02%  R all  33.37%  F1 0.9012
+  4-7 m tol 0.45:   303   303    0  P  100.00%  R view  85.11%  R all  34.63%  F1 0.9196
+  4-7 m tol 0.60:   305   304    1  P   99.67%  R view  85.39%  R all  34.74%  F1 0.9198
+  4-7 m tol 0.80:   308   304    4  P   98.70%  R view  85.39%  R all  34.74%  F1 0.9157
+  7-10 m tol 0.30:   168   168    0  P  100.00%  R view  85.71%  R all  36.60%  F1 0.9231
+  7-10 m tol 0.45:   177   177    0  P  100.00%  R view  90.31%  R all  38.56%  F1 0.9491
+  7-10 m tol 0.60:   178   177    1  P   99.44%  R view  90.31%  R all  38.56%  F1 0.9465
+  7-10 m tol 0.80:   180   177    3  P   98.33%  R view  90.31%  R all  38.56%  F1 0.9415
+-- main_seedA@0.462: SUV returns masked at 0.8 but NOT at the smaller tolerance, by SUV face (nearest footprint edge)
+  tol 0.30: lost 27 SUV returns: front 0, rear 7, left 20, right 0
+  tol 0.45: lost 1 SUV returns: front 0, rear 0, left 1, right 0
+  tol 0.60: lost 0 SUV returns: front 0, rear 0, left 0, right 0
+-- main_seedA@0.462: every wrongly masked return
+  tol 0.30: 0 wrong
+  tol 0.45: 0 wrong
+  tol 0.60: 2 wrong
+     x2 scan 185 beam 242 world (3.281, 1.337) SUV range 7.51 m, nearest parked_box_3
+     x2 scan 195 beam 244 world (2.771, 1.354) SUV range 6.74 m, nearest parked_box_3
+  tol 0.80: 7 wrong
+     x2 scan 185 beam 242 world (3.281, 1.337) SUV range 7.51 m, nearest parked_box_3
+     x2 scan 186 beam 242 world (3.311, 1.337) SUV range 7.43 m, nearest parked_box_3
+     x2 scan 191 beam 243 world (3.035, 1.345) SUV range 7.04 m, nearest parked_box_3
+     x2 scan 192 beam 243 world (3.065, 1.346) SUV range 6.97 m, nearest parked_box_3
+     x2 scan 195 beam 244 world (2.771, 1.354) SUV range 6.74 m, nearest parked_box_3
+     x2 scan 196 beam 244 world (2.801, 1.354) SUV range 6.66 m, nearest parked_box_3
+     x2 scan 200 beam 245 world (2.728, 1.409) SUV range 6.35 m, nearest parked_box_3
+
+-- oracle_a: pooled
+  tol 0.30:   586   586    0  P  100.00%  R view  82.19%  R all  15.92%  F1 0.9022
+  tol 0.45:   614   614    0  P  100.00%  R view  86.12%  R all  16.68%  F1 0.9254
+  tol 0.60:   615   614    1  P   99.84%  R view  86.12%  R all  16.68%  F1 0.9247
+  tol 0.80:   621   614    7  P   98.87%  R view  86.12%  R all  16.68%  F1 0.9205
+-- oracle_a: by recording (lateral position y0)
+  x1  y0 0.80 tol 0.30:   194   194    0  P  100.00%  R view  83.26%  R all  16.11%  F1 0.9087
+  x1  y0 0.80 tol 0.45:   202   202    0  P  100.00%  R view  86.70%  R all  16.78%  F1 0.9287
+  x1  y0 0.80 tol 0.60:   202   202    0  P  100.00%  R view  86.70%  R all  16.78%  F1 0.9287
+  x1  y0 0.80 tol 0.80:   202   202    0  P  100.00%  R view  86.70%  R all  16.78%  F1 0.9287
+  x2  y0 1.05 tol 0.30:   220   220    0  P  100.00%  R view  80.00%  R all  14.72%  F1 0.8889
+  x2  y0 1.05 tol 0.45:   235   235    0  P  100.00%  R view  85.45%  R all  15.72%  F1 0.9216
+  x2  y0 1.05 tol 0.60:   236   235    1  P   99.58%  R view  85.45%  R all  15.72%  F1 0.9198
+  x2  y0 1.05 tol 0.80:   242   235    7  P   97.11%  R view  85.45%  R all  15.72%  F1 0.9091
+  x3  y0 0.55 tol 0.30:   172   172    0  P  100.00%  R view  83.90%  R all  17.53%  F1 0.9125
+  x3  y0 0.55 tol 0.45:   177   177    0  P  100.00%  R view  86.34%  R all  18.04%  F1 0.9267
+  x3  y0 0.55 tol 0.60:   177   177    0  P  100.00%  R view  86.34%  R all  18.04%  F1 0.9267
+  x3  y0 0.55 tol 0.80:   177   177    0  P  100.00%  R view  86.34%  R all  18.04%  F1 0.9267
+-- oracle_a: by SUV range bin (pooled)
+  0-4 m tol 0.30:   125   125    0  P  100.00%  R view  77.64%  R all   5.46%  F1 0.8741
+  0-4 m tol 0.45:   131   131    0  P  100.00%  R view  81.37%  R all   5.73%  F1 0.8973
+  0-4 m tol 0.60:   131   131    0  P  100.00%  R view  81.37%  R all   5.73%  F1 0.8973
+  0-4 m tol 0.80:   131   131    0  P  100.00%  R view  81.37%  R all   5.73%  F1 0.8973
+  4-7 m tol 0.30:   293   293    0  P  100.00%  R view  82.30%  R all  33.49%  F1 0.9029
+  4-7 m tol 0.45:   307   307    0  P  100.00%  R view  86.24%  R all  35.09%  F1 0.9261
+  4-7 m tol 0.60:   308   307    1  P   99.68%  R view  86.24%  R all  35.09%  F1 0.9247
+  4-7 m tol 0.80:   312   307    5  P   98.40%  R view  86.24%  R all  35.09%  F1 0.9192
+  7-10 m tol 0.30:   168   168    0  P  100.00%  R view  85.71%  R all  36.60%  F1 0.9231
+  7-10 m tol 0.45:   176   176    0  P  100.00%  R view  89.80%  R all  38.34%  F1 0.9462
+  7-10 m tol 0.60:   176   176    0  P  100.00%  R view  89.80%  R all  38.34%  F1 0.9462
+  7-10 m tol 0.80:   178   176    2  P   98.88%  R view  89.80%  R all  38.34%  F1 0.9412
+-- oracle_a: SUV returns masked at 0.8 but NOT at the smaller tolerance, by SUV face (nearest footprint edge)
+  tol 0.30: lost 28 SUV returns: front 0, rear 7, left 21, right 0
+  tol 0.45: lost 0 SUV returns: front 0, rear 0, left 0, right 0
+  tol 0.60: lost 0 SUV returns: front 0, rear 0, left 0, right 0
+-- oracle_a: every wrongly masked return
+  tol 0.30: 0 wrong
+  tol 0.45: 0 wrong
+  tol 0.60: 1 wrong
+     x2 scan 195 beam 244 world (2.771, 1.354) SUV range 6.74 m, nearest parked_box_3
+  tol 0.80: 7 wrong
+     x2 scan 186 beam 242 world (3.311, 1.337) SUV range 7.43 m, nearest parked_box_3
+     x2 scan 191 beam 243 world (3.035, 1.345) SUV range 7.04 m, nearest parked_box_3
+     x2 scan 192 beam 243 world (3.065, 1.346) SUV range 6.97 m, nearest parked_box_3
+     x2 scan 195 beam 244 world (2.771, 1.354) SUV range 6.74 m, nearest parked_box_3
+     x2 scan 196 beam 244 world (2.801, 1.354) SUV range 6.66 m, nearest parked_box_3
+     x2 scan 199 beam 245 world (2.728, 1.418) SUV range 6.43 m, nearest parked_box_3
+     x2 scan 200 beam 245 world (2.728, 1.409) SUV range 6.35 m, nearest parked_box_3
+
+############ RAW: part2_report_s.txt (scripts/gate_sweep.py report) ############
+
+==============================================================================================================
+TEST_BASELINE (s1-s5): s1, s2, s3, s4, s5
+
+-- main_seedA@0.462: pooled
+  tol 0.30:   960   960    0  P  100.00%  R view  83.04%  R all  16.14%  F1 0.9074
+  tol 0.45:  1012  1012    0  P  100.00%  R view  87.54%  R all  17.01%  F1 0.9336
+  tol 0.60:  1012  1012    0  P  100.00%  R view  87.54%  R all  17.01%  F1 0.9336
+  tol 0.80:  1012  1012    0  P  100.00%  R view  87.54%  R all  17.01%  F1 0.9336
+-- main_seedA@0.462: by recording (lateral position y0)
+  s1  y0 0.80 tol 0.30:   191   191    0  P  100.00%  R view  83.04%  R all  16.10%  F1 0.9074
+  s1  y0 0.80 tol 0.45:   201   201    0  P  100.00%  R view  87.39%  R all  16.95%  F1 0.9327
+  s1  y0 0.80 tol 0.60:   201   201    0  P  100.00%  R view  87.39%  R all  16.95%  F1 0.9327
+  s1  y0 0.80 tol 0.80:   201   201    0  P  100.00%  R view  87.39%  R all  16.95%  F1 0.9327
+  s2  y0 0.80 tol 0.30:   191   191    0  P  100.00%  R view  83.04%  R all  16.10%  F1 0.9074
+  s2  y0 0.80 tol 0.45:   201   201    0  P  100.00%  R view  87.39%  R all  16.95%  F1 0.9327
+  s2  y0 0.80 tol 0.60:   201   201    0  P  100.00%  R view  87.39%  R all  16.95%  F1 0.9327
+  s2  y0 0.80 tol 0.80:   201   201    0  P  100.00%  R view  87.39%  R all  16.95%  F1 0.9327
+  s3  y0 0.80 tol 0.30:   193   193    0  P  100.00%  R view  82.13%  R all  16.15%  F1 0.9019
+  s3  y0 0.80 tol 0.45:   205   205    0  P  100.00%  R view  87.23%  R all  17.15%  F1 0.9318
+  s3  y0 0.80 tol 0.60:   205   205    0  P  100.00%  R view  87.23%  R all  17.15%  F1 0.9318
+  s3  y0 0.80 tol 0.80:   205   205    0  P  100.00%  R view  87.23%  R all  17.15%  F1 0.9318
+  s4  y0 0.80 tol 0.30:   193   193    0  P  100.00%  R view  84.28%  R all  16.27%  F1 0.9147
+  s4  y0 0.80 tol 0.45:   204   204    0  P  100.00%  R view  89.08%  R all  17.20%  F1 0.9423
+  s4  y0 0.80 tol 0.60:   204   204    0  P  100.00%  R view  89.08%  R all  17.20%  F1 0.9423
+  s4  y0 0.80 tol 0.80:   204   204    0  P  100.00%  R view  89.08%  R all  17.20%  F1 0.9423
+  s5  y0 0.80 tol 0.30:   192   192    0  P  100.00%  R view  82.76%  R all  16.07%  F1 0.9057
+  s5  y0 0.80 tol 0.45:   201   201    0  P  100.00%  R view  86.64%  R all  16.82%  F1 0.9284
+  s5  y0 0.80 tol 0.60:   201   201    0  P  100.00%  R view  86.64%  R all  16.82%  F1 0.9284
+  s5  y0 0.80 tol 0.80:   201   201    0  P  100.00%  R view  86.64%  R all  16.82%  F1 0.9284
+-- main_seedA@0.462: by SUV range bin (pooled)
+  0-4 m tol 0.30:   237   237    0  P  100.00%  R view  79.00%  R all   6.13%  F1 0.8827
+  0-4 m tol 0.45:   255   255    0  P  100.00%  R view  85.00%  R all   6.59%  F1 0.9189
+  0-4 m tol 0.60:   255   255    0  P  100.00%  R view  85.00%  R all   6.59%  F1 0.9189
+  0-4 m tol 0.80:   255   255    0  P  100.00%  R view  85.00%  R all   6.59%  F1 0.9189
+  4-7 m tol 0.30:   459   459    0  P  100.00%  R view  82.41%  R all  33.92%  F1 0.9035
+  4-7 m tol 0.45:   483   483    0  P  100.00%  R view  86.71%  R all  35.70%  F1 0.9288
+  4-7 m tol 0.60:   483   483    0  P  100.00%  R view  86.71%  R all  35.70%  F1 0.9288
+  4-7 m tol 0.80:   483   483    0  P  100.00%  R view  86.71%  R all  35.70%  F1 0.9288
+  7-10 m tol 0.30:   264   264    0  P  100.00%  R view  88.29%  R all  39.94%  F1 0.9378
+  7-10 m tol 0.45:   274   274    0  P  100.00%  R view  91.64%  R all  41.45%  F1 0.9564
+  7-10 m tol 0.60:   274   274    0  P  100.00%  R view  91.64%  R all  41.45%  F1 0.9564
+  7-10 m tol 0.80:   274   274    0  P  100.00%  R view  91.64%  R all  41.45%  F1 0.9564
+-- main_seedA@0.462: SUV returns masked at 0.8 but NOT at the smaller tolerance, by SUV face (nearest footprint edge)
+  tol 0.30: lost 52 SUV returns: front 0, rear 17, left 35, right 0
+  tol 0.45: lost 0 SUV returns: front 0, rear 0, left 0, right 0
+  tol 0.60: lost 0 SUV returns: front 0, rear 0, left 0, right 0
+-- main_seedA@0.462: every wrongly masked return
+  tol 0.30: 0 wrong
+  tol 0.45: 0 wrong
+  tol 0.60: 0 wrong
+  tol 0.80: 0 wrong
+
+-- oracle_a: pooled
+  tol 0.30:   958   958    0  P  100.00%  R view  82.87%  R all  16.11%  F1 0.9063
+  tol 0.45:  1008  1008    0  P  100.00%  R view  87.20%  R all  16.95%  F1 0.9316
+  tol 0.60:  1008  1008    0  P  100.00%  R view  87.20%  R all  16.95%  F1 0.9316
+  tol 0.80:  1008  1008    0  P  100.00%  R view  87.20%  R all  16.95%  F1 0.9316
+-- oracle_a: by recording (lateral position y0)
+  s1  y0 0.80 tol 0.30:   190   190    0  P  100.00%  R view  82.61%  R all  16.02%  F1 0.9048
+  s1  y0 0.80 tol 0.45:   200   200    0  P  100.00%  R view  86.96%  R all  16.86%  F1 0.9302
+  s1  y0 0.80 tol 0.60:   200   200    0  P  100.00%  R view  86.96%  R all  16.86%  F1 0.9302
+  s1  y0 0.80 tol 0.80:   200   200    0  P  100.00%  R view  86.96%  R all  16.86%  F1 0.9302
+  s2  y0 0.80 tol 0.30:   190   190    0  P  100.00%  R view  82.61%  R all  16.02%  F1 0.9048
+  s2  y0 0.80 tol 0.45:   200   200    0  P  100.00%  R view  86.96%  R all  16.86%  F1 0.9302
+  s2  y0 0.80 tol 0.60:   200   200    0  P  100.00%  R view  86.96%  R all  16.86%  F1 0.9302
+  s2  y0 0.80 tol 0.80:   200   200    0  P  100.00%  R view  86.96%  R all  16.86%  F1 0.9302
+  s3  y0 0.80 tol 0.30:   194   194    0  P  100.00%  R view  82.55%  R all  16.23%  F1 0.9044
+  s3  y0 0.80 tol 0.45:   203   203    0  P  100.00%  R view  86.38%  R all  16.99%  F1 0.9269
+  s3  y0 0.80 tol 0.60:   203   203    0  P  100.00%  R view  86.38%  R all  16.99%  F1 0.9269
+  s3  y0 0.80 tol 0.80:   203   203    0  P  100.00%  R view  86.38%  R all  16.99%  F1 0.9269
+  s4  y0 0.80 tol 0.30:   193   193    0  P  100.00%  R view  84.28%  R all  16.27%  F1 0.9147
+  s4  y0 0.80 tol 0.45:   204   204    0  P  100.00%  R view  89.08%  R all  17.20%  F1 0.9423
+  s4  y0 0.80 tol 0.60:   204   204    0  P  100.00%  R view  89.08%  R all  17.20%  F1 0.9423
+  s4  y0 0.80 tol 0.80:   204   204    0  P  100.00%  R view  89.08%  R all  17.20%  F1 0.9423
+  s5  y0 0.80 tol 0.30:   191   191    0  P  100.00%  R view  82.33%  R all  15.98%  F1 0.9031
+  s5  y0 0.80 tol 0.45:   201   201    0  P  100.00%  R view  86.64%  R all  16.82%  F1 0.9284
+  s5  y0 0.80 tol 0.60:   201   201    0  P  100.00%  R view  86.64%  R all  16.82%  F1 0.9284
+  s5  y0 0.80 tol 0.80:   201   201    0  P  100.00%  R view  86.64%  R all  16.82%  F1 0.9284
+-- oracle_a: by SUV range bin (pooled)
+  0-4 m tol 0.30:   235   235    0  P  100.00%  R view  78.33%  R all   6.08%  F1 0.8785
+  0-4 m tol 0.45:   251   251    0  P  100.00%  R view  83.67%  R all   6.49%  F1 0.9111
+  0-4 m tol 0.60:   251   251    0  P  100.00%  R view  83.67%  R all   6.49%  F1 0.9111
+  0-4 m tol 0.80:   251   251    0  P  100.00%  R view  83.67%  R all   6.49%  F1 0.9111
+  4-7 m tol 0.30:   459   459    0  P  100.00%  R view  82.41%  R all  33.92%  F1 0.9035
+  4-7 m tol 0.45:   483   483    0  P  100.00%  R view  86.71%  R all  35.70%  F1 0.9288
+  4-7 m tol 0.60:   483   483    0  P  100.00%  R view  86.71%  R all  35.70%  F1 0.9288
+  4-7 m tol 0.80:   483   483    0  P  100.00%  R view  86.71%  R all  35.70%  F1 0.9288
+  7-10 m tol 0.30:   264   264    0  P  100.00%  R view  88.29%  R all  39.94%  F1 0.9378
+  7-10 m tol 0.45:   274   274    0  P  100.00%  R view  91.64%  R all  41.45%  F1 0.9564
+  7-10 m tol 0.60:   274   274    0  P  100.00%  R view  91.64%  R all  41.45%  F1 0.9564
+  7-10 m tol 0.80:   274   274    0  P  100.00%  R view  91.64%  R all  41.45%  F1 0.9564
+-- oracle_a: SUV returns masked at 0.8 but NOT at the smaller tolerance, by SUV face (nearest footprint edge)
+  tol 0.30: lost 50 SUV returns: front 0, rear 17, left 33, right 0
+  tol 0.45: lost 0 SUV returns: front 0, rear 0, left 0, right 0
+  tol 0.60: lost 0 SUV returns: front 0, rear 0, left 0, right 0
+-- oracle_a: every wrongly masked return
+  tol 0.30: 0 wrong
+  tol 0.45: 0 wrong
+  tol 0.60: 0 wrong
+  tol 0.80: 0 wrong
