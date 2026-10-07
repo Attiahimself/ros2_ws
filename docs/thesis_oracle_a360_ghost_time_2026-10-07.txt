@@ -1,0 +1,148 @@
+ORACLE-A360 MASKS, GHOST TRAIL OVER TIME, AND A 360 DEG CAMERA IN GAZEBO
+=======================================================================
+Project : Cross-Modal Dynamic Point Masking for Robust 2D SLAM (thesis simulation)
+Date    : 2026-10-07
+Run by  : Claude Code (claude-opus-5-5), at the project owner's request
+Scope   : offline masks, replay-only SLAM, and a Gazebo capability check. No new sim recordings, no change to the
+          repos' SDF / node / launch, nothing pushed.
+Settings: depth_tolerance 0.6 m for every YOLO / ORACLE mask (owner decision 2026-10-07; the node default stays
+          0.8 m; the parked-ego 71 % result used MOG2 at 0.8 m). ORACLE-B truth = SUV footprint + 0.15 m.
+
+####################################################################################################
+PART 1 - ORACLE-A360 MASKS (OFFLINE, s1-s5)
+####################################################################################################
+Method (scripts/oracle_a360.py): six virtual pinhole cameras with the verified forward camera's intrinsics
+(fx = fy = 554.3827128226441, cx 320, cy 240, 640 x 480, no distortion; horizontal FOV 2 atan(320/fx) = 59.9887 deg),
+at the forward camera's mount, yaw 0 / 60 / 120 / 180 / 240 / 300 deg, roll 0, pitch 0. Per scan and camera: the
+SUV's true footprint (ORACLE-A's box: visual-mesh extent, true poses), clipped at x_c >= 0.05 m, projected,
+clipped to the image; returns inside the box's u range within nearest + 0.6 m are masked; a return is masked if
+ANY camera masks it. For a 2D LiDAR only the box's horizontal extent matters, as in ORACLE-A.
+Extrinsics (camera position in base_link, optical axis yaw; z = 0.070 m, roll = pitch = 0 for all):
+  PRIMARY, "colocated" (the spec read literally: the same offset from base_link for every camera):
+    cam0..cam5 all at (+0.5700, +0.0000, 0.070), yaw 0, 60, 120, 180, 240, 300 deg. Seamless 360 deg about that point.
+  SENSITIVITY, "ring" (my first reading, kept because it shows a real seam effect): camera k at
+    Rz(yaw_k) (0.570, 0, 0.070): cam0 (+0.5700, +0.0000), cam1 (+0.2850, +0.4936), cam2 (-0.2850, +0.4936),
+    cam3 (-0.5700, +0.0000), cam4 (-0.2850, -0.4936), cam5 (+0.2850, -0.4936), each looking outward along yaw_k.
+    The boundary rays of neighbouring cameras at each seam are PARALLEL, 0.570 m apart, so every seam leaves a
+    0.57 m wide blind strip to infinity.
+VERIFIED  regression: with only the yaw-0 camera the script reproduces ORACLE-A bit for bit on s1-s5, at 0.8 m
+          (the drift experiment's masks.npz) and at 0.6 m (the gate sweep's masks), and its truth equals ORACLE-B.
+          The ring run was repeated and gave identical numbers.
+
+-- Results, s1-s5 pooled (5948 SUV returns, truth = footprint + 0.15 m) ------------------------------------
+VERIFIED                          masked  correct  wrong  precision  share of ALL SUV returns masked
+  RAW                                   0        0      0      n/a       0.00 %
+  ORACLE-A (forward camera, 0.6 m)   1008     1008      0   100.00 %    16.95 %
+  ORACLE-A360 colocated (0.6 m)      5312     5273     39    99.27 %    88.65 %   (per run 88.12-89.38 %)
+  ORACLE-A360 ring (0.6 m)           3816     3816      0   100.00 %    64.16 %
+  ORACLE-B (reference)               5948     5948      0   100.00 %   100.00 %   (by definition)
+Where ORACLE-A360 (colocated) misses: 675 SUV returns
+  box edge   660 (97.8 %)   in a camera's view with an SUV box, but outside the box's u range
+  no box      12 (1.8 %)    in a camera's view that has no SUV box at that moment
+  no FOV       3 (0.4 %)    in no camera's view
+  depth gate   0 (0.0 %)    the 0.6 m gate never cut an SUV return
+  out of range 0            by construction (truth returns are LiDAR returns, within 10 m)
+  seams: the SUV's box lies in two cameras in 19-20 scans per run; 102 of the misses fall in those scans.
+  672 of the 675 misses lie OUTSIDE the visual-mesh footprint, in the 0.15 m truth margin (nearest face: ego-
+  facing side 368, the other side 145, front 109, rear 50; 333 lie more than 5 cm beyond the mesh in SUV-frame
+  x). Same effect as the drift report's finding E for ORACLE-A: returns 1-9 cm outside the projected mesh, the
+  pattern expected from the scan-stamp vs ray-time skew and the merged scan's angular smear (cause NOT
+  VERIFIED beyond positions). 364 misses while the SUV is ahead of the ego, 311 beside / behind.
+Wrong returns of ORACLE-A360 (colocated): 39, all from the side / rear cameras (cam1-cam3) while the SUV is beside
+  the ego (SUV x -1.2..1.8, ego x -2.1..1.0): north wall 31 (y 1.61-1.66), parked_box_3 8 (y 1.53-1.57, x 2.75).
+  The SUV's projected footprint covers bearings where rays graze past its visible silhouette and hit the wall /
+  box 0.5-1 m behind it, within the 0.6 m gate. ORACLE-A (forward camera) has 0 wrong returns on s1-s5.
+Ring layout misses: 2132, of which 1511 (70.9 %) in no camera's view (the 0.57 m seam strips; the SUV, 0.42 m long,
+  passes through the strip at bearing 90 deg), box edge 611, no box 10, depth gate 0; no scan has the SUV box in
+  two cameras.
+
+-- PLAIN ANSWER, Part 1 ---------------------------------------------------------------------------------------
+A 360 deg ring of the forward camera, with a perfect box, would reach 88.7 % of the SUV's returns instead of 17 %
+(forward only). What is left is not field of view or the depth gate: it is the box itself. The mesh's projected
+extent is a few cm smaller than where the LiDAR's SUV returns land, so the 0.15 m truth margin stays unmasked.
+Precision drops slightly (99.27 %) because at close range the side and rear boxes admit the wall / box behind the
+SUV. Camera placement matters: the same six cameras on a ring at 0.57 m leave 0.57 m blind strips at the seams
+and reach only 64 %.
+
+############ RAW: forward-only regression (regression.txt) ############
+s1: forward camera only == ORACLE-A at 0.8 (drift masks.npz): True; at 0.6 (gate sweep): True; truth == ORACLE-B: True
+s2: forward camera only == ORACLE-A at 0.8 (drift masks.npz): True; at 0.6 (gate sweep): True; truth == ORACLE-B: True
+s3: forward camera only == ORACLE-A at 0.8 (drift masks.npz): True; at 0.6 (gate sweep): True; truth == ORACLE-B: True
+s4: forward camera only == ORACLE-A at 0.8 (drift masks.npz): True; at 0.6 (gate sweep): True; truth == ORACLE-B: True
+s5: forward camera only == ORACLE-A at 0.8 (drift masks.npz): True; at 0.6 (gate sweep): True; truth == ORACLE-B: True
+
+############ RAW: ORACLE-A360 colocated, tol 0.6 (a360_0.6.log) ############
+ORACLE-A360 (colocated layout): 6 cameras, tol 0.6 m, hfov 59.9887 deg
+  cam0: yaw   0 deg, position in base_link (x, y, z) = (+0.5700, +0.0000, 0.070) m, optical axis yaw 0 deg, roll 0 pitch 0; covers bearing -30..30 deg about its own position
+  cam1: yaw  60 deg, position in base_link (x, y, z) = (+0.5700, +0.0000, 0.070) m, optical axis yaw 60 deg, roll 0 pitch 0; covers bearing 30..90 deg about its own position
+  cam2: yaw 120 deg, position in base_link (x, y, z) = (+0.5700, +0.0000, 0.070) m, optical axis yaw 120 deg, roll 0 pitch 0; covers bearing 90..150 deg about its own position
+  cam3: yaw 180 deg, position in base_link (x, y, z) = (+0.5700, +0.0000, 0.070) m, optical axis yaw 180 deg, roll 0 pitch 0; covers bearing 150..210 deg about its own position
+  cam4: yaw 240 deg, position in base_link (x, y, z) = (+0.5700, +0.0000, 0.070) m, optical axis yaw 240 deg, roll 0 pitch 0; covers bearing 210..270 deg about its own position
+  cam5: yaw 300 deg, position in base_link (x, y, z) = (+0.5700, +0.0000, 0.070) m, optical axis yaw 300 deg, roll 0 pitch 0; covers bearing 270..330 deg about its own position
+s1: 500 scans; truth 1186; masked 1062, correct 1053, wrong 9; recall all 88.79 %; misses 133: no FOV 1, no box 2, box edge 130, depth gate 0; scans with the SUV box in >= 2 cameras 19 (misses in them 21)
+s2: 502 scans; truth 1186; masked 1062, correct 1053, wrong 9; recall all 88.79 %; misses 133: no FOV 1, no box 2, box edge 130, depth gate 0; scans with the SUV box in >= 2 cameras 19 (misses in them 21)
+s3: 512 scans; truth 1195; masked 1061, correct 1053, wrong 8; recall all 88.12 %; misses 142: no FOV 0, no box 3, box edge 139, depth gate 0; scans with the SUV box in >= 2 cameras 19 (misses in them 19)
+s4: 504 scans; truth 1186; masked 1067, correct 1060, wrong 7; recall all 89.38 %; misses 126: no FOV 1, no box 2, box edge 123, depth gate 0; scans with the SUV box in >= 2 cameras 20 (misses in them 22)
+s5: 503 scans; truth 1195; masked 1060, correct 1054, wrong 6; recall all 88.20 %; misses 141: no FOV 0, no box 3, box edge 138, depth gate 0; scans with the SUV box in >= 2 cameras 20 (misses in them 19)
+TOTAL s1-s5: truth 5948, masked 5312, correct 5273, wrong 39; precision 99.27 %; recall all 88.65 %; misses 675: no FOV 3 (0.4 %), no box 12 (1.8 %), box edge 660 (97.8 %), depth gate 0 (0.0 %); misses in seam-split scans 102
+
+############ RAW: ORACLE-A360 ring, tol 0.6 (a360_ring_0.6.log; first run identical: a360_ring_0.6_first_run.log) ############
+ORACLE-A360 (ring layout): 6 cameras, tol 0.6 m, hfov 59.9887 deg
+  cam0: yaw   0 deg, position in base_link (x, y, z) = (+0.5700, +0.0000, 0.070) m, optical axis yaw 0 deg, roll 0 pitch 0; covers bearing -30..30 deg about its own position
+  cam1: yaw  60 deg, position in base_link (x, y, z) = (+0.2850, +0.4936, 0.070) m, optical axis yaw 60 deg, roll 0 pitch 0; covers bearing 30..90 deg about its own position
+  cam2: yaw 120 deg, position in base_link (x, y, z) = (-0.2850, +0.4936, 0.070) m, optical axis yaw 120 deg, roll 0 pitch 0; covers bearing 90..150 deg about its own position
+  cam3: yaw 180 deg, position in base_link (x, y, z) = (-0.5700, +0.0000, 0.070) m, optical axis yaw 180 deg, roll 0 pitch 0; covers bearing 150..210 deg about its own position
+  cam4: yaw 240 deg, position in base_link (x, y, z) = (-0.2850, -0.4936, 0.070) m, optical axis yaw 240 deg, roll 0 pitch 0; covers bearing 210..270 deg about its own position
+  cam5: yaw 300 deg, position in base_link (x, y, z) = (+0.2850, -0.4936, 0.070) m, optical axis yaw 300 deg, roll 0 pitch 0; covers bearing 270..330 deg about its own position
+s1: 500 scans; truth 1186; masked 759, correct 759, wrong 0; recall all 64.00 %; misses 427: no FOV 304, no box 2, box edge 121, depth gate 0; scans with the SUV box in >= 2 cameras 0 (misses in them 0)
+s2: 502 scans; truth 1186; masked 759, correct 759, wrong 0; recall all 64.00 %; misses 427: no FOV 304, no box 2, box edge 121, depth gate 0; scans with the SUV box in >= 2 cameras 0 (misses in them 0)
+s3: 512 scans; truth 1195; masked 765, correct 765, wrong 0; recall all 64.02 %; misses 430: no FOV 299, no box 2, box edge 129, depth gate 0; scans with the SUV box in >= 2 cameras 0 (misses in them 0)
+s4: 504 scans; truth 1186; masked 765, correct 765, wrong 0; recall all 64.50 %; misses 421: no FOV 304, no box 1, box edge 116, depth gate 0; scans with the SUV box in >= 2 cameras 0 (misses in them 0)
+s5: 503 scans; truth 1195; masked 768, correct 768, wrong 0; recall all 64.27 %; misses 427: no FOV 300, no box 3, box edge 124, depth gate 0; scans with the SUV box in >= 2 cameras 0 (misses in them 0)
+TOTAL s1-s5: truth 5948, masked 3816, correct 3816, wrong 0; precision 100.00 %; recall all 64.16 %; misses 2132: no FOV 1511 (70.9 %), no box 10 (0.5 %), box edge 611 (28.7 %), depth gate 0 (0.0 %); misses in seam-split scans 0
+
+############ RAW: wrong returns and misses (a360_misses_wrong.txt) ############
+WRONG returns (ORACLE-A360 colocated, tol 0.6): {'parked_box_3': 8, 'north wall': 31}
+  s1 scan 172 beam 258: world (2.75, 1.56) -> parked_box_3 (-0.05 m); masked by cam[1]; SUV x 1.82, ego x -1.81
+  s1 scan 173 beam 258: world (2.75, 1.53) -> parked_box_3 (-0.05 m); masked by cam[1]; SUV x 1.77, ego x -1.76
+  s1 scan 173 beam 259: world (2.74, 1.61) -> north wall; masked by cam[1]; SUV x 1.77, ego x -1.76
+  s1 scan 201 beam 320: world (0.19, 1.65) -> north wall; masked by cam[2]; SUV x 0.37, ego x -0.36
+  s1 scan 201 beam 321: world (0.16, 1.65) -> north wall; masked by cam[2]; SUV x 0.37, ego x -0.36
+  s1 scan 201 beam 322: world (0.12, 1.65) -> north wall; masked by cam[2]; SUV x 0.37, ego x -0.36
+  s1 scan 227 beam 407: world (-2.84, 1.64) -> north wall; masked by cam[3]; SUV x -0.93, ego x 0.94
+  s1 scan 228 beam 407: world (-2.79, 1.64) -> north wall; masked by cam[3]; SUV x -0.98, ego x 0.99
+  s1 scan 228 beam 408: world (-2.88, 1.63) -> north wall; masked by cam[3]; SUV x -0.98, ego x 0.99
+  s2 scan 174 beam 258: world (2.75, 1.56) -> parked_box_3 (-0.05 m); masked by cam[1]; SUV x 1.81, ego x -1.82
+  s2 scan 175 beam 258: world (2.75, 1.53) -> parked_box_3 (-0.05 m); masked by cam[1]; SUV x 1.76, ego x -1.77
+  s2 scan 175 beam 259: world (2.74, 1.61) -> north wall; masked by cam[1]; SUV x 1.76, ego x -1.77
+  s2 scan 203 beam 320: world (0.19, 1.65) -> north wall; masked by cam[2]; SUV x 0.36, ego x -0.37
+  s2 scan 203 beam 321: world (0.16, 1.65) -> north wall; masked by cam[2]; SUV x 0.36, ego x -0.37
+  s2 scan 203 beam 322: world (0.12, 1.65) -> north wall; masked by cam[2]; SUV x 0.36, ego x -0.37
+  s2 scan 229 beam 407: world (-2.84, 1.64) -> north wall; masked by cam[3]; SUV x -0.94, ego x 0.93
+  s2 scan 230 beam 407: world (-2.79, 1.64) -> north wall; masked by cam[3]; SUV x -0.99, ego x 0.98
+  s2 scan 230 beam 408: world (-2.89, 1.63) -> north wall; masked by cam[3]; SUV x -0.99, ego x 0.98
+  s3 scan 179 beam 258: world (2.67, 1.64) -> north wall; masked by cam[1]; SUV x 1.59, ego x -2.05
+  s3 scan 180 beam 258: world (2.72, 1.64) -> north wall; masked by cam[1]; SUV x 1.54, ego x -2.00
+  s3 scan 180 beam 259: world (2.60, 1.66) -> north wall; masked by cam[1]; SUV x 1.54, ego x -2.00
+  s3 scan 208 beam 320: world (-0.04, 1.65) -> north wall; masked by cam[2]; SUV x 0.14, ego x -0.60
+  s3 scan 208 beam 321: world (-0.07, 1.65) -> north wall; masked by cam[2]; SUV x 0.14, ego x -0.60
+  s3 scan 234 beam 407: world (-3.07, 1.64) -> north wall; masked by cam[3]; SUV x -1.16, ego x 0.70
+  s3 scan 235 beam 407: world (-3.02, 1.64) -> north wall; masked by cam[3]; SUV x -1.21, ego x 0.75
+  s3 scan 235 beam 408: world (-3.12, 1.63) -> north wall; masked by cam[3]; SUV x -1.21, ego x 0.75
+  s4 scan 175 beam 258: world (2.75, 1.56) -> parked_box_3 (-0.05 m); masked by cam[1]; SUV x 1.81, ego x -1.81
+  s4 scan 176 beam 258: world (2.75, 1.53) -> parked_box_3 (-0.05 m); masked by cam[1]; SUV x 1.76, ego x -1.76
+  s4 scan 176 beam 259: world (2.74, 1.61) -> north wall; masked by cam[1]; SUV x 1.76, ego x -1.76
+  s4 scan 204 beam 320: world (0.20, 1.65) -> north wall; masked by cam[2]; SUV x 0.36, ego x -0.36
+  s4 scan 204 beam 321: world (0.16, 1.65) -> north wall; masked by cam[2]; SUV x 0.36, ego x -0.36
+  s4 scan 204 beam 322: world (0.13, 1.65) -> north wall; masked by cam[2]; SUV x 0.36, ego x -0.36
+  s4 scan 230 beam 407: world (-2.83, 1.64) -> north wall; masked by cam[3]; SUV x -0.94, ego x 0.94
+  s5 scan 174 beam 258: world (2.75, 1.57) -> parked_box_3 (-0.05 m); masked by cam[1]; SUV x 1.83, ego x -1.83
+  s5 scan 175 beam 258: world (2.75, 1.54) -> parked_box_3 (-0.05 m); masked by cam[1]; SUV x 1.78, ego x -1.78
+  s5 scan 175 beam 259: world (2.74, 1.62) -> north wall; masked by cam[1]; SUV x 1.78, ego x -1.78
+  s5 scan 203 beam 320: world (0.18, 1.65) -> north wall; masked by cam[2]; SUV x 0.38, ego x -0.38
+  s5 scan 230 beam 407: world (-2.80, 1.64) -> north wall; masked by cam[3]; SUV x -0.97, ego x 0.97
+  s5 scan 230 beam 408: world (-2.90, 1.63) -> north wall; masked by cam[3]; SUV x -0.97, ego x 0.97
+
+MISSED SUV returns by nearest SUV face and whether they lie inside the visual-mesh footprint: {('front +x', 'outside mesh (margin)'): 109, ('left +y (ego side)', 'outside mesh (margin)'): 368, ('right -y', 'outside mesh (margin)'): 145, ('rear -x', 'outside mesh (margin)'): 50, ('right -y', 'inside mesh box'): 3}
+missed returns by phase: {'SUV ahead of ego': 364, 'SUV behind/beside ego': 311}
+missed returns SUV-frame x: min -0.309 max 0.247; y: min -0.185 max 0.205; beyond mesh in x by >0.05 m: 333, in y by >0.05 m: 84
