@@ -933,3 +933,12 @@ TEST_BASELINE (s1-s5): s1, s2, s3, s4, s5
   tol 0.45: 0 wrong
   tol 0.60: 0 wrong
   tol 0.80: 0 wrong
+
+####################################################################################################
+OWNER DECISION (2026-10-07, after Parts 1-2)
+####################################################################################################
+- depth_tolerance = 0.6 m for the YOLO pipeline from now on (val's choice under the rule fixed before val).
+  All later YOLO / ORACLE masking work uses 0.6 m.
+- The node's default depth_tolerance is NOT changed (stays 0.8 m in cross_modal_scan_filter.py).
+- The parked-ego 71 % ghost-cell result (Validations/slam_repeated_trials_2026-09-20.txt) used the MOG2 filter
+  with depth_tolerance 0.8 m and is reported with that setting. It was not re-run at 0.6 m.
