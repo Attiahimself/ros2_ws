@@ -1,0 +1,461 @@
+THRESHOLD AND GATE: SLAM TRAVEL THRESHOLD 0, AND DEPTH-GATE TOLERANCE SWEEP (REPLAY / OFFLINE ONLY)
+==================================================================================================
+Project : Cross-Modal Dynamic Point Masking for Robust 2D SLAM (thesis simulation)
+Date    : 2026-10-07
+Run by  : Claude Code (claude-opus-5-5), at the project owner's request
+Scope   : two replay-only experiments on the saved recordings. No new sim recordings, no change to the node,
+          world or launch, the committed slam_params.yaml untouched, nothing pushed.
+Inputs  : drift recordings s1-s5 / n1-n5 (~/thesis_data/drift, docs/thesis_drift_experiment_2026-09-29.txt) and
+          their derived bags RAW / YOLO-FT (fine-tuned main_seedA, conf 0.462) / ORACLE-A
+          (docs/thesis_yolo_training_2026-10-06.txt, Stage 4); Stage 2 recordings v1-v3, x1-x3.
+
+####################################################################################################
+PART 1 - SLAM TRAVEL THRESHOLD 0: DOES THE GHOST-CELL EFFECT EXIST WITH A MOVING EGO?
+####################################################################################################
+Setup
+  SLAM params: the committed slam_params.yaml with ONLY minimum_travel_distance and minimum_travel_heading set to
+  0.0 (copy at ~/thesis_data/threshold_gate/slam_params_travel0.yaml; diff below), the same change the parked-ego
+  batch used (Validations/slam_raw_vs_filtered_2026-09-20.txt). Everything else as committed, including
+  minimum_time_interval 0.2 s.
+  Replays: s1-s5 x RAW, YOLO-FT, ORACLE-A and n1-n5 RAW, each at threshold 0 (replay_<cond>_t0) AND rerun at the
+  committed thresholds (replay_<cond>_c), because the earlier replays did not log how many scans SLAM processed.
+  Existing replay directories untouched.
+  Processed scans: SLAM Toolbox publishes /pose once per scan it adds to the graph; the count equals the number
+  of graph vertices (spheres in /slam_toolbox/graph_visualization) in every replay. Bound = scans SLAM could
+  take under minimum_time_interval 0.2 s.
+  Ghost cells, corrected definition: occupied (>= 65) cells, -9.8 < x < 9.8, SUV lane y 0.5-1.1 and wider lane
+  y 0.4-1.2.
+Script changes (no node / world / launch change):
+  drift_replay.sh: optional third argument = SLAM params file (default unchanged: the committed file).
+  drift_replay_logger.py: logs /pose and /slam_toolbox/graph_visualization; optional DRIFT_LOGGER_ALL_MAPS=1 keeps
+    every /map; survives the two rclpy shutdown failures seen here (below).
+  travel0_replays.sh (runner, stops on any SLAM warning or scan mismatch), travel0_analyze.py,
+  travel0_transient.py.
+Harness failures, both in the logger, both fixed, nothing lost from the results:
+  1. The first probe replay (scratch) died at shutdown with rclpy ExternalShutdownException instead of
+     KeyboardInterrupt, so nothing was saved. Fixed by catching both; the probe was rerun.
+  2. One all-maps replay (s3 YOLO-FT) died with "RuntimeError: Unable to convert call argument" while taking a
+     message at shutdown, the failure the parked-ego batch also hit (2026-09-20). Fixed by spinning in a loop
+     that skips a failed take; that replay was rerun (failed directory kept as
+     replay_yolo_ft_t0_allmaps_FAILED_logger_crash). The all-maps runner checked only the warning count, so it
+     did not stop on this; I caught it from the missing "saved" line.
+VERIFIED  regression: all 20 committed-threshold reruns reproduce the original replays exactly (same final and
+          max drift, byte-identical final map), with the changed logger. Every all-maps replay's final map is
+          identical to the matching threshold-0 replay.
+
+-- Does SLAM keep up at threshold 0? -----------------------------------------------------------------------
+VERIFIED  YES. All 40 replays (and the 15 all-maps replays): scans received = scans in the bag, 0 SLAM log
+          lines with warn / error / drop / queue / full / fail / timeout (other than the startup range clip),
+          no leftover processes. At threshold 0 SLAM processed 244-254 scans per run, every run exactly one
+          below the minimum_time_interval bound (e.g. 246 of 247 possible; the first scan initialises), so
+          the 0.2 s interval, not compute, limits it. At the committed thresholds it processed 167-170 per
+          run. SLAM CPU, sampled once during the first threshold-0 replay: ~12 % of one core.
+
+-- Ghost cells -------------------------------------------------------------------------------------------
+VERIFIED  FINAL MAP: 0 ghost cells in the SUV lane AND 0 in the wider lane, in every replay, at threshold 0
+          and at the committed threshold, in every condition (RAW, YOLO-FT, ORACLE-A, NO-SUV). The maps are
+          ternary (-1 / 0 / 100).
+VERIFIED  DURING THE RUN (every /map SLAM published, ~every 10 s of sim time, threshold 0, s1-s5): ghost
+          cells DO form. The map published while the SUV passes (sim 16.1-17.1 s; SUV at x 2.0-2.5, ego at
+          x -2.0 to -3.0, approaching each other) holds a trail of occupied cells in the SUV lane at x ~2.0-4.8,
+          the stretch the SUV just drove through:
+            RAW       49, 48, 46, 58, 49   (mean 50.0, sd 4.6, range 46-58)
+            YOLO-FT    7,  4,  1,  9,  6   (mean  5.4, sd 3.0, range 1-9)
+            ORACLE-A   7, 11,  4,  4,  4   (mean  6.0, sd 3.1, range 4-11)
+          per-pair reduction RAW -> YOLO-FT 85.7, 91.7, 97.8, 84.5, 87.8 % (reduction of means 89.2 %);
+          RAW -> ORACLE-A 85.7, 77.1, 91.3, 93.1, 91.8 % (88.0 %); distributions do NOT overlap (RAW min 46,
+          YOLO-FT max 9, ORACLE-A max 11). Same numbers in the wider lane (all trail cells lie in y 0.5-1.1).
+          The next map (sim 26.1-27.1 s, ego now past the trail) holds 0-3 cells in every condition (RAW 1, 1, 3,
+          0, 0; YOLO-FT 0, 0, 1, 1, 0; ORACLE-A 0, 0, 0, 1, 0), and every later map 0. The ego's own LiDAR re-
+          observes the lane at close range as it drives past and marks the trail free.
+          At the committed threshold the same happens (s1 RAW: 57 cells mid-pass, 0 at 26.4 s).
+Caveats on the mid-pass numbers (NOT VERIFIED beyond what is stated):
+  - one sample per run: SLAM publishes a map every ~10 s sim, so the mid-pass map is the only one during the
+    pass; the true peak may be higher or lower than this sample.
+  - the map times of a pair differ by up to 1.0 s sim (e.g. s2 RAW 16.1 s vs ORACLE-A 17.1 s; s4 RAW 17.1 vs
+    ORACLE-A 16.5); the SUV moves ~0.5 m in that time, so the paired counts are of slightly different moments.
+    The effect (46-58 vs 1-11) is far larger than what that could explain, but the per-pair percentages carry
+    this imprecision.
+  - n = 5, one scenario, replayed SLAM (deterministic).
+
+-- Drift (reported as asked; not the question of this part) -----------------------------------------------
+VERIFIED  threshold 0 changes drift a lot, in every condition, more than any masking condition does:
+  final drift (m), s1..s5 / n1..n5      threshold 0                          committed
+    RAW       0.015 0.010 0.030 0.020 0.015 (0.018)      0.150 0.075 0.070 0.065 0.070 (0.086)
+    YOLO-FT   0.065 0.005 0.030 0.020 0.005 (0.025)      0.065 0.040 0.080 0.095 0.090 (0.074)
+    ORACLE-A  0.065 0.005 0.030 0.020 0.035 (0.031)      0.065 0.040 0.080 0.095 0.120 (0.080)
+    NO-SUV    0.085 0.155 0.115 0.055 0.160 (0.114)      0.010 0.075 0.025 0.055 0.045 (0.042)
+  max drift (m) at threshold 0: RAW 0.154, YOLO-FT 0.158, ORACLE-A 0.158, NO-SUV 0.186 (means), all higher
+  than at the committed threshold (0.089 / 0.087 / 0.093 / 0.100).
+  At threshold 0, YOLO-FT vs RAW final drift paired diffs +0.050 -0.005 0 0 -0.010 (p=0.56); ORACLE-A vs RAW
+  +0.050 -0.005 0 0 +0.020 (p=0.27). At threshold 0 the SUV-present RAW runs end with LESS drift than the
+  no-SUV runs (0.018 vs 0.114), the opposite ordering to the committed threshold. I have no explanation
+  for that and did not investigate it (NOT VERIFIED). It reinforces the drift report: final drift here is
+  dominated by SLAM configuration and scan-matcher details, not by the SUV or by masking.
+  Heading error 0 in all replays.
+
+-- PLAIN ANSWERS ---------------------------------------------------------------------------------------------
+Do ghosts appear in RAW at threshold 0?  In the FINAL map: NO, 0 in every run, exactly as at the committed
+  threshold. DURING the run: YES, 46-58 cells in the SUV lane while the SUV passes, erased within ~10 s when
+  the moving ego re-scans the lane. The travel threshold is not what hid them: at the committed threshold the
+  same transient trail appears (57 cells, s1) and is erased the same way.
+Does YOLO-FT / ORACLE-A reduce them, and by how much?  In the final map there is nothing to reduce (0 vs 0).
+  In the mid-pass map: YES, RAW 50.0 -> YOLO-FT 5.4 (89.2 % of the means; per pair 84.5-97.8 %) and ORACLE-A
+  6.0 (88.0 %; per pair 77.1-93.1 %), no overlap, in the same 5-pair format as the parked-ego result.
+  YOLO-FT and ORACLE-A are indistinguishable (5.4 vs 6.0).
+What this means for the parked-ego 71 % result:  the mechanism it measured (masking stops the SUV's returns
+  from writing occupied cells along its path) is reproduced here with a moving ego, at a similar or larger
+  size (88-89 % vs 71 %, different detector: YOLO-FT / ORACLE-A here, MOG2 there). But the 71 % was a
+  FINAL-map number, and it exists only because the parked ego never re-observes the trail from close range.
+  With a moving ego the trail is erased by the ego's own later scans in every condition, so the final map
+  shows no difference and masking's benefit is temporary: it matters only for a map consumer that reads the
+  map while the trail exists (~10 s here). The 71 % should therefore be stated as a parked-ego (static
+  observer) result; it does not carry over to the moving-ego final map. That masking prevents most of the
+  trail when it forms DOES carry over.
+
+############ RAW: SLAM params diff (committed vs threshold 0) ############
+26,27c26,27
+<     minimum_travel_distance: 0.1
+<     minimum_travel_heading: 0.1
+---
+>     minimum_travel_distance: 0.0
+>     minimum_travel_heading: 0.0
+
+############ RAW: probe replay s1 RAW committed params (scratch) vs original replay ############
+probe: /pose 169; graph 172 markers, 169 spheres; final/max drift 0.15/0.15 = original 0.15/0.15; map identical: True
+
+############ RAW: replay runner (part1_replays.log) ############
+19:09:34 s1 raw t0
+    saved /home/attiahimself/thesis_data/drift/s1/replay_raw_t0/replay.npz: slam tf 1241, gt 2500, scans 500, maps 6 (last 405x67 @ 0.05000000074505806); /pose 246; graph msgs 6 (last: 249 markers, 246 spheres) | warnings 0 | scans rx 500 / bag 500
+19:10:41 s1 yolo_ft t0
+    saved /home/attiahimself/thesis_data/drift/s1/replay_yolo_ft_t0/replay.npz: slam tf 1241, gt 2500, scans 500, maps 6 (last 403x67 @ 0.05000000074505806); /pose 246; graph msgs 6 (last: 249 markers, 246 spheres) | warnings 0 | scans rx 500 / bag 500
+19:11:48 s1 oracle_a t0
+    saved /home/attiahimself/thesis_data/drift/s1/replay_oracle_a_t0/replay.npz: slam tf 1241, gt 2500, scans 500, maps 6 (last 403x67 @ 0.05000000074505806); /pose 246; graph msgs 6 (last: 249 markers, 246 spheres) | warnings 0 | scans rx 500 / bag 500
+19:12:55 s2 raw t0
+    saved /home/attiahimself/thesis_data/drift/s2/replay_raw_t0/replay.npz: slam tf 1244, gt 2510, scans 502, maps 6 (last 403x67 @ 0.05000000074505806); /pose 247; graph msgs 6 (last: 250 markers, 247 spheres) | warnings 0 | scans rx 502 / bag 502
+19:14:03 s2 yolo_ft t0
+    saved /home/attiahimself/thesis_data/drift/s2/replay_yolo_ft_t0/replay.npz: slam tf 1245, gt 2510, scans 502, maps 6 (last 403x67 @ 0.05000000074505806); /pose 247; graph msgs 6 (last: 250 markers, 247 spheres) | warnings 0 | scans rx 502 / bag 502
+19:15:10 s2 oracle_a t0
+    saved /home/attiahimself/thesis_data/drift/s2/replay_oracle_a_t0/replay.npz: slam tf 1244, gt 2510, scans 502, maps 6 (last 403x67 @ 0.05000000074505806); /pose 247; graph msgs 6 (last: 250 markers, 247 spheres) | warnings 0 | scans rx 502 / bag 502
+19:16:17 s3 raw t0
+    saved /home/attiahimself/thesis_data/drift/s3/replay_raw_t0/replay.npz: slam tf 1265, gt 2563, scans 512, maps 6 (last 403x67 @ 0.05000000074505806); /pose 254; graph msgs 6 (last: 257 markers, 254 spheres) | warnings 0 | scans rx 512 / bag 512
+19:17:25 s3 yolo_ft t0
+    saved /home/attiahimself/thesis_data/drift/s3/replay_yolo_ft_t0/replay.npz: slam tf 1266, gt 2563, scans 512, maps 6 (last 403x67 @ 0.05000000074505806); /pose 254; graph msgs 6 (last: 257 markers, 254 spheres) | warnings 0 | scans rx 512 / bag 512
+19:18:33 s3 oracle_a t0
+    saved /home/attiahimself/thesis_data/drift/s3/replay_oracle_a_t0/replay.npz: slam tf 1266, gt 2563, scans 512, maps 6 (last 403x67 @ 0.05000000074505806); /pose 254; graph msgs 6 (last: 257 markers, 254 spheres) | warnings 0 | scans rx 512 / bag 512
+19:19:41 s4 raw t0
+    saved /home/attiahimself/thesis_data/drift/s4/replay_raw_t0/replay.npz: slam tf 1250, gt 2522, scans 504, maps 6 (last 404x67 @ 0.05000000074505806); /pose 248; graph msgs 6 (last: 251 markers, 248 spheres) | warnings 0 | scans rx 504 / bag 504
+19:20:48 s4 yolo_ft t0
+    saved /home/attiahimself/thesis_data/drift/s4/replay_yolo_ft_t0/replay.npz: slam tf 1250, gt 2522, scans 504, maps 6 (last 404x67 @ 0.05000000074505806); /pose 248; graph msgs 6 (last: 251 markers, 248 spheres) | warnings 0 | scans rx 504 / bag 504
+19:21:55 s4 oracle_a t0
+    saved /home/attiahimself/thesis_data/drift/s4/replay_oracle_a_t0/replay.npz: slam tf 1249, gt 2522, scans 504, maps 6 (last 404x67 @ 0.05000000074505806); /pose 248; graph msgs 6 (last: 251 markers, 248 spheres) | warnings 0 | scans rx 504 / bag 504
+19:23:03 s5 raw t0
+    saved /home/attiahimself/thesis_data/drift/s5/replay_raw_t0/replay.npz: slam tf 1247, gt 2516, scans 503, maps 6 (last 403x67 @ 0.05000000074505806); /pose 249; graph msgs 6 (last: 252 markers, 249 spheres) | warnings 0 | scans rx 503 / bag 503
+19:24:10 s5 yolo_ft t0
+    saved /home/attiahimself/thesis_data/drift/s5/replay_yolo_ft_t0/replay.npz: slam tf 1248, gt 2516, scans 503, maps 6 (last 404x67 @ 0.05000000074505806); /pose 249; graph msgs 6 (last: 252 markers, 249 spheres) | warnings 0 | scans rx 503 / bag 503
+19:25:17 s5 oracle_a t0
+    saved /home/attiahimself/thesis_data/drift/s5/replay_oracle_a_t0/replay.npz: slam tf 1247, gt 2516, scans 503, maps 6 (last 404x67 @ 0.05000000074505806); /pose 249; graph msgs 6 (last: 252 markers, 249 spheres) | warnings 0 | scans rx 503 / bag 503
+19:26:24 n1 raw t0
+    saved /home/attiahimself/thesis_data/drift/n1/replay_raw_t0/replay.npz: slam tf 1236, gt 2489, scans 497, maps 6 (last 402x67 @ 0.05000000074505806); /pose 244; graph msgs 6 (last: 247 markers, 244 spheres) | warnings 0 | scans rx 497 / bag 497
+19:27:31 n2 raw t0
+    saved /home/attiahimself/thesis_data/drift/n2/replay_raw_t0/replay.npz: slam tf 1238, gt 2492, scans 498, maps 6 (last 401x67 @ 0.05000000074505806); /pose 246; graph msgs 6 (last: 249 markers, 246 spheres) | warnings 0 | scans rx 498 / bag 498
+19:28:37 n3 raw t0
+    saved /home/attiahimself/thesis_data/drift/n3/replay_raw_t0/replay.npz: slam tf 1237, gt 2492, scans 498, maps 6 (last 401x67 @ 0.05000000074505806); /pose 244; graph msgs 6 (last: 247 markers, 244 spheres) | warnings 0 | scans rx 498 / bag 498
+19:29:44 n4 raw t0
+    saved /home/attiahimself/thesis_data/drift/n4/replay_raw_t0/replay.npz: slam tf 1238, gt 2493, scans 498, maps 6 (last 402x67 @ 0.05000000074505806); /pose 246; graph msgs 6 (last: 249 markers, 246 spheres) | warnings 0 | scans rx 498 / bag 498
+19:30:51 n5 raw t0
+    saved /home/attiahimself/thesis_data/drift/n5/replay_raw_t0/replay.npz: slam tf 1234, gt 2483, scans 496, maps 6 (last 401x67 @ 0.05000000074505806); /pose 246; graph msgs 6 (last: 249 markers, 246 spheres) | warnings 0 | scans rx 496 / bag 496
+19:31:57 s1 raw c
+    saved /home/attiahimself/thesis_data/drift/s1/replay_raw_c/replay.npz: slam tf 1241, gt 2500, scans 500, maps 6 (last 405x67 @ 0.05000000074505806); /pose 169; graph msgs 6 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 500 / bag 500
+19:33:04 s1 yolo_ft c
+    saved /home/attiahimself/thesis_data/drift/s1/replay_yolo_ft_c/replay.npz: slam tf 1241, gt 2500, scans 500, maps 6 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 6 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 500 / bag 500
+19:34:11 s1 oracle_a c
+    saved /home/attiahimself/thesis_data/drift/s1/replay_oracle_a_c/replay.npz: slam tf 1241, gt 2500, scans 500, maps 6 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 6 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 500 / bag 500
+19:35:18 s2 raw c
+    saved /home/attiahimself/thesis_data/drift/s2/replay_raw_c/replay.npz: slam tf 1245, gt 2510, scans 502, maps 6 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 6 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 502 / bag 502
+19:36:25 s2 yolo_ft c
+    saved /home/attiahimself/thesis_data/drift/s2/replay_yolo_ft_c/replay.npz: slam tf 1244, gt 2510, scans 502, maps 6 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 6 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 502 / bag 502
+19:37:32 s2 oracle_a c
+    saved /home/attiahimself/thesis_data/drift/s2/replay_oracle_a_c/replay.npz: slam tf 1244, gt 2510, scans 502, maps 6 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 6 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 502 / bag 502
+19:38:40 s3 raw c
+    saved /home/attiahimself/thesis_data/drift/s3/replay_raw_c/replay.npz: slam tf 1266, gt 2563, scans 512, maps 6 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 6 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 512 / bag 512
+19:39:48 s3 yolo_ft c
+    saved /home/attiahimself/thesis_data/drift/s3/replay_yolo_ft_c/replay.npz: slam tf 1266, gt 2563, scans 512, maps 6 (last 404x67 @ 0.05000000074505806); /pose 169; graph msgs 6 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 512 / bag 512
+19:40:57 s3 oracle_a c
+    saved /home/attiahimself/thesis_data/drift/s3/replay_oracle_a_c/replay.npz: slam tf 1266, gt 2563, scans 512, maps 6 (last 404x67 @ 0.05000000074505806); /pose 169; graph msgs 6 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 512 / bag 512
+19:42:05 s4 raw c
+    saved /home/attiahimself/thesis_data/drift/s4/replay_raw_c/replay.npz: slam tf 1249, gt 2522, scans 504, maps 6 (last 403x67 @ 0.05000000074505806); /pose 168; graph msgs 6 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 504 / bag 504
+19:43:13 s4 yolo_ft c
+    saved /home/attiahimself/thesis_data/drift/s4/replay_yolo_ft_c/replay.npz: slam tf 1249, gt 2522, scans 504, maps 6 (last 404x67 @ 0.05000000074505806); /pose 168; graph msgs 6 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 504 / bag 504
+19:44:20 s4 oracle_a c
+    saved /home/attiahimself/thesis_data/drift/s4/replay_oracle_a_c/replay.npz: slam tf 1249, gt 2522, scans 504, maps 6 (last 404x67 @ 0.05000000074505806); /pose 168; graph msgs 6 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 504 / bag 504
+19:45:27 s5 raw c
+    saved /home/attiahimself/thesis_data/drift/s5/replay_raw_c/replay.npz: slam tf 1248, gt 2516, scans 503, maps 6 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 6 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503
+19:46:35 s5 yolo_ft c
+    saved /home/attiahimself/thesis_data/drift/s5/replay_yolo_ft_c/replay.npz: slam tf 1247, gt 2516, scans 503, maps 6 (last 404x67 @ 0.05000000074505806); /pose 169; graph msgs 6 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503
+19:47:42 s5 oracle_a c
+    saved /home/attiahimself/thesis_data/drift/s5/replay_oracle_a_c/replay.npz: slam tf 1247, gt 2516, scans 503, maps 6 (last 404x67 @ 0.05000000074505806); /pose 169; graph msgs 6 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503
+19:48:50 n1 raw c
+    saved /home/attiahimself/thesis_data/drift/n1/replay_raw_c/replay.npz: slam tf 1236, gt 2489, scans 497, maps 6 (last 402x67 @ 0.05000000074505806); /pose 167; graph msgs 6 (last: 170 markers, 167 spheres) | warnings 0 | scans rx 497 / bag 497
+19:49:57 n2 raw c
+    saved /home/attiahimself/thesis_data/drift/n2/replay_raw_c/replay.npz: slam tf 1237, gt 2492, scans 498, maps 6 (last 401x67 @ 0.05000000074505806); /pose 170; graph msgs 6 (last: 173 markers, 170 spheres) | warnings 0 | scans rx 498 / bag 498
+19:51:04 n3 raw c
+    saved /home/attiahimself/thesis_data/drift/n3/replay_raw_c/replay.npz: slam tf 1237, gt 2492, scans 498, maps 6 (last 401x67 @ 0.05000000074505806); /pose 168; graph msgs 6 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 498 / bag 498
+19:52:10 n4 raw c
+    saved /home/attiahimself/thesis_data/drift/n4/replay_raw_c/replay.npz: slam tf 1238, gt 2493, scans 498, maps 6 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 6 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 498 / bag 498
+19:53:17 n5 raw c
+    saved /home/attiahimself/thesis_data/drift/n5/replay_raw_c/replay.npz: slam tf 1234, gt 2483, scans 496, maps 6 (last 401x67 @ 0.05000000074505806); /pose 168; graph msgs 6 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 496 / bag 496
+19:54:24 all replays done
+
+############ RAW: analysis (part1_analysis.txt, scripts/travel0_analyze.py) ############
+rec     cond thr | lane wide | final m  max m    hdg | processed bound scans | warn | regression vs original replay
+ s1      raw  t0 |    0    0 |  0.0150 0.1800 +0.000 |       246   247   500 |    0 | 
+ s1  yolo_ft  t0 |    0    0 |  0.0650 0.1900 +0.000 |       246   247   500 |    0 | 
+ s1 oracle_a  t0 |    0    0 |  0.0650 0.1900 +0.000 |       246   247   500 |    0 | 
+ s2      raw  t0 |    0    0 |  0.0100 0.1450 +0.000 |       247   248   502 |    0 | 
+ s2  yolo_ft  t0 |    0    0 |  0.0050 0.1450 +0.000 |       247   248   502 |    0 | 
+ s2 oracle_a  t0 |    0    0 |  0.0050 0.1450 +0.000 |       247   248   502 |    0 | 
+ s3      raw  t0 |    0    0 |  0.0300 0.1550 +0.000 |       254   255   512 |    0 | 
+ s3  yolo_ft  t0 |    0    0 |  0.0300 0.1650 +0.000 |       254   255   512 |    0 | 
+ s3 oracle_a  t0 |    0    0 |  0.0300 0.1650 +0.000 |       254   255   512 |    0 | 
+ s4      raw  t0 |    0    0 |  0.0200 0.1350 +0.000 |       248   249   504 |    0 | 
+ s4  yolo_ft  t0 |    0    0 |  0.0200 0.1350 +0.000 |       248   249   504 |    0 | 
+ s4 oracle_a  t0 |    0    0 |  0.0200 0.1350 +0.000 |       248   249   504 |    0 | 
+ s5      raw  t0 |    0    0 |  0.0150 0.1550 +0.000 |       249   250   503 |    0 | 
+ s5  yolo_ft  t0 |    0    0 |  0.0050 0.1550 +0.000 |       249   250   503 |    0 | 
+ s5 oracle_a  t0 |    0    0 |  0.0350 0.1550 +0.000 |       249   250   503 |    0 | 
+ n1      raw  t0 |    0    0 |  0.0850 0.1700 +0.000 |       244   245   497 |    0 | 
+ n2      raw  t0 |    0    0 |  0.1550 0.2200 +0.000 |       246   247   498 |    0 | 
+ n3      raw  t0 |    0    0 |  0.1150 0.1900 +0.000 |       244   245   498 |    0 | 
+ n4      raw  t0 |    0    0 |  0.0550 0.1350 +0.000 |       246   247   498 |    0 | 
+ n5      raw  t0 |    0    0 |  0.1600 0.2150 +0.000 |       246   247   496 |    0 | 
+ s1      raw   c |    0    0 |  0.1500 0.1500 +0.000 |       169   247   500 |    0 | drift SAME (0.1500/0.1500), map IDENTICAL
+ s1  yolo_ft   c |    0    0 |  0.0650 0.0750 +0.000 |       169   247   500 |    0 | drift SAME (0.0650/0.0750), map IDENTICAL
+ s1 oracle_a   c |    0    0 |  0.0650 0.0750 +0.000 |       169   247   500 |    0 | drift SAME (0.0650/0.0750), map IDENTICAL
+ s2      raw   c |    0    0 |  0.0750 0.0800 +0.000 |       169   248   502 |    0 | drift SAME (0.0750/0.0800), map IDENTICAL
+ s2  yolo_ft   c |    0    0 |  0.0400 0.0900 +0.000 |       169   248   502 |    0 | drift SAME (0.0400/0.0900), map IDENTICAL
+ s2 oracle_a   c |    0    0 |  0.0400 0.0900 +0.000 |       169   248   502 |    0 | drift SAME (0.0400/0.0900), map IDENTICAL
+ s3      raw   c |    0    0 |  0.0700 0.0700 +0.000 |       169   255   512 |    0 | drift SAME (0.0700/0.0700), map IDENTICAL
+ s3  yolo_ft   c |    0    0 |  0.0800 0.0850 +0.000 |       169   255   512 |    0 | drift SAME (0.0800/0.0850), map IDENTICAL
+ s3 oracle_a   c |    0    0 |  0.0800 0.0850 +0.000 |       169   255   512 |    0 | drift SAME (0.0800/0.0850), map IDENTICAL
+ s4      raw   c |    0    0 |  0.0650 0.0750 +0.000 |       168   249   504 |    0 | drift SAME (0.0650/0.0750), map IDENTICAL
+ s4  yolo_ft   c |    0    0 |  0.0950 0.0950 +0.000 |       168   249   504 |    0 | drift SAME (0.0950/0.0950), map IDENTICAL
+ s4 oracle_a   c |    0    0 |  0.0950 0.0950 +0.000 |       168   249   504 |    0 | drift SAME (0.0950/0.0950), map IDENTICAL
+ s5      raw   c |    0    0 |  0.0700 0.0700 +0.000 |       169   250   503 |    0 | drift SAME (0.0700/0.0700), map IDENTICAL
+ s5  yolo_ft   c |    0    0 |  0.0900 0.0900 +0.000 |       169   250   503 |    0 | drift SAME (0.0900/0.0900), map IDENTICAL
+ s5 oracle_a   c |    0    0 |  0.1200 0.1200 +0.000 |       169   250   503 |    0 | drift SAME (0.1200/0.1200), map IDENTICAL
+ n1      raw   c |    0    0 |  0.0100 0.0800 +0.000 |       167   245   497 |    0 | drift SAME (0.0100/0.0800), map IDENTICAL
+ n2      raw   c |    0    0 |  0.0750 0.1400 +0.000 |       170   247   498 |    0 | drift SAME (0.0750/0.1400), map IDENTICAL
+ n3      raw   c |    0    0 |  0.0250 0.0950 +0.000 |       168   245   498 |    0 | drift SAME (0.0250/0.0950), map IDENTICAL
+ n4      raw   c |    0    0 |  0.0550 0.0650 +0.000 |       169   247   498 |    0 | drift SAME (0.0550/0.0650), map IDENTICAL
+ n5      raw   c |    0    0 |  0.0450 0.1200 +0.000 |       168   247   496 |    0 | drift SAME (0.0450/0.1200), map IDENTICAL
+
+PER CONDITION (n = 5): values s1..s5 (NO-SUV n1..n5) | mean +- sd [min .. max]
+== TRAVEL THRESHOLD 0
+  lane  RAW     : 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  lane  YOLO-FT : 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  lane  ORACLE-A: 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  lane  NO-SUV  : 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  wide  RAW     : 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  wide  YOLO-FT : 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  wide  ORACLE-A: 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  wide  NO-SUV  : 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  final RAW     : 0.015, 0.01, 0.03, 0.02, 0.015           | 0.0180 +- 0.0076 [0.01 .. 0.03]
+  final YOLO-FT : 0.065, 0.005, 0.03, 0.02, 0.005          | 0.0250 +- 0.0247 [0.005 .. 0.065]
+  final ORACLE-A: 0.065, 0.005, 0.03, 0.02, 0.035          | 0.0310 +- 0.0222 [0.005 .. 0.065]
+  final NO-SUV  : 0.085, 0.155, 0.115, 0.055, 0.16         | 0.1140 +- 0.0451 [0.055 .. 0.16]
+  max   RAW     : 0.18, 0.145, 0.155, 0.135, 0.155         | 0.1540 +- 0.0167 [0.135 .. 0.18]
+  max   YOLO-FT : 0.19, 0.145, 0.165, 0.135, 0.155         | 0.1580 +- 0.0211 [0.135 .. 0.19]
+  max   ORACLE-A: 0.19, 0.145, 0.165, 0.135, 0.155         | 0.1580 +- 0.0211 [0.135 .. 0.19]
+  max   NO-SUV  : 0.17, 0.22, 0.19, 0.135, 0.215           | 0.1860 +- 0.0349 [0.135 .. 0.22]
+  proc  RAW     : 246, 247, 254, 248, 249                  | 248.8000 +- 3.1145 [246 .. 254]
+  proc  YOLO-FT : 246, 247, 254, 248, 249                  | 248.8000 +- 3.1145 [246 .. 254]
+  proc  ORACLE-A: 246, 247, 254, 248, 249                  | 248.8000 +- 3.1145 [246 .. 254]
+  proc  NO-SUV  : 244, 246, 244, 246, 246                  | 245.2000 +- 1.0954 [244 .. 246]
+== COMMITTED THRESHOLD 0.1
+  lane  RAW     : 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  lane  YOLO-FT : 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  lane  ORACLE-A: 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  lane  NO-SUV  : 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  wide  RAW     : 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  wide  YOLO-FT : 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  wide  ORACLE-A: 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  wide  NO-SUV  : 0, 0, 0, 0, 0                            | 0.0000 +- 0.0000 [0 .. 0]
+  final RAW     : 0.15, 0.075, 0.07, 0.065, 0.07           | 0.0860 +- 0.0360 [0.065 .. 0.15]
+  final YOLO-FT : 0.065, 0.04, 0.08, 0.095, 0.09           | 0.0740 +- 0.0222 [0.04 .. 0.095]
+  final ORACLE-A: 0.065, 0.04, 0.08, 0.095, 0.12           | 0.0800 +- 0.0302 [0.04 .. 0.12]
+  final NO-SUV  : 0.01, 0.075, 0.025, 0.055, 0.045         | 0.0420 +- 0.0254 [0.01 .. 0.075]
+  max   RAW     : 0.15, 0.08, 0.07, 0.075, 0.07            | 0.0890 +- 0.0344 [0.07 .. 0.15]
+  max   YOLO-FT : 0.075, 0.09, 0.085, 0.095, 0.09          | 0.0870 +- 0.0076 [0.075 .. 0.095]
+  max   ORACLE-A: 0.075, 0.09, 0.085, 0.095, 0.12          | 0.0930 +- 0.0168 [0.075 .. 0.12]
+  max   NO-SUV  : 0.08, 0.14, 0.095, 0.065, 0.12           | 0.1000 +- 0.0302 [0.065 .. 0.14]
+  proc  RAW     : 169, 169, 169, 168, 169                  | 168.8000 +- 0.4472 [168 .. 169]
+  proc  YOLO-FT : 169, 169, 169, 168, 169                  | 168.8000 +- 0.4472 [168 .. 169]
+  proc  ORACLE-A: 169, 169, 169, 168, 169                  | 168.8000 +- 0.4472 [168 .. 169]
+  proc  NO-SUV  : 167, 170, 168, 169, 168                  | 168.4000 +- 1.1402 [167 .. 170]
+
+PAIRS, threshold 0 (parked-ego 5-pair format): ghost cells per recording
+  lane: RAW 0, 0, 0, 0, 0 | YOLO-FT 0, 0, 0, 0, 0 | per-pair reduction n/a (RAW 0), n/a (RAW 0), n/a (RAW 0), n/a (RAW 0), n/a (RAW 0) | RAW mean 0: no reduction defined
+  wide: RAW 0, 0, 0, 0, 0 | YOLO-FT 0, 0, 0, 0, 0 | per-pair reduction n/a (RAW 0), n/a (RAW 0), n/a (RAW 0), n/a (RAW 0), n/a (RAW 0) | RAW mean 0: no reduction defined
+  lane: RAW 0, 0, 0, 0, 0 | ORACLE-A 0, 0, 0, 0, 0 | per-pair reduction n/a (RAW 0), n/a (RAW 0), n/a (RAW 0), n/a (RAW 0), n/a (RAW 0) | RAW mean 0: no reduction defined
+  wide: RAW 0, 0, 0, 0, 0 | ORACLE-A 0, 0, 0, 0, 0 | per-pair reduction n/a (RAW 0), n/a (RAW 0), n/a (RAW 0), n/a (RAW 0), n/a (RAW 0) | RAW mean 0: no reduction defined
+
+DRIFT, threshold 0 vs committed, paired per recording (t0 minus c)
+  raw      final: c 0.150, 0.075, 0.070, 0.065, 0.070 | t0 0.015, 0.010, 0.030, 0.020, 0.015 | diff mean -0.0680 | paired t p=0.0171
+  raw      max  : c 0.150, 0.080, 0.070, 0.075, 0.070 | t0 0.180, 0.145, 0.155, 0.135, 0.155 | diff mean +0.0650 | paired t p=0.0030
+  yolo_ft  final: c 0.065, 0.040, 0.080, 0.095, 0.090 | t0 0.065, 0.005, 0.030, 0.020, 0.005 | diff mean -0.0490 | paired t p=0.0316
+  yolo_ft  max  : c 0.075, 0.090, 0.085, 0.095, 0.090 | t0 0.190, 0.145, 0.165, 0.135, 0.155 | diff mean +0.0710 | paired t p=0.0051
+  oracle_a final: c 0.065, 0.040, 0.080, 0.095, 0.120 | t0 0.065, 0.005, 0.030, 0.020, 0.035 | diff mean -0.0490 | paired t p=0.0316
+  oracle_a max  : c 0.075, 0.090, 0.085, 0.095, 0.120 | t0 0.190, 0.145, 0.165, 0.135, 0.155 | diff mean +0.0650 | paired t p=0.0116
+  nosuv    final: c 0.010, 0.075, 0.025, 0.055, 0.045 | t0 0.085, 0.155, 0.115, 0.055, 0.160 | diff mean +0.0720 | paired t p=0.0202
+  nosuv    max  : c 0.080, 0.140, 0.095, 0.065, 0.120 | t0 0.170, 0.220, 0.190, 0.135, 0.215 | diff mean +0.0860 | paired t p=0.0001
+
+DRIFT at threshold 0, conditions vs RAW (paired, s1-s5)
+  yolo_ft  final: diffs +0.050, -0.005, +0.000, +0.000, -0.010 mean +0.0070 | paired t p=0.5560
+  yolo_ft  max  : diffs +0.010, +0.000, +0.010, +0.000, +0.000 mean +0.0040 | paired t p=0.1778
+  oracle_a final: diffs +0.050, -0.005, +0.000, +0.000, +0.020 mean +0.0130 | paired t p=0.2714
+  oracle_a max  : diffs +0.010, +0.000, +0.010, +0.000, +0.000 mean +0.0040 | paired t p=0.1778
+
+############ RAW: s1 RAW map evolution, both thresholds (part1_map_evolution_s1_raw.txt; scratch replays) ############
+== s1 RAW, travel threshold 0: every /map SLAM published
+   final map identical to the Part 1 replay: True
+   map 1 at sim   6.78 s: SUV x   7.07, ego x  -7.07 | occupied in lane   0, wide   0
+   map 2 at sim  16.79 s: SUV x   2.07, ego x  -2.06 | occupied in lane  52, wide  52 at x 2.0..4.6
+   map 3 at sim  26.79 s: SUV x  -2.93, ego x   2.94 | occupied in lane   0, wide   0
+   map 4 at sim  36.79 s: SUV x  -7.91, ego x   7.92 | occupied in lane   0, wide   0
+   map 5 at sim  46.80 s: SUV x  -8.89, ego x   8.89 | occupied in lane   0, wide   0
+   map 6 at sim  50.02 s: SUV x  -8.89, ego x   8.89 | occupied in lane   0, wide   0
+== s1 RAW, travel threshold committed 0.1: every /map SLAM published
+   final map identical to the Part 1 replay: True
+   map 1 at sim   6.43 s: SUV x   7.24, ego x  -7.24 | occupied in lane   0, wide   0
+   map 2 at sim  16.44 s: SUV x   2.24, ego x  -2.23 | occupied in lane  57, wide  57 at x 2.1..4.9
+   map 3 at sim  26.44 s: SUV x  -2.76, ego x   2.77 | occupied in lane   0, wide   0
+   map 4 at sim  36.45 s: SUV x  -7.77, ego x   7.76 | occupied in lane   0, wide   0
+   map 5 at sim  46.45 s: SUV x  -8.89, ego x   8.89 | occupied in lane   0, wide   0
+   map 6 at sim  50.01 s: SUV x  -8.89, ego x   8.89 | occupied in lane   0, wide   0
+
+############ RAW: all-maps replays (part1_allmaps_replays.log) ############
+19:58:07 s1 raw
+    slam tf 1241, gt 2500, scans 500, maps 6 (last 405x67 @ 0.05000000074505806); /pose 246; graph msgs 6 (last: 249 markers, 246 spheres)
+    slam log warnings/errors: 0
+19:59:14 s1 yolo_ft
+    slam tf 1241, gt 2500, scans 500, maps 6 (last 403x67 @ 0.05000000074505806); /pose 246; graph msgs 6 (last: 249 markers, 246 spheres)
+    slam log warnings/errors: 0
+20:00:21 s1 oracle_a
+    slam tf 1241, gt 2500, scans 500, maps 6 (last 403x67 @ 0.05000000074505806); /pose 246; graph msgs 6 (last: 249 markers, 246 spheres)
+    slam log warnings/errors: 0
+20:01:28 s2 raw
+    slam tf 1245, gt 2510, scans 502, maps 6 (last 403x67 @ 0.05000000074505806); /pose 247; graph msgs 6 (last: 250 markers, 247 spheres)
+    slam log warnings/errors: 0
+20:02:35 s2 yolo_ft
+    slam tf 1244, gt 2510, scans 502, maps 6 (last 403x67 @ 0.05000000074505806); /pose 247; graph msgs 6 (last: 250 markers, 247 spheres)
+    slam log warnings/errors: 0
+20:03:42 s2 oracle_a
+    slam tf 1245, gt 2510, scans 502, maps 6 (last 403x67 @ 0.05000000074505806); /pose 247; graph msgs 6 (last: 250 markers, 247 spheres)
+    slam log warnings/errors: 0
+20:04:49 s3 raw
+    slam tf 1266, gt 2563, scans 512, maps 6 (last 403x67 @ 0.05000000074505806); /pose 254; graph msgs 6 (last: 257 markers, 254 spheres)
+    slam log warnings/errors: 0
+20:05:57 s3 yolo_ft
+    slam log warnings/errors: 0
+20:07:05 s3 oracle_a
+    slam tf 1265, gt 2563, scans 512, maps 6 (last 403x67 @ 0.05000000074505806); /pose 254; graph msgs 6 (last: 257 markers, 254 spheres)
+    slam log warnings/errors: 0
+20:08:13 s4 raw
+    slam tf 1250, gt 2522, scans 504, maps 6 (last 404x67 @ 0.05000000074505806); /pose 248; graph msgs 6 (last: 251 markers, 248 spheres)
+    slam log warnings/errors: 0
+20:09:20 s4 yolo_ft
+    slam tf 1250, gt 2522, scans 504, maps 6 (last 404x67 @ 0.05000000074505806); /pose 248; graph msgs 6 (last: 251 markers, 248 spheres)
+    slam log warnings/errors: 0
+20:10:27 s4 oracle_a
+    slam tf 1249, gt 2522, scans 504, maps 6 (last 404x67 @ 0.05000000074505806); /pose 248; graph msgs 6 (last: 251 markers, 248 spheres)
+    slam log warnings/errors: 0
+20:11:34 s5 raw
+    slam tf 1247, gt 2516, scans 503, maps 6 (last 403x67 @ 0.05000000074505806); /pose 249; graph msgs 6 (last: 252 markers, 249 spheres)
+    slam log warnings/errors: 0
+20:12:42 s5 yolo_ft
+    slam tf 1247, gt 2516, scans 503, maps 6 (last 404x67 @ 0.05000000074505806); /pose 249; graph msgs 6 (last: 252 markers, 249 spheres)
+    slam log warnings/errors: 0
+20:13:49 s5 oracle_a
+    slam tf 1248, gt 2516, scans 503, maps 6 (last 404x67 @ 0.05000000074505806); /pose 249; graph msgs 6 (last: 252 markers, 249 spheres)
+    slam log warnings/errors: 0
+done 20:14:56
+
+[exited with code 0]
+--- s3 yolo_ft rerun after the logger fix ---
+saved /home/attiahimself/thesis_data/drift/s3/replay_yolo_ft_t0_allmaps/replay.npz: slam tf 1266, gt 2563, scans 512, maps 6 (last 403x67 @ 0.05000000074505806); /pose 254; graph msgs 6 (last: 257 markers, 254 spheres)
+slam log warnings/errors: 0
+
+############ RAW: transient ghost analysis (part1_transient.txt, scripts/travel0_transient.py) ############
+s1 raw     :   6.1s SUV   7.4 ego  -7.4: lane   0 wide   0 |  16.1s SUV   2.4 ego  -2.4: lane  49 wide  49 x 2.2..4.6 |  26.1s SUV  -2.6 ego   2.6: lane   1 wide   1 x 0.2..0.2 |  36.1s SUV  -7.6 ego   7.6: lane   0 wide   0 |  46.1s SUV  -8.9 ego   8.9: lane   0 wide   0 |  50.0s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_raw_t0: True
+s1 yolo_ft :   6.4s SUV   7.2 ego  -7.2: lane   0 wide   0 |  16.5s SUV   2.2 ego  -2.2: lane   7 wide   7 x 2.5..4.4 |  26.5s SUV  -2.8 ego   2.8: lane   0 wide   0 |  36.5s SUV  -7.8 ego   7.8: lane   0 wide   0 |  46.5s SUV  -8.9 ego   8.9: lane   0 wide   0 |  50.0s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_yolo_ft_t0: True
+s1 oracle_a:   6.4s SUV   7.2 ego  -7.2: lane   0 wide   0 |  16.5s SUV   2.2 ego  -2.2: lane   7 wide   7 x 2.5..4.4 |  26.5s SUV  -2.8 ego   2.8: lane   0 wide   0 |  36.5s SUV  -7.8 ego   7.8: lane   0 wide   0 |  46.5s SUV  -8.9 ego   8.9: lane   0 wide   0 |  50.0s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_oracle_a_t0: True
+s2 raw     :   6.1s SUV   7.5 ego  -7.5: lane   0 wide   0 |  16.1s SUV   2.5 ego  -2.5: lane  48 wide  48 x 2.2..4.8 |  26.1s SUV  -2.5 ego   2.5: lane   1 wide   1 x 0.2..0.2 |  36.1s SUV  -7.5 ego   7.5: lane   0 wide   0 |  46.1s SUV  -8.9 ego   8.9: lane   0 wide   0 |  50.2s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_raw_t0: True
+s2 yolo_ft :   6.4s SUV   7.3 ego  -7.3: lane   0 wide   0 |  16.5s SUV   2.3 ego  -2.3: lane   4 wide   4 x 2.6..3.0 |  26.5s SUV  -2.7 ego   2.7: lane   0 wide   0 |  36.5s SUV  -7.7 ego   7.7: lane   0 wide   0 |  46.5s SUV  -8.9 ego   8.9: lane   0 wide   0 |  50.2s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_yolo_ft_t0: True
+s2 oracle_a:   7.1s SUV   7.0 ego  -7.0: lane   0 wide   0 |  17.1s SUV   2.0 ego  -2.0: lane  11 wide  11 x 2.1..4.5 |  27.1s SUV  -3.0 ego   3.0: lane   0 wide   0 |  37.1s SUV  -8.0 ego   8.0: lane   0 wide   0 |  47.1s SUV  -8.9 ego   8.9: lane   0 wide   0 |  50.2s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_oracle_a_t0: True
+s3 raw     :   6.4s SUV   7.4 ego  -7.8: lane   0 wide   0 |  16.5s SUV   2.4 ego  -2.8: lane  46 wide  46 x 2.1..4.3 |  26.5s SUV  -2.6 ego   2.2: lane   3 wide   3 x -0.2..0.0 |  36.5s SUV  -7.6 ego   7.2: lane   0 wide   0 |  46.5s SUV  -8.9 ego   8.9: lane   0 wide   0 |  51.3s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_raw_t0: True
+s3 yolo_ft :   6.1s SUV   7.5 ego  -8.0: lane   0 wide   0 |  16.1s SUV   2.5 ego  -3.0: lane   1 wide   1 x 2.7..2.7 |  26.1s SUV  -2.5 ego   2.0: lane   1 wide   1 x -0.2..-0.2 |  36.1s SUV  -7.5 ego   7.0: lane   0 wide   0 |  46.1s SUV  -8.9 ego   8.9: lane   0 wide   0 |  51.3s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_yolo_ft_t0: True
+s3 oracle_a:   6.4s SUV   7.4 ego  -7.8: lane   0 wide   0 |  16.5s SUV   2.4 ego  -2.8: lane   4 wide   4 x 2.4..3.8 |  26.5s SUV  -2.6 ego   2.2: lane   0 wide   0 |  36.5s SUV  -7.6 ego   7.2: lane   0 wide   0 |  46.5s SUV  -8.9 ego   8.9: lane   0 wide   0 |  51.3s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_oracle_a_t0: True
+s4 raw     :   7.1s SUV   7.0 ego  -7.0: lane   0 wide   0 |  17.1s SUV   2.0 ego  -2.0: lane  58 wide  58 x 2.0..4.7 |  27.1s SUV  -3.0 ego   3.0: lane   0 wide   0 |  37.1s SUV  -8.0 ego   7.9: lane   0 wide   0 |  47.1s SUV  -8.9 ego   8.9: lane   0 wide   0 |  50.4s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_raw_t0: True
+s4 yolo_ft :   7.1s SUV   7.0 ego  -7.0: lane   0 wide   0 |  17.1s SUV   2.0 ego  -2.0: lane   9 wide   9 x 2.2..4.1 |  27.1s SUV  -3.0 ego   3.0: lane   1 wide   1 x -0.1..-0.1 |  37.1s SUV  -8.0 ego   7.9: lane   0 wide   0 |  47.1s SUV  -8.9 ego   8.9: lane   0 wide   0 |  50.4s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_yolo_ft_t0: True
+s4 oracle_a:   6.4s SUV   7.4 ego  -7.4: lane   0 wide   0 |  16.5s SUV   2.4 ego  -2.4: lane   4 wide   4 x 2.6..4.1 |  26.5s SUV  -2.6 ego   2.6: lane   1 wide   1 x -0.1..-0.1 |  36.5s SUV  -7.6 ego   7.6: lane   0 wide   0 |  46.5s SUV  -8.9 ego   8.9: lane   0 wide   0 |  50.4s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_oracle_a_t0: True
+s5 raw     :   6.4s SUV   7.3 ego  -7.3: lane   0 wide   0 |  16.5s SUV   2.3 ego  -2.3: lane  49 wide  49 x 2.2..4.6 |  26.5s SUV  -2.7 ego   2.7: lane   0 wide   0 |  36.5s SUV  -7.7 ego   7.7: lane   0 wide   0 |  46.5s SUV  -8.9 ego   8.9: lane   0 wide   0 |  50.3s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_raw_t0: True
+s5 yolo_ft :   6.4s SUV   7.3 ego  -7.3: lane   0 wide   0 |  16.4s SUV   2.3 ego  -2.3: lane   6 wide   6 x 2.6..4.1 |  26.5s SUV  -2.7 ego   2.7: lane   0 wide   0 |  36.5s SUV  -7.7 ego   7.7: lane   0 wide   0 |  46.5s SUV  -8.9 ego   8.9: lane   0 wide   0 |  50.3s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_yolo_ft_t0: True
+s5 oracle_a:   6.1s SUV   7.5 ego  -7.5: lane   0 wide   0 |  16.1s SUV   2.5 ego  -2.5: lane   4 wide   4 x 2.8..4.1 |  26.1s SUV  -2.5 ego   2.5: lane   0 wide   0 |  36.1s SUV  -7.5 ego   7.5: lane   0 wide   0 |  46.1s SUV  -8.9 ego   8.9: lane   0 wide   0 |  50.3s SUV  -8.9 ego   8.9: lane   0 wide   0
+      final map identical to replay_oracle_a_t0: True
+
+PEAK over the run (max over all published maps)
+  lane: RAW 49, 48, 46, 58, 49 (mean 50.0 sd 4.6) | YOLO-FT 7, 4, 1, 9, 6 (mean 5.4 sd 3.0) | per-pair reduction 85.7%, 91.7%, 97.8%, 84.5%, 87.8% | reduction of means 89.2% | ranges NO overlap
+  wide: RAW 49, 48, 46, 58, 49 (mean 50.0 sd 4.6) | YOLO-FT 7, 4, 1, 9, 6 (mean 5.4 sd 3.0) | per-pair reduction 85.7%, 91.7%, 97.8%, 84.5%, 87.8% | reduction of means 89.2% | ranges NO overlap
+  lane: RAW 49, 48, 46, 58, 49 (mean 50.0 sd 4.6) | ORACLE-A 7, 11, 4, 4, 4 (mean 6.0 sd 3.1) | per-pair reduction 85.7%, 77.1%, 91.3%, 93.1%, 91.8% | reduction of means 88.0% | ranges NO overlap
+  wide: RAW 49, 48, 46, 58, 49 (mean 50.0 sd 4.6) | ORACLE-A 7, 11, 4, 4, 4 (mean 6.0 sd 3.1) | per-pair reduction 85.7%, 77.1%, 91.3%, 93.1%, 91.8% | reduction of means 88.0% | ranges NO overlap
+
+MAP 1 (sim time 6.10..7.13 s across all 15 replays)
+  lane: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | YOLO-FT 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+  wide: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | YOLO-FT 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+  lane: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | ORACLE-A 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+  wide: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | ORACLE-A 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+
+MAP 2 (sim time 16.11..17.13 s across all 15 replays)
+  lane: RAW 49, 48, 46, 58, 49 (mean 50.0 sd 4.6) | YOLO-FT 7, 4, 1, 9, 6 (mean 5.4 sd 3.0) | per-pair reduction 85.7%, 91.7%, 97.8%, 84.5%, 87.8% | reduction of means 89.2% | ranges NO overlap
+  wide: RAW 49, 48, 46, 58, 49 (mean 50.0 sd 4.6) | YOLO-FT 7, 4, 1, 9, 6 (mean 5.4 sd 3.0) | per-pair reduction 85.7%, 91.7%, 97.8%, 84.5%, 87.8% | reduction of means 89.2% | ranges NO overlap
+  lane: RAW 49, 48, 46, 58, 49 (mean 50.0 sd 4.6) | ORACLE-A 7, 11, 4, 4, 4 (mean 6.0 sd 3.1) | per-pair reduction 85.7%, 77.1%, 91.3%, 93.1%, 91.8% | reduction of means 88.0% | ranges NO overlap
+  wide: RAW 49, 48, 46, 58, 49 (mean 50.0 sd 4.6) | ORACLE-A 7, 11, 4, 4, 4 (mean 6.0 sd 3.1) | per-pair reduction 85.7%, 77.1%, 91.3%, 93.1%, 91.8% | reduction of means 88.0% | ranges NO overlap
+
+MAP 3 (sim time 26.11..27.13 s across all 15 replays)
+  lane: RAW 1, 1, 3, 0, 0 (mean 1.0 sd 1.2) | YOLO-FT 0, 0, 1, 1, 0 (mean 0.4 sd 0.5) | per-pair reduction 100.0%, 100.0%, 66.7%, n/a, n/a | reduction of means 60.0% | ranges OVERLAP
+  wide: RAW 1, 1, 3, 0, 0 (mean 1.0 sd 1.2) | YOLO-FT 0, 0, 1, 1, 0 (mean 0.4 sd 0.5) | per-pair reduction 100.0%, 100.0%, 66.7%, n/a, n/a | reduction of means 60.0% | ranges OVERLAP
+  lane: RAW 1, 1, 3, 0, 0 (mean 1.0 sd 1.2) | ORACLE-A 0, 0, 0, 1, 0 (mean 0.2 sd 0.4) | per-pair reduction 100.0%, 100.0%, 100.0%, n/a, n/a | reduction of means 80.0% | ranges OVERLAP
+  wide: RAW 1, 1, 3, 0, 0 (mean 1.0 sd 1.2) | ORACLE-A 0, 0, 0, 1, 0 (mean 0.2 sd 0.4) | per-pair reduction 100.0%, 100.0%, 100.0%, n/a, n/a | reduction of means 80.0% | ranges OVERLAP
+
+MAP 4 (sim time 36.12..37.14 s across all 15 replays)
+  lane: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | YOLO-FT 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+  wide: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | YOLO-FT 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+  lane: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | ORACLE-A 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+  wide: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | ORACLE-A 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+
+MAP 5 (sim time 46.12..47.14 s across all 15 replays)
+  lane: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | YOLO-FT 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+  wide: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | YOLO-FT 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+  lane: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | ORACLE-A 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+  wide: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | ORACLE-A 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+
+MAP 6 (sim time 50.01..51.26 s across all 15 replays)
+  lane: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | YOLO-FT 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+  wide: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | YOLO-FT 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+  lane: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | ORACLE-A 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
+  wide: RAW 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | ORACLE-A 0, 0, 0, 0, 0 (mean 0.0 sd 0.0) | per-pair reduction n/a, n/a, n/a, n/a, n/a | reduction of means n/a | ranges OVERLAP
