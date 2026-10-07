@@ -3,7 +3,7 @@
 # use_sim_time) with no simulator running. /clock comes from the bag's sim-time stamps
 # (ros2 bag play --clock 100), verified 2026-09-29. After the bag ends, waits 12 s wall so SLAM Toolbox's
 # map timer (observed every ~10 s wall) publishes a map that includes the last scan.
-# Usage: drift_replay.sh <derived_bag_dir> <out_dir>
+# Usage: drift_replay.sh <derived_bag_dir> <out_dir> [<slam_params.yaml>]   (default: the committed file)
 set -m
 source /opt/ros/humble/setup.bash
 source /home/attiahimself/ros2_ws/install/setup.bash
@@ -15,7 +15,8 @@ ts() { date +%H:%M:%S.%N | cut -c1-12; }
 if ros2 topic info /clock 2>/dev/null | grep -q "Publisher count: [1-9]"; then
   echo "another /clock publisher is running, abort"; ros2 topic info /clock; exit 3
 fi
-PARAMS=$(ros2 pkg prefix robotverseny_bringup)/share/robotverseny_bringup/config/slam_params.yaml
+PARAMS=${3:-$(ros2 pkg prefix robotverseny_bringup)/share/robotverseny_bringup/config/slam_params.yaml}
+echo "$(ts) SLAM params: $PARAMS" 
 SLAMEXE=$(ros2 pkg prefix slam_toolbox)/lib/slam_toolbox/async_slam_toolbox_node
 python3 "$HERE/drift_replay_logger.py" "$D/replay.npz" > "$D/logger.log" 2>&1 & LOG=$!
 $SLAMEXE --ros-args -r __node:=slam_toolbox --params-file "$PARAMS" -p use_sim_time:=true > "$D/slam.log" 2>&1 & SLAM=$!
