@@ -14,6 +14,10 @@ coordinates); the AckermannSteering odometry interleaved on the same topic is sk
 SUV pose: /crossing_vehicle/odom is the SUV's AckermannSteering odometry in its own frame, which starts at
 the world spawn pose (9, 0.8, yaw pi), so world x = 9 - odom_x, world y = 0.8 - odom_y, yaw = pi + odom_yaw.
 It is NaN in no-SUV recordings.
+Stage 2 recordings (with <run_dir>/gt_pose.csv, scripts/stage2_gt_pose_logger.py): the SUV track is the
+TRUE world pose of crossing_vehicle from that file instead (the SUV is placed at a per-recording start pose,
+so the spawn-based odometry conversion does not apply); NaN once the SUV has been removed (no-SUV runs).
+The ego stays on /odom_combined, which matched the true pose to 0.005 mm on every Stage 2 recording.
 SUV-band count: the same rule as drift_scan_band_check.py (finite returns in world y [0.5, 1.1],
 x (-9.8, 9.8)), recomputed here from the bag so the check applies to exactly the data used downstream.
 Usage: drift_extract.py <run_dir>
@@ -80,6 +84,15 @@ while r.has_next():
         cam = {'fx': m.k[0], 'cx': m.k[2], 'fy': m.k[4], 'cy': m.k[5], 'width': m.width, 'height': m.height,
                'distortion_model': m.distortion_model, 'd': list(m.d)}
 
+GT = os.path.join(run, 'gt_pose.csv')
+if os.path.exists(GT):
+    suv = []
+    for line in open(GT).readlines()[1:]:
+        t, nm, x, y, z, qx, qy, qz, qw = line.strip().split(',')
+        if nm == 'crossing_vehicle':
+            qx, qy, qz, qw = map(float, (qx, qy, qz, qw))
+            suv.append((float(t), float(x), float(y), math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz))))
+    print(f'SUV track from {GT} (true pose): {len(suv)} poses')
 ego = np.array(ego)
 img_t = np.array(img_t)
 N = len(scans)

@@ -8,7 +8,9 @@ cross_modal_scan_filter.py publishes. Camera topics are left out of every condit
 them), so the replay load is identical across conditions.
   raw      : /scan unchanged
   yolo, oracle_a, oracle_b : boolean per-scan masks from <run_dir>/extract/masks.npz (drift_masks.py)
-Usage: drift_make_bags.py <run_dir> <cond> [<cond> ...]
+  any other cond : with --masks <npz>, the boolean mask stored under that cond's name in <npz> (e.g. the
+                   Stage 4 YOLO-FT condition, kept out of masks.npz so the drift experiment's file is untouched)
+Usage: drift_make_bags.py <run_dir> [--masks <npz>] <cond> [<cond> ...]
 """
 import os, sys
 import numpy as np
@@ -17,10 +19,13 @@ from rclpy.serialization import deserialize_message, serialize_message
 from sensor_msgs.msg import LaserScan
 
 run, conds = sys.argv[1], sys.argv[2:]
+mask_file = os.path.join(run, 'extract', 'masks.npz')
+if conds[:1] == ['--masks']:
+    mask_file, conds = conds[1], conds[2:]
 TOPICS = ['/scan', '/odom_combined', '/tf', '/tf_static']
 masks = None
 if any(c != 'raw' for c in conds):
-    masks = np.load(os.path.join(run, 'extract', 'masks.npz'))
+    masks = np.load(mask_file)
     mstamps = masks['stamps']
 
 for cond in conds:
