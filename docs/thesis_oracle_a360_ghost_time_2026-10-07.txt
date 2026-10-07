@@ -437,3 +437,196 @@ s2: ORACLE-A360 ghost cells (summed over all maps) 23; within 0.15 m of a SUV re
 s3: ORACLE-A360 ghost cells (summed over all maps) 22; within 0.15 m of a SUV return ORACLE-A360 left unmasked (in any earlier scan): 22 (100.0 %)
 s4: ORACLE-A360 ghost cells (summed over all maps) 23; within 0.15 m of a SUV return ORACLE-A360 left unmasked (in any earlier scan): 23 (100.0 %)
 s5: ORACLE-A360 ghost cells (summed over all maps) 24; within 0.15 m of a SUV return ORACLE-A360 left unmasked (in any earlier scan): 24 (100.0 %)
+
+
+####################################################################################################
+PART 3 - A SINGLE 360 DEG CAMERA IN GAZEBO HARMONIC (INVESTIGATION ONLY)
+####################################################################################################
+Installed: gz-sim 8.15.0, libgz-sensors8 8.2.2 (incl. libgz-sensors8-wide-angle-camera), libgz-rendering8 8.2.3
+(ogre2), sdformat14 14.9.0 (spec 1.11), ros-humble-ros-gzharmonic-bridge 0.244.12.
+
+-- From the installed files (VERIFIED by reading them) --------------------------------------------------
+- Sensor type "wideanglecamera" (gz::sensors::WideAngleCameraSensor; gz::rendering::WideAngleCamera). It renders
+  the scene into a cube map with 6 internal cameras and remaps it through a lens model (the SDF spec: "image
+  stitching from 6 different cameras for achieving a wide field of view").
+- <lens><type>: gnomonical, stereographic, equidistant, equisolid_angle, orthographic, custom (r = c1 f fun(theta/c2
+  + c3), fun = sin | tan | id). All are RADIAL mappings about the optical axis: the output is a fisheye image, not
+  a cylindrical or equirectangular panorama. No panoramic (cylindrical) projection is offered.
+- Limits in the spec: horizontal_fov 0.1 .. 6.283186 rad (360 deg); cutoff_angle up to pi (everything beyond it is
+  hidden); env_texture_size (cube-map face resolution) 4 .. 2048 px per 90 deg face, i.e. at most ~22.8 px/deg of
+  source detail; <intrinsics> cannot be used with the wide-angle camera.
+- Example world shipped: /usr/share/gz/gz-sim8/worlds/wide_angle_camera.sdf (custom lens, hfov 3.14).
+- The normal "camera" sensor is a perspective (gnomonic) pinhole: it cannot show 180 deg or more. NOT tested here.
+
+-- Live check (one run, throwaway world outside the repos) ----------------------------------------------
+World ~/thesis_data/gz360_check/wide360_check.sdf (source below): coloured 0.6 m boxes 3 m from a rig at known
+bearings (red 0, white 45, yellow 90, black 135, blue 180, magenta 225, green 270, cyan 315); two sensors:
+  wide_fwd: optical axis forward, equidistant, horizontal_fov 6.283, cutoff 3.1415, 3840 x 1920, env_texture 2048
+  wide_up : optical axis up, equidistant, horizontal_fov 6.283, cutoff 1.75 rad, 1920 x 1920, env_texture 2048
+Run: gz sim -s -r --headless-rendering (server only, ogre2), ros_gz_bridge parameter_bridge for both images and
+/camera_info, capture.py (source below) saved one frame per sensor. Then SIGINT to the bridge's and the server's
+process groups.
+VERIFIED  stopped cleanly: pgrep for gz sim / parameter_bridge / wide360 found no process afterwards; nothing ran
+          before the check either.
+VERIFIED  both sensors publish gz.msgs.Image and bridge to ROS 2 as ordinary sensor_msgs/msg/Image: rgb8, 3840 x 1920
+          (step 11520) and 1920 x 1920, frame_id "rig/l/wide_fwd" / "rig/l/wide_up".
+VERIFIED  /camera_info IS published, but it is useless for this camera: plumb_bob, K = [277, 0, 160; 0, 277, 120]
+          (the SDF intrinsics DEFAULTS), D = 0, for a 3840 x 1920 fisheye. A consumer must take the lens model from the
+          SDF, not from camera_info.
+VERIFIED  horizontal_fov 2 pi works (forward sensor). Measured on the saved image (box centroids, horizon band):
+          equidistant along the horizon, linear in bearing: 10.668 px/deg at 90 deg (yellow), 10.657 (green 270),
+          10.663 (cyan 315), 10.644 (black 135), 10.636 (magenta 225) -> 3840 px / 360 deg = 10.667 px/deg, the
+          forward camera's average density (640 px / 60 deg). BUT the point directly behind (180 deg) is
+          singular: the blue box is smeared around the whole image circle (radius 1843-1995 px, 43400 px of it in
+          the horizon band, spanning every column), and boxes at 135 / 225 deg are already stretched tall. Above /
+          below the horizon the rear hemisphere wraps around the circle edge.
+VERIFIED  up-facing sensor: every box lands on one ring at radius 479-480 px (= f pi/2 with f = 1920 / (2 pi) =
+          305.6 px/rad), image azimuth = 270 deg - bearing (mirrored, as seen from below). All bearings are treated
+          equally (no singular direction), at 2 pi 480 / 360 = 8.38 px/deg around the ring and 5.33 px/deg in
+          elevation. Unwarping the ring into a strip gives a cylindrical panorama; Gazebo does not do this.
+Sample images (presentation): ~/thesis_data/presentation_assets/images/gazebo_wideangle_wide_fwd_3840x1920.png and
+  gazebo_wideangle_wide_up_1920x1920.png.
+NOT VERIFIED: frame rate / GPU cost at these sizes (update_rate was 1 Hz); rendering of the real two-way-road world;
+  how YOLO behaves on fisheye or unwarped images (it was trained on 60 deg perspective frames).
+
+-- Resolution needed to match the forward camera's ~10.7 px/deg ------------------------------------------
+Forward camera: 640 px / 60 deg = 10.67 px/deg on average (fx = 554.4 px/rad = 9.68 px/deg at the centre).
+  Forward-facing 360 fisheye (equidistant, hfov 2 pi across the width): width 3840 px gives 10.67 px/deg along
+    the horizon (measured above); height 1920 already covers +-90 deg elevation at the centre column. Rear is
+    singular, so a forward fisheye is a poor 360 sensor despite the right horizon density.
+  Up-facing fisheye (the usable 360 layout): the horizon ring must be 3840 px around -> radius 611 px ->
+    f = 611 / (pi/2) = 389 px/rad (6.8 px/deg in elevation). With cutoff 1.75 rad the disc radius is 681 px, so
+    an image of ~1362 x 1362 (horizontal_fov 3.5 rad across 1362 px) gives 10.67 px/deg in azimuth. Matching
+    10.67 px/deg in ELEVATION too needs f = 611 px/rad: horizon radius 960 px (16.8 px/deg in azimuth), image
+    ~2140 x 2140 with the same cutoff.
+  Source detail is not the limit: env_texture_size 2048 gives ~22.8 px/deg per cube face.
+  Either way the output needs unwarping (and a box-to-bearing model) before the depth gate can use it; the node's
+  pinhole projection u = cx - fx y / x does not apply.
+
+-- PLAIN ANSWER, Part 3 ---------------------------------------------------------------------------------------
+Available: yes. A single "wideanglecamera" sensor can cover 360 deg (hfov up to 2 pi, cutoff up to pi) and bridges
+to ROS 2 as a normal Image. Limits: only radial fisheye projections (no cylindrical / equirectangular panorama);
+a forward-facing 360 deg fisheye has a singular rear direction; camera_info carries meaningless pinhole defaults;
+the frame rate cost is unmeasured. For a 360 deg mask the practical form is an up-facing fisheye of ~1400 x 1400
+(10.7 px/deg in azimuth) to ~2150 x 2150 (10.7 px/deg in elevation too), plus an unwarp step and a matching
+projection in the masking code.
+
+############ RAW: measurements on the saved images (measure.txt) ############
+FORWARD sensor (equidistant, hfov 2 pi, 3840x1920): box centroid column, offset from centre 1920, px per degree
+  red 0: column  1919.5, offset    0.5 px
+  yellow 90: column   959.9, offset  960.1 px -> 10.668 px/deg
+  green 270: column  2879.1, offset  959.1 px -> 10.657 px/deg
+  cyan 315: column  2399.8, offset  479.8 px -> 10.663 px/deg
+  black 135: column   483.1, offset 1436.9 px -> 10.644 px/deg
+  magenta 225: column  3355.9, offset 1435.9 px -> 10.636 px/deg
+  blue 180: 43400 px in the horizon band, at columns 0..3839 (the rear point maps onto the image circle edge)
+  blue 180 anywhere: 462476 px; radius from image centre (1920, 960): 1843..1995 px
+UP sensor (equidistant, hfov 2 pi, cutoff 1.75, 1920x1920): box centroid radius from centre (960, 960) and azimuth
+  red 0: centroid (960, 1439), radius 479 px, image azimuth 269.9 deg
+  yellow 90: centroid (480, 960), radius 480 px, image azimuth 179.9 deg
+  green 270: centroid (1439, 960), radius 479 px, image azimuth 0.1 deg
+  cyan 315: centroid (1298, 1298), radius 479 px, image azimuth 315.0 deg
+  black 135: centroid (621, 621), radius 480 px, image azimuth 135.0 deg
+  magenta 225: centroid (1298, 621), radius 479 px, image azimuth 45.1 deg
+  blue 180: centroid (960, 480), radius 480 px, image azimuth 90.1 deg
+
+############ RAW: capture output (capture.log) ############
+/wide_fwd: sensor_msgs/Image 3840 x 1920, encoding rgb8, step 11520, frame_id "rig/l/wide_fwd", stamp 21.000000000 -> /home/attiahimself/thesis_data/presentation_assets/images/gazebo_wideangle_wide_fwd_3840x1920.png
+/wide_up: sensor_msgs/Image 1920 x 1920, encoding rgb8, step 5760, frame_id "rig/l/wide_up", stamp 22.000000000 -> /home/attiahimself/thesis_data/presentation_assets/images/gazebo_wideangle_wide_up_1920x1920.png
+topics seen by ROS: ['/wide_fwd', '/wide_up']
+missing: []
+
+############ RAW: camera_info received via the bridge ############
+camera_info: 3840x1920 frame 'rig/l/wide_fwd' model 'plumb_bob' K [277.0, 0.0, 160.0, 0.0, 277.0, 120.0, 0.0, 0.0, 1.0] D [0.0, 0.0, 0.0, 0.0, 0.0]
+gz topic -i -t /camera_info: 2 publishers of gz.msgs.CameraInfo (one per sensor, same topic)
+
+############ RAW: process check after stopping ############
+bridge pid 22950 (pgid 22949), gz server pid 22833 (pgid 22832): SIGINT to both groups; pgrep afterwards: no gz / bridge processes left
+
+############ SOURCE: ~/thesis_data/gz360_check/wide360_check.sdf ############
+<?xml version="1.0"?>
+<!-- Throwaway world (outside the repos) to check Gazebo Harmonic's wide-angle camera for a 360 deg view.
+     Coloured boxes 3 m from the camera at known bearings: red 0 (front), yellow 90 (left), blue 180 (behind),
+     green 270 (right), white 45, black 135, magenta 225, cyan 315. Two sensors on one static model:
+       wide_fwd : optical axis forward, equidistant, horizontal_fov 2 pi, cutoff pi, 3840 x 1920
+       wide_up  : optical axis up (pitch -pi/2), equidistant, horizontal_fov 2 pi, cutoff 1.75 rad (~100 deg), 1920 x 1920 -->
+<sdf version="1.9">
+  <world name="wide360">
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors"><render_engine>ogre2</render_engine></plugin>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <light type="directional" name="sun"><cast_shadows>false</cast_shadows><pose>0 0 10 0 0 0</pose>
+      <diffuse>1 1 1 1</diffuse><direction>-0.3 0.2 -0.9</direction></light>
+    <model name="ground"><static>true</static><link name="l"><visual name="v"><geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry>
+      <material><ambient>0.5 0.5 0.5 1</ambient><diffuse>0.5 0.5 0.5 1</diffuse></material></visual></link></model>
+    <model name="b000"><static>true</static><pose>3 0 0.3 0 0 0</pose><link name="l"><visual name="v"><geometry><box><size>0.6 0.6 0.6</size></box></geometry><material><ambient>1 0 0 1</ambient><diffuse>1 0 0 1</diffuse></material></visual></link></model>
+    <model name="b045"><static>true</static><pose>2.121 2.121 0.3 0 0 0</pose><link name="l"><visual name="v"><geometry><box><size>0.6 0.6 0.6</size></box></geometry><material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse></material></visual></link></model>
+    <model name="b090"><static>true</static><pose>0 3 0.3 0 0 0</pose><link name="l"><visual name="v"><geometry><box><size>0.6 0.6 0.6</size></box></geometry><material><ambient>1 1 0 1</ambient><diffuse>1 1 0 1</diffuse></material></visual></link></model>
+    <model name="b135"><static>true</static><pose>-2.121 2.121 0.3 0 0 0</pose><link name="l"><visual name="v"><geometry><box><size>0.6 0.6 0.6</size></box></geometry><material><ambient>0 0 0 1</ambient><diffuse>0 0 0 1</diffuse></material></visual></link></model>
+    <model name="b180"><static>true</static><pose>-3 0 0.3 0 0 0</pose><link name="l"><visual name="v"><geometry><box><size>0.6 0.6 0.6</size></box></geometry><material><ambient>0 0 1 1</ambient><diffuse>0 0 1 1</diffuse></material></visual></link></model>
+    <model name="b225"><static>true</static><pose>-2.121 -2.121 0.3 0 0 0</pose><link name="l"><visual name="v"><geometry><box><size>0.6 0.6 0.6</size></box></geometry><material><ambient>1 0 1 1</ambient><diffuse>1 0 1 1</diffuse></material></visual></link></model>
+    <model name="b270"><static>true</static><pose>0 -3 0.3 0 0 0</pose><link name="l"><visual name="v"><geometry><box><size>0.6 0.6 0.6</size></box></geometry><material><ambient>0 1 0 1</ambient><diffuse>0 1 0 1</diffuse></material></visual></link></model>
+    <model name="b315"><static>true</static><pose>2.121 -2.121 0.3 0 0 0</pose><link name="l"><visual name="v"><geometry><box><size>0.6 0.6 0.6</size></box></geometry><material><ambient>0 1 1 1</ambient><diffuse>0 1 1 1</diffuse></material></visual></link></model>
+    <model name="rig"><static>true</static><pose>0 0 0.3 0 0 0</pose>
+      <link name="l">
+        <sensor name="wide_fwd" type="wideanglecamera">
+          <camera><horizontal_fov>6.283</horizontal_fov><image><width>3840</width><height>1920</height></image>
+            <clip><near>0.05</near><far>50</far></clip>
+            <lens><type>equidistant</type><scale_to_hfov>true</scale_to_hfov><cutoff_angle>3.1415</cutoff_angle><env_texture_size>2048</env_texture_size></lens>
+          </camera>
+          <always_on>1</always_on><update_rate>1</update_rate><topic>wide_fwd</topic>
+        </sensor>
+        <sensor name="wide_up" type="wideanglecamera">
+          <pose>0 0 0 0 -1.5707963 0</pose>
+          <camera><horizontal_fov>6.283</horizontal_fov><image><width>1920</width><height>1920</height></image>
+            <clip><near>0.05</near><far>50</far></clip>
+            <lens><type>equidistant</type><scale_to_hfov>true</scale_to_hfov><cutoff_angle>1.75</cutoff_angle><env_texture_size>2048</env_texture_size></lens>
+          </camera>
+          <always_on>1</always_on><update_rate>1</update_rate><topic>wide_up</topic>
+        </sensor>
+      </link>
+    </model>
+  </world>
+</sdf>
+
+############ SOURCE: ~/thesis_data/gz360_check/capture.py ############
+#!/usr/bin/env python3
+"""Saves the first sensor_msgs/Image from each bridged wide-angle topic as PNG and prints its metadata; also
+reports whether a camera_info topic exists. Exits after both images or 60 s.
+Usage: capture.py <out_dir>"""
+import os, sys, time
+import numpy as np, cv2, rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import Image
+
+out = sys.argv[1]
+TOPICS = ('/wide_fwd', '/wide_up')
+
+
+class C(Node):
+    def __init__(self):
+        super().__init__('wide360_capture')
+        self.got = {}
+        for t in TOPICS:
+            self.create_subscription(Image, t, lambda m, t=t: self.on(m, t), 1)
+
+    def on(self, m, t):
+        if t in self.got:
+            return
+        a = np.frombuffer(m.data, np.uint8).reshape(m.height, m.width, -1)
+        bgr = a[:, :, ::-1] if m.encoding == 'rgb8' else a
+        p = os.path.join(out, f'gazebo_wideangle{t.replace("/", "_")}_{m.width}x{m.height}.png')
+        cv2.imwrite(p, bgr)
+        self.got[t] = p
+        print(f'{t}: sensor_msgs/Image {m.width} x {m.height}, encoding {m.encoding}, step {m.step}, frame_id '
+              f'"{m.header.frame_id}", stamp {m.header.stamp.sec}.{m.header.stamp.nanosec:09d} -> {p}', flush=True)
+
+
+rclpy.init()
+n = C()
+t0 = time.time()
+while rclpy.ok() and len(n.got) < len(TOPICS) and time.time() - t0 < 60:
+    rclpy.spin_once(n, timeout_sec=0.2)
+print('topics seen by ROS:', sorted(t for t, _ in n.get_topic_names_and_types() if 'wide' in t), flush=True)
+print('missing:', [t for t in TOPICS if t not in n.got], flush=True)
+n.destroy_node(); rclpy.try_shutdown()
