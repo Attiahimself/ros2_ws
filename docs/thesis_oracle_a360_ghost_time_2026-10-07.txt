@@ -146,3 +146,294 @@ WRONG returns (ORACLE-A360 colocated, tol 0.6): {'parked_box_3': 8, 'north wall'
 MISSED SUV returns by nearest SUV face and whether they lie inside the visual-mesh footprint: {('front +x', 'outside mesh (margin)'): 109, ('left +y (ego side)', 'outside mesh (margin)'): 368, ('right -y', 'outside mesh (margin)'): 145, ('rear -x', 'outside mesh (margin)'): 50, ('right -y', 'inside mesh box'): 3}
 missed returns by phase: {'SUV ahead of ego': 364, 'SUV behind/beside ego': 311}
 missed returns SUV-frame x: min -0.309 max 0.247; y: min -0.185 max 0.205; beyond mesh in x by >0.05 m: 333, in y by >0.05 m: 84
+
+
+####################################################################################################
+PART 2 - GHOST TRAIL OVER TIME AND DRIFT (REPLAY ONLY, map_update_interval 1 s)
+####################################################################################################
+Setup
+  SLAM params: the committed slam_params.yaml plus "map_update_interval: 1.0" (the committed file does not set it,
+  so SLAM Toolbox's default applied before; copy at ~/thesis_data/oracle360/slam_params_mu1.yaml, diff below).
+  Replays of s1-s5 x RAW, YOLO-FT, ORACLE-A, ORACLE-A360, ORACLE-B and n1-n5 RAW (NO-SUV), every /map logged
+  (DRIFT_LOGGER_ALL_MAPS=1), into replay_<cond>_mu1; runner scripts/mu1_replays.sh, analysis scripts/mu1_analyze.py.
+  Masks at tolerance 0.6 m: YOLO-FT (main_seedA, conf 0.462) and ORACLE-A use the existing derived bags, because
+  their s1-s5 masks at 0.6 m are bit-identical to those at 0.8 m (verified in the gate sweep,
+  docs/thesis_threshold_and_gate_2026-10-07.txt). ORACLE-A360 = Part 1's colocated masks (new bag derived/oracle_a360,
+  1060-1067 returns set to inf per run, = the mask counts). ORACLE-B = the drift experiment's bag.
+  Ghost cells: occupied (>= 65), SUV lane y 0.5-1.1, -9.8 < x < 9.8, in EVERY map. t_clear = the first map after
+  which the lane stays at 0 to the end; ghost-seconds = sum over maps of count x interval to the next map
+  (intervals are 1.00 s median, so the "x 1 s" sum is the same to within 0.5).
+VERIFIED  integrity: 30 of 30 replays with a saved log, scans received = bag, 0 SLAM warning / error lines, 0
+          message-take errors, no leftover processes; 61-64 maps per run, median interval 1.00 s.
+VERIFIED  drift at map_update_interval 1 s is IDENTICAL to the earlier replays (map timer default) for RAW and
+          ORACLE-A, and also for YOLO-FT, ORACLE-B and NO-SUV, in every run (final and max drift equal). The map
+          timer does not touch the scan matcher. So the 1 s and earlier results can be compared directly.
+
+-- Results (n = 5 each; values s1..s5, NO-SUV n1..n5) ---------------------------------------------------
+peak ghost cells          RAW 57 51 52 55 49 (52.8 +- 3.2) | YOLO-FT 8 10 12 12 13 (11.0 +- 2.0) | ORACLE-A 9 10 11 12 11
+                          (10.6 +- 1.1) | ORACLE-A360 8 10 9 10 10 (9.4 +- 0.9) | ORACLE-B 0 (all) | NO-SUV 0 (all)
+first ghost -> lane clear RAW 15.0 14.0 15.0 15.0 16.0 s (15.0 +- 0.7) | YOLO-FT 10.0 11.0 10.0 12.0 11.0 (10.8 +- 0.8) |
+                          ORACLE-A 10.0 11.0 10.0 12.0 10.0 (10.6 +- 0.9) | ORACLE-A360 5.0 5.0 5.0 4.0 4.0 (4.6 +- 0.5) |
+                          ORACLE-B 0 | NO-SUV 0
+ghost-seconds             RAW 280 250 269 291 267 (271.4 +- 15.2) | YOLO-FT 50 43 55 64 56 (53.6 +- 7.8) | ORACLE-A 55 43
+                          62 64 61 (57.1 +- 8.5) | ORACLE-A360 22 23 22 23 24 (22.8 +- 0.8) | ORACLE-B 0 | NO-SUV 0
+final drift (m)           RAW .150 .075 .070 .065 .070 (0.086) | YOLO-FT .065 .040 .080 .095 .090 (0.074) | ORACLE-A .065
+                          .040 .080 .095 .120 (0.080) | ORACLE-A360 .000 .020 .015 .015 .010 (0.012 +- 0.008) |
+                          ORACLE-B .040 .045 .040 .080 .030 (0.047) | NO-SUV .010 .075 .025 .055 .045 (0.042)
+max drift (m)             RAW 0.089 | YOLO-FT 0.087 | ORACLE-A 0.093 | ORACLE-A360 .105 .120 .095 .080 .080 (0.096) |
+                          ORACLE-B 0.128 | NO-SUV 0.100 (means; per run in RAW below)
+Per pair vs RAW (reduction per pair; reduction of means; ranges):
+  peak      YOLO-FT 86.0 80.4 76.9 78.2 73.5 % (79.2 %) NO overlap | ORACLE-A 84.2 80.4 78.8 78.2 77.6 % (79.9 %) NO
+            overlap | ORACLE-A360 86.0 80.4 82.7 81.8 79.6 % (82.2 %) NO overlap | ORACLE-B 100 %
+  duration  YOLO-FT 33.4 21.4 33.3 20.0 31.3 % (28.0 %) NO overlap | ORACLE-A 33.3 21.4 33.3 20.0 37.5 % (29.3 %) |
+            ORACLE-A360 66.6 64.3 66.6 73.4 75.0 % (69.3 %) NO overlap | ORACLE-B 100 %
+  ghost-s   YOLO-FT 82.2 82.8 79.5 78.0 79.0 % (80.2 %) NO overlap | ORACLE-A 80.4 82.8 76.9 78.0 77.1 % (79.0 %) |
+            ORACLE-A360 92.1 90.8 91.8 92.1 91.0 % (91.6 %) NO overlap | ORACLE-B 100 %
+  final drift  YOLO-FT p=0.60, ORACLE-A p=0.82, ORACLE-B p=0.13 (ranges overlap); ORACLE-A360 lower in every run
+            (100, 73, 79, 77, 86 %), ranges do NOT overlap, paired t p=0.018
+  max drift    no condition separates from RAW except ORACLE-B (higher, p=0.043, ranges overlap)
+Shape over time (every 1 s, RAW): the trail starts at ~11.5-12.5 s (SUV ahead of the ego, in camera view), grows to
+  49-57 cells at ~16.5-17 s, then shrinks as the ego drives past and re-scans the lane; a second, smaller hump at
+  ~21-23 s (7-13 cells), cleared by ~25.5-27.5 s. YOLO-FT and ORACLE-A remove most of the first hump but keep both
+  humps at 8-13 cells; ORACLE-A360 keeps only the first (8-10 cells at ~17 s) and is clear by ~20.5-21.5 s.
+
+-- What causes the gap between ORACLE-A360 and ORACLE-B ------------------------------------------------------
+VERIFIED  every ORACLE-A360 ghost cell (22-24 cell-maps per run) lies within 0.15 m of an SUV return that ORACLE-A360
+          left unmasked in an earlier scan: the residual trail is made by the 11 % of SUV returns it misses, which
+          Part 1 located almost entirely at the box edges (returns 1-9 cm outside the projected visual mesh, in the
+          truth margin). The check is a necessary condition, not a proof of each cell's origin (0.15 m tolerance).
+Its peak (9.4) is close to ORACLE-A's (10.6): during the approach the SUV is in the forward camera, where both
+  have the same box, and the edge returns write the same cells. Its advantage is in the second phase: the side
+  and rear cameras mask the SUV as it passes and recedes, so the second hump disappears and the lane clears ~6 s
+  earlier.
+
+-- PLAIN ANSWERS, Part 2 --------------------------------------------------------------------------------------
+How close does ORACLE-A360 get to ORACLE-B?
+  Masking: 88.7 % of the SUV's returns vs 100 % (Part 1); forward ORACLE-A 17 %.
+  Ghost trail: much closer than ORACLE-A, not equal. Ghost-seconds 271 (RAW) -> 57 (ORACLE-A) -> 23 (ORACLE-A360)
+    -> 0 (ORACLE-B); lane clear after 15.0 s -> 10.6 s -> 4.6 s -> never dirty. The remaining gap is the box-edge
+    returns (above).
+  Drift: ORACLE-A360's final drift (0.012 m) is the LOWEST of all conditions, below ORACLE-B (0.047) and NO-SUV
+    (0.042), and separates from RAW (p=0.018, no overlap); its max drift (0.096) does not separate from RAW
+    (p=0.65). I do NOT read this as "A360 fixes drift": final drift in this setup moves by up to +-0.03-0.08 m on
+    changes of a few beams (drift report, finding B; Stage 4: 2 beams moved s5 by 0.030 m), ORACLE-B (all SUV
+    returns removed) is not lower than NO-SUV, and max drift is unchanged. What can be said: removing most of the
+    SUV's returns all around the ego (A360, B) tends to lower final drift towards or below NO-SUV, while
+    forward-only masking (YOLO-FT, ORACLE-A) does not. NOT VERIFIED as a causal effect at n = 5.
+Does the camera's field of view matter more than detector quality?  Yes, here: YOLO-FT ~= ORACLE-A on every metric
+  (ghost-seconds 54 vs 57, duration 10.8 vs 10.6 s, drift equal in 4/5), while widening the same perfect box to 360
+  deg halves the ghost-seconds again and the trail duration.
+
+############ RAW: params diff (committed vs map_update_interval 1 s) ############
+27a28
+>     map_update_interval: 1.0
+
+############ RAW: ORACLE-A360 bags (make_bags_a360.log) ############
+/home/attiahimself/thesis_data/drift/s1 oracle_a360: wrote /home/attiahimself/thesis_data/drift/s1/derived/oracle_a360: /scan 500, /odom_combined 2550, /tf 53516, /tf_static 52; returns set to inf: 1062
+/home/attiahimself/thesis_data/drift/s2 oracle_a360: wrote /home/attiahimself/thesis_data/drift/s2/derived/oracle_a360: /scan 502, /odom_combined 2560, /tf 53712, /tf_static 52; returns set to inf: 1062
+/home/attiahimself/thesis_data/drift/s3 oracle_a360: wrote /home/attiahimself/thesis_data/drift/s3/derived/oracle_a360: /scan 512, /odom_combined 2614, /tf 54848, /tf_static 53; returns set to inf: 1061
+/home/attiahimself/thesis_data/drift/s4 oracle_a360: wrote /home/attiahimself/thesis_data/drift/s4/derived/oracle_a360: /scan 504, /odom_combined 2572, /tf 53975, /tf_static 52; returns set to inf: 1067
+/home/attiahimself/thesis_data/drift/s5 oracle_a360: wrote /home/attiahimself/thesis_data/drift/s5/derived/oracle_a360: /scan 503, /odom_combined 2566, /tf 53852, /tf_static 52; returns set to inf: 1060
+
+############ RAW: replay runner (mu1_replays.log) ############
+21:46:15 s1 raw
+    slam tf 1241, gt 2500, scans 500, maps 62 (last 405x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 500 / bag 500 0 take errors
+21:47:22 s1 yolo_ft
+    slam tf 1241, gt 2500, scans 500, maps 62 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 500 / bag 500 0 take errors
+21:48:29 s1 oracle_a
+    slam tf 1241, gt 2500, scans 500, maps 62 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 500 / bag 500 0 take errors
+21:49:36 s1 oracle_a360
+    slam tf 1241, gt 2500, scans 500, maps 62 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 500 / bag 500 0 take errors
+21:50:43 s1 oracle_b
+    slam tf 1241, gt 2500, scans 500, maps 62 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 500 / bag 500 0 take errors
+21:51:50 s2 raw
+    slam tf 1245, gt 2510, scans 502, maps 62 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 502 / bag 502 0 take errors
+21:52:56 s2 yolo_ft
+    slam tf 1244, gt 2510, scans 502, maps 62 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 502 / bag 502 0 take errors
+21:54:03 s2 oracle_a
+    slam tf 1244, gt 2510, scans 502, maps 62 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 502 / bag 502 0 take errors
+21:55:11 s2 oracle_a360
+    slam tf 1245, gt 2510, scans 502, maps 62 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 502 / bag 502 0 take errors
+21:56:18 s2 oracle_b
+    slam tf 1245, gt 2510, scans 502, maps 63 (last 401x67 @ 0.05000000074505806); /pose 169; graph msgs 63 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 502 / bag 502 0 take errors
+21:57:25 s3 raw
+    slam tf 1266, gt 2563, scans 512, maps 64 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 64 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 512 / bag 512 0 take errors
+21:58:33 s3 yolo_ft
+    slam tf 1265, gt 2563, scans 512, maps 63 (last 404x67 @ 0.05000000074505806); /pose 169; graph msgs 63 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 512 / bag 512 0 take errors
+21:59:41 s3 oracle_a
+    slam tf 1266, gt 2563, scans 512, maps 63 (last 404x67 @ 0.05000000074505806); /pose 169; graph msgs 63 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 512 / bag 512 0 take errors
+22:00:49 s3 oracle_a360
+    slam tf 1265, gt 2563, scans 512, maps 63 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 63 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 512 / bag 512 0 take errors
+22:01:57 s3 oracle_b
+    slam tf 1266, gt 2563, scans 512, maps 63 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 63 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 512 / bag 512 0 take errors
+22:03:06 s4 raw
+    slam tf 1249, gt 2522, scans 504, maps 63 (last 403x67 @ 0.05000000074505806); /pose 168; graph msgs 63 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 504 / bag 504 0 take errors
+22:04:13 s4 yolo_ft
+    slam tf 1249, gt 2522, scans 504, maps 63 (last 404x67 @ 0.05000000074505806); /pose 168; graph msgs 63 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 504 / bag 504 0 take errors
+22:05:20 s4 oracle_a
+    slam tf 1249, gt 2522, scans 504, maps 63 (last 404x67 @ 0.05000000074505806); /pose 168; graph msgs 63 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 504 / bag 504 0 take errors
+22:06:28 s4 oracle_a360
+    slam tf 1249, gt 2522, scans 504, maps 63 (last 402x67 @ 0.05000000074505806); /pose 168; graph msgs 63 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 504 / bag 504 0 take errors
+22:07:35 s4 oracle_b
+    slam tf 1249, gt 2522, scans 504, maps 63 (last 401x67 @ 0.05000000074505806); /pose 168; graph msgs 63 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 504 / bag 504 0 take errors
+22:08:42 s5 raw
+    slam tf 1247, gt 2516, scans 503, maps 62 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503 0 take errors
+22:09:49 s5 yolo_ft
+    slam tf 1247, gt 2516, scans 503, maps 62 (last 404x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503 0 take errors
+22:10:56 s5 oracle_a
+    slam tf 1247, gt 2516, scans 503, maps 63 (last 404x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503 0 take errors
+22:12:04 s5 oracle_a360
+    slam tf 1247, gt 2516, scans 503, maps 63 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503 0 take errors
+22:13:11 s5 oracle_b
+    slam tf 1248, gt 2516, scans 503, maps 63 (last 401x67 @ 0.05000000074505806); /pose 169; graph msgs 63 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503 0 take errors
+22:14:18 n1 raw
+    slam tf 1237, gt 2489, scans 497, maps 62 (last 402x67 @ 0.05000000074505806); /pose 167; graph msgs 62 (last: 170 markers, 167 spheres) | warnings 0 | scans rx 497 / bag 497 0 take errors
+22:15:25 n2 raw
+    slam tf 1238, gt 2492, scans 498, maps 62 (last 401x67 @ 0.05000000074505806); /pose 170; graph msgs 62 (last: 173 markers, 170 spheres) | warnings 0 | scans rx 498 / bag 498 0 take errors
+22:16:32 n3 raw
+    slam tf 1237, gt 2492, scans 498, maps 62 (last 401x67 @ 0.05000000074505806); /pose 168; graph msgs 62 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 498 / bag 498 0 take errors
+22:17:39 n4 raw
+    slam tf 1238, gt 2493, scans 498, maps 61 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 61 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 498 / bag 498 0 take errors
+22:18:46 n5 raw
+    slam tf 1234, gt 2483, scans 496, maps 62 (last 401x67 @ 0.05000000074505806); /pose 168; graph msgs 62 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 496 / bag 496 0 take errors
+22:19:52 all replays done
+
+############ RAW: integrity (mu1_integrity.txt) ############
+replays passing (0 warnings, rx == bag, 0 take errors, log saved): 30 of 30; failures: []
+
+############ RAW: analysis (mu1_analysis.txt, scripts/mu1_analyze.py) ############
+ s1         raw | maps  62 (median interval 1.00 s) | peak  57 | first  11.45 s clear  26.46 s duration 15.01 s | ghost-s   280.4 (x1 s    280) | final 0.1500 max 0.1500 | drift vs earlier replay: SAME (earlier 0.1500 / 0.1500)
+      11.4:3 12.4:9 13.4:18 14.4:27 15.4:42 16.5:57 17.5:48 18.5:29 19.5:16 20.5:9 21.5:9 22.5:5 23.5:3 24.5:3 25.5:2
+ s1     yolo_ft | maps  62 (median interval 1.00 s) | peak   8 | first  15.78 s clear  25.78 s duration 10.00 s | ghost-s    50.0 (x1 s     50) | final 0.0650 max 0.0750 | drift vs earlier replay: SAME (earlier 0.0650 / 0.0750)
+      15.8:1 16.8:7 17.8:8 18.8:6 19.8:4 20.8:6 21.8:8 22.8:6 23.8:2 24.8:2
+ s1    oracle_a | maps  62 (median interval 1.00 s) | peak   9 | first  16.45 s clear  26.46 s duration 10.01 s | ghost-s    55.1 (x1 s     55) | final 0.0650 max 0.0750 | drift vs earlier replay: SAME (earlier 0.0650 / 0.0750)
+      16.4:7 17.5:8 18.5:6 19.5:5 20.5:5 21.5:9 22.5:7 23.5:4 24.5:2 25.5:2
+ s1 oracle_a360 | maps  62 (median interval 1.00 s) | peak   8 | first  16.43 s clear  21.44 s duration  5.01 s | ghost-s    22.0 (x1 s     22) | final 0.0000 max 0.1050 | no earlier replay
+      16.4:7 17.4:8 18.4:4 19.4:2 20.4:1
+ s1    oracle_b | maps  62 (median interval 1.00 s) | peak   0 | first    nan s clear    nan s duration  0.00 s | ghost-s     0.0 (x1 s      0) | final 0.0400 max 0.1450 | drift vs earlier replay: SAME (earlier 0.0400 / 0.1450)
+      
+ s2         raw | maps  62 (median interval 1.00 s) | peak  51 | first  11.79 s clear  25.79 s duration 14.00 s | ghost-s   250.0 (x1 s    250) | final 0.0750 max 0.0800 | drift vs earlier replay: SAME (earlier 0.0750 / 0.0800)
+      11.8:1 12.8:7 13.8:15 14.8:26 15.8:40 16.8:51 17.8:44 18.8:24 19.8:13 20.8:7 21.8:10 22.8:8 23.8:3 24.8:1
+ s2     yolo_ft | maps  62 (median interval 1.00 s) | peak  10 | first  16.45 s clear  27.46 s duration 11.01 s | ghost-s    43.0 (x1 s     43) | final 0.0400 max 0.0900 | drift vs earlier replay: SAME (earlier 0.0400 / 0.0900)
+      16.4:4 17.5:10 18.5:4 19.5:3 21.5:8 22.5:7 23.5:3 24.5:2 25.5:1 26.5:1
+ s2    oracle_a | maps  62 (median interval 1.00 s) | peak  10 | first  16.45 s clear  27.46 s duration 11.01 s | ghost-s    43.0 (x1 s     43) | final 0.0400 max 0.0900 | drift vs earlier replay: SAME (earlier 0.0400 / 0.0900)
+      16.4:4 17.5:10 18.5:4 19.5:3 21.5:8 22.5:7 23.5:3 24.5:2 25.5:1 26.5:1
+ s2 oracle_a360 | maps  62 (median interval 1.00 s) | peak  10 | first  16.42 s clear  21.42 s duration  5.00 s | ghost-s    23.0 (x1 s     23) | final 0.0200 max 0.1200 | no earlier replay
+      16.4:4 17.4:10 18.4:6 19.4:2 20.4:1
+ s2    oracle_b | maps  63 (median interval 1.00 s) | peak   0 | first    nan s clear    nan s duration  0.00 s | ghost-s     0.0 (x1 s      0) | final 0.0450 max 0.1200 | drift vs earlier replay: SAME (earlier 0.0450 / 0.1200)
+      
+ s3         raw | maps  64 (median interval 1.00 s) | peak  52 | first  12.12 s clear  27.13 s duration 15.01 s | ghost-s   269.0 (x1 s    269) | final 0.0700 max 0.0700 | drift vs earlier replay: SAME (earlier 0.0700 / 0.0700)
+      12.1:1 13.1:8 14.1:16 15.1:28 16.1:42 17.1:52 18.1:45 19.1:30 20.1:13 21.1:7 22.1:10 23.1:6 24.1:5 25.1:4 26.1:2
+ s3     yolo_ft | maps  63 (median interval 1.00 s) | peak  12 | first  16.45 s clear  26.46 s duration 10.01 s | ghost-s    55.0 (x1 s     55) | final 0.0800 max 0.0850 | drift vs earlier replay: SAME (earlier 0.0800 / 0.0850)
+      16.4:3 17.4:8 18.4:7 19.4:3 20.5:2 21.5:7 22.5:12 23.5:9 24.5:3 25.5:1
+ s3    oracle_a | maps  63 (median interval 1.00 s) | peak  11 | first  16.79 s clear  26.80 s duration 10.01 s | ghost-s    62.1 (x1 s     62) | final 0.0800 max 0.0850 | drift vs earlier replay: SAME (earlier 0.0800 / 0.0850)
+      16.8:6 17.8:10 18.8:7 19.8:4 20.8:3 21.8:8 22.8:11 23.8:9 24.8:3 25.8:1
+ s3 oracle_a360 | maps  63 (median interval 1.00 s) | peak   9 | first  16.45 s clear  21.46 s duration  5.01 s | ghost-s    22.1 (x1 s     22) | final 0.0150 max 0.0950 | no earlier replay
+      16.4:4 17.4:9 18.5:7 19.5:1 20.5:1
+ s3    oracle_b | maps  63 (median interval 1.00 s) | peak   0 | first    nan s clear    nan s duration  0.00 s | ghost-s     0.0 (x1 s      0) | final 0.0400 max 0.1250 | drift vs earlier replay: SAME (earlier 0.0400 / 0.1250)
+      
+ s4         raw | maps  63 (median interval 1.00 s) | peak  55 | first  12.45 s clear  27.46 s duration 15.01 s | ghost-s   290.5 (x1 s    290) | final 0.0650 max 0.0750 | drift vs earlier replay: SAME (earlier 0.0650 / 0.0750)
+      12.4:7 13.4:14 14.4:25 15.4:39 16.4:55 17.4:53 18.5:37 19.5:15 20.5:7 21.5:11 22.5:13 23.5:7 24.5:4 25.5:2 26.5:1
+ s4     yolo_ft | maps  63 (median interval 1.00 s) | peak  12 | first  16.45 s clear  28.46 s duration 12.01 s | ghost-s    64.0 (x1 s     64) | final 0.0950 max 0.0950 | drift vs earlier replay: SAME (earlier 0.0950 / 0.0950)
+      16.4:4 17.5:10 18.5:9 19.5:3 20.5:2 21.5:8 22.5:12 23.5:6 24.5:5 25.5:3 26.5:1 27.5:1
+ s4    oracle_a | maps  63 (median interval 1.00 s) | peak  12 | first  16.45 s clear  28.46 s duration 12.01 s | ghost-s    64.0 (x1 s     64) | final 0.0950 max 0.0950 | drift vs earlier replay: SAME (earlier 0.0950 / 0.0950)
+      16.4:4 17.4:10 18.4:9 19.4:3 20.4:2 21.5:8 22.5:12 23.5:6 24.5:5 25.5:3 26.5:1 27.5:1
+ s4 oracle_a360 | maps  63 (median interval 1.00 s) | peak  10 | first  16.45 s clear  20.45 s duration  4.00 s | ghost-s    23.0 (x1 s     23) | final 0.0150 max 0.0800 | no earlier replay
+      16.4:4 17.4:10 18.4:8 19.4:1
+ s4    oracle_b | maps  63 (median interval 1.00 s) | peak   0 | first    nan s clear    nan s duration  0.00 s | ghost-s     0.0 (x1 s      0) | final 0.0800 max 0.1500 | drift vs earlier replay: SAME (earlier 0.0800 / 0.1500)
+      
+ s5         raw | maps  62 (median interval 1.00 s) | peak  49 | first  11.75 s clear  27.76 s duration 16.01 s | ghost-s   267.1 (x1 s    267) | final 0.0700 max 0.0700 | drift vs earlier replay: SAME (earlier 0.0700 / 0.0700)
+      11.7:1 12.7:9 13.7:18 14.7:28 15.7:42 16.7:49 17.7:43 18.7:26 19.7:11 20.8:6 21.8:10 22.8:8 23.8:5 24.8:5 25.8:4 26.8:2
+ s5     yolo_ft | maps  62 (median interval 1.00 s) | peak  13 | first  15.79 s clear  26.79 s duration 11.00 s | ghost-s    56.0 (x1 s     56) | final 0.0900 max 0.0900 | drift vs earlier replay: SAME (earlier 0.0900 / 0.0900)
+      15.8:2 16.8:8 17.8:10 18.8:3 19.8:1 20.8:5 21.8:13 22.8:6 23.8:4 24.8:3 25.8:1
+ s5    oracle_a | maps  63 (median interval 1.00 s) | peak  11 | first  16.45 s clear  26.46 s duration 10.01 s | ghost-s    61.0 (x1 s     61) | final 0.1200 max 0.1200 | drift vs earlier replay: SAME (earlier 0.1200 / 0.1200)
+      16.4:6 17.4:10 18.4:10 19.4:4 20.5:1 21.5:8 22.5:11 23.5:7 24.5:3 25.5:1
+ s5 oracle_a360 | maps  63 (median interval 1.00 s) | peak  10 | first  16.45 s clear  20.46 s duration  4.01 s | ghost-s    24.0 (x1 s     24) | final 0.0100 max 0.0800 | no earlier replay
+      16.4:6 17.4:10 18.4:7 19.4:1
+ s5    oracle_b | maps  63 (median interval 1.00 s) | peak   0 | first    nan s clear    nan s duration  0.00 s | ghost-s     0.0 (x1 s      0) | final 0.0300 max 0.1000 | drift vs earlier replay: SAME (earlier 0.0300 / 0.1000)
+      
+ n1         raw | maps  62 (median interval 1.00 s) | peak   0 | first    nan s clear    nan s duration  0.00 s | ghost-s     0.0 (x1 s      0) | final 0.0100 max 0.0800 | drift vs earlier replay: SAME (earlier 0.0100 / 0.0800)
+      
+ n2         raw | maps  62 (median interval 1.00 s) | peak   0 | first    nan s clear    nan s duration  0.00 s | ghost-s     0.0 (x1 s      0) | final 0.0750 max 0.1400 | drift vs earlier replay: SAME (earlier 0.0750 / 0.1400)
+      
+ n3         raw | maps  62 (median interval 1.00 s) | peak   0 | first    nan s clear    nan s duration  0.00 s | ghost-s     0.0 (x1 s      0) | final 0.0250 max 0.0950 | drift vs earlier replay: SAME (earlier 0.0250 / 0.0950)
+      
+ n4         raw | maps  61 (median interval 1.00 s) | peak   0 | first    nan s clear    nan s duration  0.00 s | ghost-s     0.0 (x1 s      0) | final 0.0550 max 0.0650 | drift vs earlier replay: SAME (earlier 0.0550 / 0.0650)
+      
+ n5         raw | maps  62 (median interval 1.00 s) | peak   0 | first    nan s clear    nan s duration  0.00 s | ghost-s     0.0 (x1 s      0) | final 0.0450 max 0.1200 | drift vs earlier replay: SAME (earlier 0.0450 / 0.1200)
+      
+
+PER CONDITION (n = 5): values s1..s5 (NO-SUV n1..n5) | mean +- sd [min .. max]
+peak ghost cells:
+           RAW: 57, 51, 52, 55, 49                            | 52.8000 +- 3.1937 [49 .. 57]
+       YOLO-FT: 8, 10, 12, 12, 13                             | 11.0000 +- 2.0000 [8 .. 13]
+      ORACLE-A: 9, 10, 11, 12, 11                             | 10.6000 +- 1.1402 [9 .. 12]
+   ORACLE-A360: 8, 10, 9, 10, 10                              | 9.4000 +- 0.8944 [8 .. 10]
+      ORACLE-B: 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+        NO-SUV: 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+duration first ghost -> lane clear (s):
+           RAW: 15.0099, 13.9999, 15.0099, 15.0099, 16.0098   | 15.0079 +- 0.7106 [13.9999 .. 16.0098]
+       YOLO-FT: 9.99992, 11.0099, 10.0099, 12.0099, 10.9999   | 10.8059 +- 0.8385 [9.99992 .. 12.0099]
+      ORACLE-A: 10.0099, 11.0099, 10.0099, 12.0099, 10.0099   | 10.6099 +- 0.8944 [10.0099 .. 12.0099]
+   ORACLE-A360: 5.00995, 4.99994, 5.00993, 3.99995, 4.00998   | 4.6059 +- 0.5486 [3.99995 .. 5.00995]
+      ORACLE-B: 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+        NO-SUV: 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+ghost-seconds:
+           RAW: 280.418, 249.999, 269.008, 290.527, 267.108   | 271.4118 +- 15.2425 [249.999 .. 290.527]
+       YOLO-FT: 49.9996, 43.0397, 55.0295, 64.0393, 55.9995   | 53.6215 +- 7.7663 [43.0397 .. 64.0393]
+      ORACLE-A: 55.0694, 43.0398, 62.0894, 64.0194, 61.0395   | 57.0515 +- 8.5161 [43.0398 .. 64.0194]
+   ORACLE-A360: 22.0197, 22.9999, 22.0897, 22.9998, 24.0099   | 22.8238 +- 0.8146 [22.0197 .. 24.0099]
+      ORACLE-B: 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+        NO-SUV: 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+ghost-seconds (x 1 s):
+           RAW: 280, 250, 269, 290, 267                       | 271.2000 +- 15.0233 [250 .. 290]
+       YOLO-FT: 50, 43, 55, 64, 56                            | 53.6000 +- 7.7653 [43 .. 64]
+      ORACLE-A: 55, 43, 62, 64, 61                            | 57.0000 +- 8.5147 [43 .. 64]
+   ORACLE-A360: 22, 23, 22, 23, 24                            | 22.8000 +- 0.8367 [22 .. 24]
+      ORACLE-B: 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+        NO-SUV: 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+final drift (m):
+           RAW: 0.15, 0.075, 0.07, 0.065, 0.07                | 0.0860 +- 0.0360 [0.065 .. 0.15]
+       YOLO-FT: 0.065, 0.04, 0.08, 0.095, 0.09                | 0.0740 +- 0.0222 [0.04 .. 0.095]
+      ORACLE-A: 0.065, 0.04, 0.08, 0.095, 0.12                | 0.0800 +- 0.0302 [0.04 .. 0.12]
+   ORACLE-A360: 0, 0.02, 0.015, 0.015, 0.01                   | 0.0120 +- 0.0076 [0 .. 0.02]
+      ORACLE-B: 0.04, 0.045, 0.04, 0.08, 0.03                 | 0.0470 +- 0.0192 [0.03 .. 0.08]
+        NO-SUV: 0.01, 0.075, 0.025, 0.055, 0.045              | 0.0420 +- 0.0254 [0.01 .. 0.075]
+max drift (m):
+           RAW: 0.15, 0.08, 0.07, 0.075, 0.07                 | 0.0890 +- 0.0344 [0.07 .. 0.15]
+       YOLO-FT: 0.075, 0.09, 0.085, 0.095, 0.09               | 0.0870 +- 0.0076 [0.075 .. 0.095]
+      ORACLE-A: 0.075, 0.09, 0.085, 0.095, 0.12               | 0.0930 +- 0.0168 [0.075 .. 0.12]
+   ORACLE-A360: 0.105, 0.12, 0.095, 0.08, 0.08                | 0.0960 +- 0.0171 [0.08 .. 0.12]
+      ORACLE-B: 0.145, 0.12, 0.125, 0.15, 0.1                 | 0.1280 +- 0.0202 [0.1 .. 0.15]
+        NO-SUV: 0.08, 0.14, 0.095, 0.065, 0.12                | 0.1000 +- 0.0302 [0.065 .. 0.14]
+
+PER-PAIR vs RAW (same recordings): values, per-pair reduction, reduction of means, range overlap, paired t
+  peak  RAW 57, 51, 52, 55, 49 | YOLO-FT 8, 10, 12, 12, 13 | per-pair 86.0%, 80.4%, 76.9%, 78.2%, 73.5% | means 52.800 -> 11.000 (79.2%) | NO overlap | paired t p=0.0000
+  peak  RAW 57, 51, 52, 55, 49 | ORACLE-A 9, 10, 11, 12, 11 | per-pair 84.2%, 80.4%, 78.8%, 78.2%, 77.6% | means 52.800 -> 10.600 (79.9%) | NO overlap | paired t p=0.0000
+  peak  RAW 57, 51, 52, 55, 49 | ORACLE-A360 8, 10, 9, 10, 10 | per-pair 86.0%, 80.4%, 82.7%, 81.8%, 79.6% | means 52.800 -> 9.400 (82.2%) | NO overlap | paired t p=0.0000
+  peak  RAW 57, 51, 52, 55, 49 | ORACLE-B 0, 0, 0, 0, 0 | per-pair 100.0%, 100.0%, 100.0%, 100.0%, 100.0% | means 52.800 -> 0.000 (100.0%) | NO overlap | paired t p=0.0000
+  dur   RAW 15.0099, 13.9999, 15.0099, 15.0099, 16.0098 | YOLO-FT 9.99992, 11.0099, 10.0099, 12.0099, 10.9999 | per-pair 33.4%, 21.4%, 33.3%, 20.0%, 31.3% | means 15.008 -> 10.806 (28.0%) | NO overlap | paired t p=0.0010
+  dur   RAW 15.0099, 13.9999, 15.0099, 15.0099, 16.0098 | ORACLE-A 10.0099, 11.0099, 10.0099, 12.0099, 10.0099 | per-pair 33.3%, 21.4%, 33.3%, 20.0%, 37.5% | means 15.008 -> 10.610 (29.3%) | NO overlap | paired t p=0.0019
+  dur   RAW 15.0099, 13.9999, 15.0099, 15.0099, 16.0098 | ORACLE-A360 5.00995, 4.99994, 5.00993, 3.99995, 4.00998 | per-pair 66.6%, 64.3%, 66.6%, 73.4%, 75.0% | means 15.008 -> 4.606 (69.3%) | NO overlap | paired t p=0.0000
+  dur   RAW 15.0099, 13.9999, 15.0099, 15.0099, 16.0098 | ORACLE-B 0, 0, 0, 0, 0 | per-pair 100.0%, 100.0%, 100.0%, 100.0%, 100.0% | means 15.008 -> 0.000 (100.0%) | NO overlap | paired t p=0.0000
+  gs    RAW 280.418, 249.999, 269.008, 290.527, 267.108 | YOLO-FT 49.9996, 43.0397, 55.0295, 64.0393, 55.9995 | per-pair 82.2%, 82.8%, 79.5%, 78.0%, 79.0% | means 271.412 -> 53.622 (80.2%) | NO overlap | paired t p=0.0000
+  gs    RAW 280.418, 249.999, 269.008, 290.527, 267.108 | ORACLE-A 55.0694, 43.0398, 62.0894, 64.0194, 61.0395 | per-pair 80.4%, 82.8%, 76.9%, 78.0%, 77.1% | means 271.412 -> 57.051 (79.0%) | NO overlap | paired t p=0.0000
+  gs    RAW 280.418, 249.999, 269.008, 290.527, 267.108 | ORACLE-A360 22.0197, 22.9999, 22.0897, 22.9998, 24.0099 | per-pair 92.1%, 90.8%, 91.8%, 92.1%, 91.0% | means 271.412 -> 22.824 (91.6%) | NO overlap | paired t p=0.0000
+  gs    RAW 280.418, 249.999, 269.008, 290.527, 267.108 | ORACLE-B 0, 0, 0, 0, 0 | per-pair 100.0%, 100.0%, 100.0%, 100.0%, 100.0% | means 271.412 -> 0.000 (100.0%) | NO overlap | paired t p=0.0000
+  final RAW 0.15, 0.075, 0.07, 0.065, 0.07 | YOLO-FT 0.065, 0.04, 0.08, 0.095, 0.09 | per-pair 56.7%, 46.7%, -14.3%, -46.2%, -28.6% | means 0.086 -> 0.074 (14.0%) | OVERLAP | paired t p=0.6043
+  final RAW 0.15, 0.075, 0.07, 0.065, 0.07 | ORACLE-A 0.065, 0.04, 0.08, 0.095, 0.12 | per-pair 56.7%, 46.7%, -14.3%, -46.2%, -71.4% | means 0.086 -> 0.080 (7.0%) | OVERLAP | paired t p=0.8168
+  final RAW 0.15, 0.075, 0.07, 0.065, 0.07 | ORACLE-A360 0, 0.02, 0.015, 0.015, 0.01 | per-pair 100.0%, 73.3%, 78.6%, 76.9%, 85.7% | means 0.086 -> 0.012 (86.0%) | NO overlap | paired t p=0.0178
+  final RAW 0.15, 0.075, 0.07, 0.065, 0.07 | ORACLE-B 0.04, 0.045, 0.04, 0.08, 0.03 | per-pair 73.3%, 40.0%, 42.9%, -23.1%, 57.1% | means 0.086 -> 0.047 (45.3%) | OVERLAP | paired t p=0.1250
+  max   RAW 0.15, 0.08, 0.07, 0.075, 0.07 | YOLO-FT 0.075, 0.09, 0.085, 0.095, 0.09 | per-pair 50.0%, -12.5%, -21.4%, -26.7%, -28.6% | means 0.089 -> 0.087 (2.2%) | OVERLAP | paired t p=0.9184
+  max   RAW 0.15, 0.08, 0.07, 0.075, 0.07 | ORACLE-A 0.075, 0.09, 0.085, 0.095, 0.12 | per-pair 50.0%, -12.5%, -21.4%, -26.7%, -71.4% | means 0.089 -> 0.093 (-4.5%) | OVERLAP | paired t p=0.8578
+  max   RAW 0.15, 0.08, 0.07, 0.075, 0.07 | ORACLE-A360 0.105, 0.12, 0.095, 0.08, 0.08 | per-pair 30.0%, -50.0%, -35.7%, -6.7%, -14.3% | means 0.089 -> 0.096 (-7.9%) | OVERLAP | paired t p=0.6517
+  max   RAW 0.15, 0.08, 0.07, 0.075, 0.07 | ORACLE-B 0.145, 0.12, 0.125, 0.15, 0.1 | per-pair 3.3%, -50.0%, -78.6%, -100.0%, -42.9% | means 0.089 -> 0.128 (-43.8%) | OVERLAP | paired t p=0.0433
+
+ORACLE-A360 vs ORACLE-B (paired): peak +8, +10, +9, +10, +10, dur +5.00995, +4.99994, +5.00993, +3.99995, +4.00998, gs +22.0197, +22.9999, +22.0897, +22.9998, +24.0099, final -0.04, -0.025, -0.025, -0.065, -0.02, max -0.04, +0, -0.03, -0.07, -0.02
+
+############ RAW: ORACLE-A360 ghost attribution (a360_ghost_attribution.txt) ############
+s1: ORACLE-A360 ghost cells (summed over all maps) 22; within 0.15 m of a SUV return ORACLE-A360 left unmasked (in any earlier scan): 22 (100.0 %)
+s2: ORACLE-A360 ghost cells (summed over all maps) 23; within 0.15 m of a SUV return ORACLE-A360 left unmasked (in any earlier scan): 23 (100.0 %)
+s3: ORACLE-A360 ghost cells (summed over all maps) 22; within 0.15 m of a SUV return ORACLE-A360 left unmasked (in any earlier scan): 22 (100.0 %)
+s4: ORACLE-A360 ghost cells (summed over all maps) 23; within 0.15 m of a SUV return ORACLE-A360 left unmasked (in any earlier scan): 23 (100.0 %)
+s5: ORACLE-A360 ghost cells (summed over all maps) 24; within 0.15 m of a SUV return ORACLE-A360 left unmasked (in any earlier scan): 24 (100.0 %)
