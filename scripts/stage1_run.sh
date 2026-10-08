@@ -2,7 +2,7 @@
 # Stage 1 verification run: launches the scenario with the given launch arguments, records the given topics on sim
 # time for a fixed wall-clock duration (or until the ego stops, with --until-stop), then stops every process group
 # it started and lists leftovers. Each process is started with & under set -m so its PID is its process group.
-# Usage: stage1_run.sh <out_dir> <wall_seconds> "<launch args>" <topic> [<topic> ...]
+# Usage: [PROBE="cmd" PROBE_AT=s] stage1_run.sh <out_dir> <wall_seconds> "<launch args>" <topic> [<topic> ...]
 #        stage1_run.sh <out_dir> --until-stop "<launch args>" <topic> ...   (waits for the ego to stand still 8 s sim,
 #                                                                           via drift_scan_band_check.py, max 300 s)
 set -m
@@ -18,6 +18,10 @@ ros2 bag record --use-sim-time -o "$D/bag" "$@" > "$D/bag_record.log" 2>&1 & BAG
 sleep 2
 ros2 launch robotverseny_bringup roboworks.launch.py $LARGS > "$D/launch.log" 2>&1 & LCH=$!
 CHK=""
+# optional: PROBE="<command>" runs once, PROBE_AT seconds (default 20) after the launch, output in probe.log
+if [ -n "${PROBE:-}" ]; then
+  ( sleep "${PROBE_AT:-20}"; echo "\$ $PROBE"; bash -c "$PROBE" ) > "$D/probe.log" 2>&1 &
+fi
 if [ "$DUR" = "--until-stop" ]; then
   python3 "$HERE/drift_scan_band_check.py" "$D/band_check.csv" 8.0 > "$D/band_check.log" 2>&1 & CHK=$!
   for i in $(seq 1 300); do kill -0 $CHK 2>/dev/null || break; sleep 1; done

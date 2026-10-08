@@ -3,7 +3,8 @@
 # use_sim_time) with no simulator running. /clock comes from the bag's sim-time stamps
 # (ros2 bag play --clock 100), verified 2026-09-29. After the bag ends, waits 12 s wall so SLAM Toolbox's
 # map timer (observed every ~10 s wall) publishes a map that includes the last scan.
-# Usage: drift_replay.sh <derived_bag_dir> <out_dir> [<slam_params.yaml>]   (default: the committed file)
+# Usage: [PLAY_TOPICS="/scan /tf ..."] drift_replay.sh <bag_dir> <out_dir> [<slam_params.yaml>]   (default: the committed file;
+#        PLAY_TOPICS restricts what is played, e.g. to replay a live recording without its SLAM outputs)
 set -m
 source /opt/ros/humble/setup.bash
 source /home/attiahimself/ros2_ws/install/setup.bash
@@ -21,9 +22,9 @@ SLAMEXE=$(ros2 pkg prefix slam_toolbox)/lib/slam_toolbox/async_slam_toolbox_node
 python3 "$HERE/drift_replay_logger.py" "$D/replay.npz" > "$D/logger.log" 2>&1 & LOG=$!
 $SLAMEXE --ros-args -r __node:=slam_toolbox --params-file "$PARAMS" -p use_sim_time:=true > "$D/slam.log" 2>&1 & SLAM=$!
 sleep 3
-echo "$(ts) \$ ros2 bag play $BAG --clock 100"
+echo "$(ts) \$ ros2 bag play $BAG --clock 100 ${PLAY_TOPICS:+--topics $PLAY_TOPICS}"
 W0=$(date +%s.%N)
-ros2 bag play "$BAG" --clock 100 > "$D/play.log" 2>&1 < /dev/null
+ros2 bag play "$BAG" --clock 100 ${PLAY_TOPICS:+--topics $PLAY_TOPICS} > "$D/play.log" 2>&1 < /dev/null
 W1=$(date +%s.%N)
 echo "$(ts) play wall duration $(echo "$W1 - $W0" | bc) s"
 sleep 12
