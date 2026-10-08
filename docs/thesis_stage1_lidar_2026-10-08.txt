@@ -1,0 +1,417 @@
+STAGE 1 (REMOVE GROUND TRUTH FROM THE METHOD) AND THE SINGLE-LIDAR CHECK - EVIDENCE
+====================================================================================
+Project : Cross-Modal Dynamic Point Masking for Robust 2D SLAM (thesis simulation)
+Date    : 2026-10-08
+Run by  : Claude Code (claude-opus-5-5), at the project owner's request
+Spec    : docs/thesis_hardware_profile_2026-10-08.md (decisions 1, 2, 6). No cameras, YOLO or experiments touched.
+Repos   : package repo (never pushed): 818551d (Ackermann), c98fe0f (IMU), 2e2b227 (wheel odometry); ros2_ws: this file
+          and scripts/stage1_*.  Data: ~/thesis_data/stage1, ~/thesis_data/lidar_check (throwaway, outside the repos).
+
+STATUS
+  DONE + VERIFIED : 1 Ackermann wheel_base / wheel_separation fix; 2 IMU (publishes, 200 Hz, configured noise,
+                    orientation off); 3 wheel odometry at 50 Hz with the error model.
+  NOT DONE        : 4 ground truth out of the SLAM TF tree, 5 robot_localization EKF, 6 SLAM on the EKF output.
+                    Blocked: ros-humble-robot-localization is not installed (candidate 3.5.4 available); the owner runs
+                    sudo. Pieces 4-6 go in together after it: removing the ground-truth odom -> base_link transform
+                    before an EKF provides odom -> base_link would leave SLAM without odometry between commits.
+  LiDAR           : (a) why the single LiDAR was dropped, and (b) the throwaway test: reported below, NOT adopted (the
+                    owner chooses after this report).
+
+####################################################################################################
+PIECE 1 - ACKERMANN wheel_base / wheel_separation (package 818551d)
+####################################################################################################
+Both models (ego and SUV) had wheel_base 0.262, wheel_separation 0.3187. Their geometry: front wheels at x 0.3187, rear
+at x 0 -> wheel_base 0.3187; wheels at y +-0.161 -> wheel_separation 0.322; steering links at y +-0.131 -> kingpin_width
+0.262 (already right). Changed to 0.3187 / 0.322 in both.
+VERIFIED  stop distances unchanged (one default pass with scripts/drift_record_pass.sh, the drift experiment's recorder):
+          ego final x 8.8825 (s1-s5: 8.8735..8.8950), wall clearance 0.736 m; SUV wheel odometry final 17.8945 (s1-s5:
+          17.8810..17.8955), clearance 0.724 m; both drive exactly straight (|y| and |yaw| deviations 0.000).
+NOT VERIFIED  steering behaviour with the corrected values (every drive so far is straight; steering is not used).
+
+####################################################################################################
+PIECE 2 - IMU (package c98fe0f)
+####################################################################################################
+Found: (i) the world had no gz Imu system, so the IMU never published: a 45 s recording with the old files has 0 /imu
+messages (~/thesis_data/stage1/p2_imu_noimusystem: /clock 47733, /imu 0). (ii) topic, update_rate, always_on and noise
+sat inside <imu>, where SDF does not define them (gz sdf -k: "not defined in SDF"), so they were ignored.
+Fixed: Imu system added to two_way_road_world.sdf; topic / update_rate 200 / always_on moved to <sensor>; per-axis
+gaussian noise from the hardware profile (BMI088 class at 200 Hz: gyro 3.46e-3 rad/s, bias_stddev 8.7e-4, dynamic bias
+9.7e-6 rad/s / 1000 s; accel 0.0222 / 0.0222 / 0.0264 m/s^2, bias_stddev 0.02); enable_orientation false; gz_frame_id
+imu_link.
+VERIFIED  (parked ego, 41 s of sim time, scripts/stage1_check_imu.py): 8254 messages, 200.02 Hz, every interval 5.00 ms;
+          frame_id imu_link; orientation all zeros (output off); noise stddev measured / configured: gyro 0.989 / 0.991 /
+          0.998, accel 0.985 / 0.992 / 1.008; turn-on biases drawn per run (gyro 1.3e-3, -2.5e-4, 9.9e-4 rad/s; accel
+          -0.014, +0.023, +0.020 m/s^2, consistent with the configured bias_stddev).
+NOT VERIFIED  the in-run bias random walk (2 deg/h is not measurable in 41 s; first vs last 10 s means agree to <1e-4 rad/s).
+Note: the orientation field is (0, 0, 0, 0), not a valid quaternion; the EKF must not fuse orientation (planned).
+Harness note: the first recording attempt left the launch running (my subshell-started processes hid their process
+groups); stopped by its process group, no leftovers; later runs use scripts/stage1_run.sh, which tracks every group.
+
+####################################################################################################
+PIECE 3 - WHEEL ODOMETRY, 50 Hz, ERROR MODEL (package 2e2b227)
+####################################################################################################
+AckermannSteering odometry: odom_publish_frequency 1 -> 50 Hz, on its own gz topic /model/roboworks/wheel_odometry
+(bridged to /wheel/odom_raw) instead of /model/roboworks/odometry, which it shared, interleaved, with the world's
+ground-truth OdometryPublisher. New node wheel_odom_noise (robotverseny_bringup/src/wheel_odom_noise.py, in the launch):
+per-run scale error N(0, 2 %) and steering bias N(0, 0.5 deg), per-message speed noise 0.02 m/s and steering noise
+0.5 deg, yaw rate = v tan(delta) / 0.3187; publishes /wheel/odom (frame wheel_odom), not on /tf.
+VERIFIED  over one default drive (49.7 s, 17.9 m, scripts/stage1_check_wheel_odom.py; truth used only for scoring):
+          /wheel/odom_raw, /wheel/odom, /odom_combined all 50.02 Hz; /odom_combined now carries only frame
+          odom_combined (the interleaving is gone).
+          raw plugin odometry vs truth: 0.0000 m, 0.000 deg (noise-free, as expected).
+          noisy odometry (this run drew scale -0.762 %, steering bias -0.4709 deg): final position error 4.375 m
+          (along-track -0.84, cross-track -4.29), final heading error -27.5 deg; yaw drift while moving -0.674 deg/s vs
+          -0.644 expected from the drawn bias; speed noise 0.0206 m/s (configured 0.02). The profile predicted ~28 deg
+          for a 0.5 deg bias over such a pass: this is why the EKF (gyro) is needed.
+          The endpoint distance error (-1.73 %) is larger than the drawn scale error because the dead-reckoned path is
+          curved (chord vs arc).
+Scenario harness: ego_vehicle_driver / crossing_vehicle_driver still stop on the TRUE pose (/odom_combined). They are
+the test rig that makes every run follow the same course, not part of the method. Stated here so it is not mistaken
+for a ground-truth leak; the owner may want the ego to stop on its own odometry later.
+
+####################################################################################################
+LIDAR (a) - WHY THE SINGLE LIDAR WAS REPLACED (package caca14e, 2026-09-16)
+####################################################################################################
+Commit message: "Gazebo Harmonic's gpu_lidar only returns reliable ranges in a ~90 deg cone regardless of the configured
+FOV, so a single 360 deg sensor left most of the scan empty." docs/thesis_session_log_2026-09-01.md: "an earlier single
+360 deg gpu_lidar (which hit a parked ~90 deg-cone rendering bug in Gazebo Harmonic's GPU LiDAR implementation)";
+docs/project_report_after_environment_2026-09-21.md: "a workaround for a Gazebo rendering limit where a single wide-FOV
+LiDAR only returns a ~90 deg cone". The same log has an older OPEN issue: at a low mount the LiDAR seemed to "scan the
+ground"; that investigation was inconclusive; the later ground-artifact check (Validations/validation_log_2026-09-01.md,
+section 5) was run on the 4-sensor rig only, sampling every 15 deg, and passed.
+The replaced sensor (caca14e~1 model.sdf): one gpu_lidar at base_link + (0.25, 0, 0.094), inside its own 3.5 cm visual +
+collision cylinder, horizontal min_angle 0, max_angle 2 pi (first and last beam the same direction), 448 samples,
+0.08-10 m, no noise; the Fortress-era <ignition_frame_id> that Harmonic ignores. No root cause was ever recorded.
+
+####################################################################################################
+LIDAR (b) - THROWAWAY TEST: ONE 360 deg gpu_lidar (copies outside the repos, ~/thesis_data/lidar_check)
+####################################################################################################
+Setup: copies of the ego model and the world (current package HEAD) with the four gpu_lidars removed and one test sensor
+added; headless gz server; ego parked at (-9, -0.8); SUV placed by set_pose 2.6 m ahead-left (x -6.5) and beside
+(x -8.9) the ego; /lidar_test bridged; 20 raw scans per placement; every beam's median compared with a 2D ray cast of the
+world geometry (walls, parked boxes, SUV visual-mesh footprint); plot scan_vs_geometry.png per variant.
+  V0 = the OLD config exactly (pose, own cylinder, 0..2 pi, 448 samples, 0.08-10 m, no noise).
+  V1 = LD19 candidate: top-centre base_link + (0.17, 0, 0.09) (scan plane 0.1525 m above ground: above the chassis visual,
+       whose top is z 0.075 = 0.1375 m above ground, and below the SUV's top, 0.179 m above ground), no visual / collision,
+       450 samples at 0.8 deg from -180 to +179.2 deg, 0.02-12 m, gaussian range noise 0.02 m, 10 Hz.
+VERIFIED  the "~90 deg cone" does NOT reproduce: V0 (the old config) returns a range on every beam where geometry is
+          expected, all around (424 / 424 expected hits returned, bearings 14.5-355.2 deg; the beams near 0 deg look
+          down the corridor at the east wall 18.9 m away, beyond 10 m). V1: 431 valid returns, -180..+179.2 deg, at most
+          1 consecutive beam missing where a hit was expected (beam +10.4 deg, expected 11.91 m, just under the 12 m
+          limit).
+VERIFIED  wrap-around: V0 duplicates the first beam (448 beams over 0..2 pi, increment 2 pi / 447, first-last separation
+          0.000 deg); V1 has no duplicate and no gap (450 beams, 0.8000 deg, first-last separation 359.2 deg).
+VERIFIED  self-hits: 0 returns closer than 0.45 m in both variants (chassis, wheels and the camera link are not hit at
+          the V1 mount; there are no camera bodies in the model).
+VERIFIED  ground hits: none. No finite return where nothing is expected (beams down the corridor beyond the range limit
+          return nothing), in both variants.
+VERIFIED  noise: V1 per-beam stddev over 20 scans 0.0188 / 0.0194 m (configured 0.02); V0 0.0000.
+Deviations from the ray-cast expectation (identical in V0 and V1, so properties of the renderer and the scene, not of
+the single-sensor setup):
+  - SUV: the hits land 0.13-0.15 m beyond the visual-mesh footprint, and the beams at the SUV's far end pass over it to
+    the wall / box behind: at 0.15 m above ground the scan cuts through the SUV's upper body, which is shorter and
+    narrower than its full footprint. The SUV IS seen (2.64-2.92 m ahead, 1.51 m beside).
+  - Grazing incidence: on the south wall at ~8-10 deg incidence, 3 beams read 0.15-0.36 m long (and one 0.12 m short):
+    GPU depth rendering at grazing angles. Whether the current 4-sensor rig shows the same is NOT VERIFIED.
+Conclusion of (b): a single 360 deg gpu_lidar works cleanly in the installed Gazebo Harmonic: full coverage, no wrap-around
+duplicate when the angles are set to -pi .. pi - increment, no self-hits at the top-centre mount, no ground hits,
+configured noise. Why the earlier sensor failed on 2026-09-16 is NOT VERIFIED; the same configuration works now. Most
+likely causes, none confirmed: an older Harmonic / gz-sensors build, or the ignored <ignition_frame_id> making the scan
+appear in the wrong frame in RViz.
+Height constraint for the real mount: the scan plane must lie above the chassis visual (0.1375 m above ground) to avoid
+self-hits and below the SUV's top (0.179 m) to see it: a ~4 cm window. At 0.1525 m it sees a smaller cross-section of the
+SUV than the current rig at 0.1125 m does. On-chassis cameras (Stage 3) must stay out of this plane.
+Not adopted yet: switching costs the pipeline changes listed in the hardware profile, section 3 (b).
+
+############ RAW ############
+--- p1 Ackermann: run log ---
+17:37:07.252 run /home/attiahimself/thesis_data/stage1/p1_ackermann mode suv, package HEAD f25d9c4
+17:37:09.258 checker 12129, recorder 12130, launch 12157
+17:38:04.351 stopping recorder, then launch
+--- band check ---
+ego stopped for 8.0 s of sim time; exiting
+scans checked: 494
+scan stamps  : 0.100 .. 49.400 s sim (49.30 s)
+ego x        : -9.000 -> 8.882 m
+max |pose dt|: 20.0 ms (nearest /odom_combined to scan stamp)
+SUV-band returns (y in [0.5,1.1], x in (-9.8,9.8)): total 1178, scans with any 201
+parked_box_1 control returns: total 1250, scans with any 183
+last /crossing_vehicle/odom seen: (49.47, 17.894499999974528)
+  [ego_vehicle_driver-8] [INFO] [1791473869.885449143] [ego_vehicle_driver]: Ego stop point reached at x = 7.624 m (stop_x 7.62); commanding 0.
+  [crossing_vehicle_driver-7] [INFO] [1791473869.907652638] [crossing_vehicle_driver]: Crossing vehicle stop point reached at odom x = 16.635 m (world x = -7.635 m); commanding 0.
+--- leftovers ---
+none
+--- p1 check ---
+ego (true pose): final x 8.8825, max |y + 0.8| 0.000 mm, max |yaw| 0.0000 deg; wall clearance 0.736 m
+SUV (wheel odom): final x 17.8945 (world -8.8945), max |y| 0.000 mm, max |yaw| 0.0000 deg; wall clearance 0.724 m
+s1-s5 (before the fix): ego final x 8.8735..8.8950, SUV odom final x 17.8810..17.8955, y and yaw 0
+
+--- p2 IMU: first attempt without the Imu system (bag metadata) ---
+  message_count: 47733
+  topics_with_message_count:
+        name: /imu
+      message_count: 0
+        name: /clock
+      message_count: 47733
+      message_count: 47733
+--- p2 run log ---
+17:41:58 run /home/attiahimself/thesis_data/stage1/p2_imu: launch args [rviz:=false slam:=false ego_move:=false suv_move:=false], topics [/imu /clock], package HEAD 818551d (+ uncommitted: 3 files)
+17:42:45 stopping recorder, then launch
+--- leftovers ---
+none
+--- p2 check ---
+/imu messages 8254, stamps 0.005 .. 41.270 s sim -> rate 200.02 Hz; median dt 5.00 ms, max dt 5.00 ms
+frame_id {'imu_link'}; distinct orientation values 1 (first (0.0, 0.0, 0.0, 0.0)); orientation_covariance[0] {0.0}
+  gyro x: mean (bias) +0.00133  stddev 0.00342 (configured 0.00346, ratio 0.989)  bias_stddev configured 0.00087  | first-10 s mean +0.00125, last-10 s mean +0.00136
+  gyro y: mean (bias) -0.00025  stddev 0.00343 (configured 0.00346, ratio 0.991)  bias_stddev configured 0.00087  | first-10 s mean -0.00024, last-10 s mean -0.00032
+  gyro z: mean (bias) +0.00099  stddev 0.00345 (configured 0.00346, ratio 0.998)  bias_stddev configured 0.00087  | first-10 s mean +0.00091, last-10 s mean +0.00101
+  accel x: mean (bias) -0.01415  stddev 0.02186 (configured 0.02220, ratio 0.985)  bias_stddev configured 0.02  | first-10 s mean -0.01424, last-10 s mean -0.01358
+  accel y: mean (bias) +0.02349  stddev 0.02202 (configured 0.02220, ratio 0.992)  bias_stddev configured 0.02  | first-10 s mean +0.02369, last-10 s mean +0.02311
+  accel z: mean (bias) +0.02032  stddev 0.02661 (configured 0.02640, ratio 1.008)  bias_stddev configured 0.02  | first-10 s mean +0.02022, last-10 s mean +0.02008
+
+--- p3 wheel odometry: run log ---
+17:44:17 run /home/attiahimself/thesis_data/stage1/p3_wheel_odom: launch args [rviz:=false slam:=false], topics [/wheel/odom_raw /wheel/odom /odom_combined /crossing_vehicle/odom /scan /clock], package HEAD c98fe0f (+ uncommitted: 6 files)
+17:45:13 stopping recorder, then launch
+--- leftovers ---
+  13511   13511 /bin/bash /home/attiahimself/ros2_ws/scripts/stage1_run.sh /home/attiahimself/thesis_data/stage1/p3_wheel_odom --until-stop rviz:=false slam:=false /wheel/odom_raw /wheel/odom /odom_combined /crossing_vehicle/odom /scan /clock
+  13512   13511 tee /home/attiahimself/thesis_data/stage1/p3_wheel_odom.log
+wheel odometry error model: scale error -0.762 %, steering bias -0.4709 deg (drawn, seed -1); speed noise 0.02 m/s, steering noise 0.50 deg, wheel_base 0.3187 m
+Crossing vehicle stop point reached at odom x = 16.627 m (world x = -7.627 m); commanding 0.
+Ego stop point reached at x = 7.627 m (stop_x 7.62); commanding 0.
+--- p3 check ---
+frames: {'/odom_combined': {'odom_combined'}, '/wheel/odom_raw': {'roboworks/odom'}, '/wheel/odom': {'wheel_odom'}}
+raw: 2488 messages, 0.02 .. 49.76 s -> 50.02 Hz
+odom: 2488 messages, 0.02 .. 49.76 s -> 50.02 Hz
+gt: 2488 messages, 0.02 .. 49.76 s -> 50.02 Hz
+drawn per-run errors (node log): scale error -0.762 %, steering bias -0.4709 deg
+raw  vs truth over 49.7 s, true distance 17.899 m: position error final 0.0000 m, max 0.0000 m (along-track +0.0000, cross-track -0.0000 at the end); heading error final +0.000 deg, max |.| 0.000 deg; distance scale error +0.000 %
+odom vs truth over 49.7 s, true distance 17.899 m: position error final 4.3748 m, max 4.3748 m (along-track -0.8418, cross-track -4.2930 at the end); heading error final -27.469 deg, max |.| 27.469 deg; distance scale error -1.731 %
+noisy odometry while moving: mean v 0.4359 m/s, mean yaw rate -0.6742 deg/s; expected from the drawn bias v tan(bias)/L = -0.6441 deg/s; speed stddev about the true speed 0.0206 m/s (configured 0.02)
+
+--- LiDAR v0_old: run log ---
+17:47:07 gz 14048, bridge 14066
+data: true  SUV placed ahead at x -6.5
+/home/attiahimself/thesis_data/lidar_check/v0_old/scans_ahead.npz: 20 scans, 448 beams, angle_min 0.000000 angle_max 6.283185 increment 0.014056 (0.8054 deg), range 0.07999999821186066..10.0, frame 'lidar_test_link'
+data: true  SUV placed beside at x -8.9
+/home/attiahimself/thesis_data/lidar_check/v0_old/scans_beside.npz: 20 scans, 448 beams, angle_min 0.000000 angle_max 6.283185 increment 0.014056 (0.8054 deg), range 0.07999999821186066..10.0, frame 'lidar_test_link'
+--- leftovers ---
+none
+--- v0_old analysis (analyze.py) ---
+v0_old ahead (SUV at x -6.5): 448 beams, angles 0.000 .. 360.000 deg (first-last separation 0.000 deg, increment 0.8054)
+   valid returns 424 / 448; expected hits within range 424; match 414, gap 0, extra 1 (self-hits < 0.45 m: 0), longer than expected 9
+   bearings with returns: 14.5 .. 355.2 deg; largest run of consecutive missing beams where a hit was expected: 0 beams
+   per-beam stddev over 20 scans on matched beams: median 0.0000 m
+     EXTRA beam 437 (+351.9 deg): measured 5.790 m, expected 6.067
+v0_old beside (SUV at x -8.9): 448 beams, angles 0.000 .. 360.000 deg (first-last separation 0.000 deg, increment 0.8054)
+   valid returns 424 / 448; expected hits within range 424; match 414, gap 0, extra 1 (self-hits < 0.45 m: 0), longer than expected 9
+   bearings with returns: 14.5 .. 355.2 deg; largest run of consecutive missing beams where a hit was expected: 0 beams
+   per-beam stddev over 20 scans on matched beams: median 0.0000 m
+     EXTRA beam 437 (+351.9 deg): measured 5.790 m, expected 6.067
+--- v0_old test sensor block ---
+      <link name="lidar_test_link">
+        <pose>0.25 0 0.094 0 0 0</pose>
+        <inertial><mass>0.1</mass><inertia><ixx>0.000166667</ixx><iyy>0.000166667</iyy><izz>0.000166667</izz></inertia></inertial>
+        <collision name="collision"><geometry><cylinder><radius>0.035</radius><length>0.039</length></cylinder></geometry></collision>
+        <visual name="visual"><geometry><cylinder><radius>0.035</radius><length>0.039</length></cylinder></geometry></visual>
+        <sensor name='lidar_test' type='gpu_lidar'>
+          <pose>0 0 0 0 0 0</pose>
+          <topic>lidar_test</topic>
+          <gz_frame_id>lidar_test_link</gz_frame_id>
+          <update_rate>10</update_rate>
+          <lidar>
+            <scan>
+              <horizontal><samples>448</samples><resolution>1</resolution><min_angle>0.0</min_angle><max_angle>6.2831854820251465</max_angle></horizontal>
+              <vertical><samples>1</samples><resolution>1</resolution><min_angle>0.0</min_angle><max_angle>0.0</max_angle></vertical>
+            </scan>
+            <range><min>0.08</min><max>10.0</max><resolution>0.01</resolution></range>
+          </lidar>
+        </sensor>
+      </link>
+      <joint name="lidar_test_joint" type="fixed"><parent>base_link</parent><child>lidar_test_link</child></joint>
+
+--- LiDAR v1_ld19: run log ---
+17:47:20 gz 14190, bridge 14215
+data: true  SUV placed ahead at x -6.5
+/home/attiahimself/thesis_data/lidar_check/v1_ld19/scans_ahead.npz: 20 scans, 450 beams, angle_min -3.141593 angle_max 3.127630 increment 0.013963 (0.8000 deg), range 0.019999999552965164..12.0, frame 'lidar_test_link'
+data: true  SUV placed beside at x -8.9
+/home/attiahimself/thesis_data/lidar_check/v1_ld19/scans_beside.npz: 20 scans, 450 beams, angle_min -3.141593 angle_max 3.127630 increment 0.013963 (0.8000 deg), range 0.019999999552965164..12.0, frame 'lidar_test_link'
+--- leftovers ---
+none
+--- v1_ld19 analysis (analyze.py) ---
+v1_ld19 ahead (SUV at x -6.5): 450 beams, angles -180.000 .. 179.200 deg (first-last separation 359.200 deg, increment 0.8000)
+   valid returns 431 / 450; expected hits within range 432; match 422, gap 1, extra 1 (self-hits < 0.45 m: 0), longer than expected 8
+   bearings with returns: -180.0 .. 179.2 deg; largest run of consecutive missing beams where a hit was expected: 1 beams
+   per-beam stddev over 20 scans on matched beams: median 0.0188 m
+     EXTRA beam 216 (-7.2 deg): measured 6.463 m, expected 6.582
+     GAP beam 238 (+10.4 deg): no return, expected 11.910 m
+v1_ld19 beside (SUV at x -8.9): 450 beams, angles -180.000 .. 179.200 deg (first-last separation 359.200 deg, increment 0.8000)
+   valid returns 431 / 450; expected hits within range 432; match 420, gap 1, extra 1 (self-hits < 0.45 m: 0), longer than expected 10
+   bearings with returns: -180.0 .. 179.2 deg; largest run of consecutive missing beams where a hit was expected: 1 beams
+   per-beam stddev over 20 scans on matched beams: median 0.0194 m
+     EXTRA beam 216 (-7.2 deg): measured 6.459 m, expected 6.582
+     GAP beam 238 (+10.4 deg): no return, expected 11.910 m
+--- v1_ld19 test sensor block ---
+      <link name="lidar_test_link">
+        <pose>0.17 0 0.09 0 0 0</pose>
+        <inertial><mass>0.05</mass><inertia><ixx>1e-5</ixx><iyy>1e-5</iyy><izz>1e-5</izz></inertia></inertial>
+        <sensor name='lidar_test' type='gpu_lidar'>
+          <pose>0 0 0 0 0 0</pose>
+          <topic>lidar_test</topic>
+          <gz_frame_id>lidar_test_link</gz_frame_id>
+          <update_rate>10</update_rate>
+          <lidar>
+            <scan>
+              <horizontal><samples>450</samples><resolution>1</resolution><min_angle>-3.14159265358979</min_angle><max_angle>3.12763018445448</max_angle></horizontal>
+              <vertical><samples>1</samples><resolution>1</resolution><min_angle>0.0</min_angle><max_angle>0.0</max_angle></vertical>
+            </scan>
+            <range><min>0.02</min><max>12.0</max><resolution>0.01</resolution></range>
+            <noise><type>gaussian</type><mean>0.0</mean><stddev>0.02</stddev></noise>
+          </lidar>
+        </sensor>
+      </link>
+      <joint name="lidar_test_joint" type="fixed"><parent>base_link</parent><child>lidar_test_link</child></joint>
+
+############ SOURCE: ~/thesis_data/lidar_check/run_variant.sh ############
+#!/bin/bash
+# Throwaway single-LiDAR check (outside the repos): headless gz server on <variant>/world.sdf, SUV placed ahead and then
+# beside the parked ego via UserCommands set_pose, /lidar_test bridged to ROS, 20 raw scans saved per placement.
+# Every process is started with & under set -m and stopped by its process group; leftovers listed at the end.
+# Usage: run_variant.sh <variant_dir>
+set -m
+source /opt/ros/humble/setup.bash
+V=$1
+INS=/home/attiahimself/ros2_ws/install
+export GZ_SIM_RESOURCE_PATH=$INS/robotverseny_description/share:${GZ_SIM_RESOURCE_PATH:-}
+export GZ_SIM_SYSTEM_PLUGIN_PATH=$INS/robotverseny_gazebo/lib/robotverseny_gazebo:${GZ_SIM_SYSTEM_PLUGIN_PATH:-}
+ts() { date +%H:%M:%S; }
+gz sim -s -r --headless-rendering -v 2 "$V/world.sdf" > "$V/gz_server.log" 2>&1 & GZ=$!
+for i in $(seq 1 600); do gz service -l 2>/dev/null | grep -qx /world/demo/set_pose && break; sleep 0.1; done
+/opt/ros/humble/lib/ros_gz_bridge/parameter_bridge '/lidar_test@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan' > "$V/bridge.log" 2>&1 & BR=$!
+echo "$(ts) gz $GZ, bridge $BR"
+for spec in "ahead -6.5" "beside -8.9"; do
+  set -- $spec
+  gz service -s /world/demo/set_pose --reqtype gz.msgs.Pose --reptype gz.msgs.Boolean --timeout 3000 \
+    --req "name: \"crossing_vehicle\" position {x: $2 y: 0.8 z: 0.0625} orientation {x: 0 y: 0 z: 1 w: 0}" | tr '\n' ' '
+  echo "SUV placed $1 at x $2"
+  sleep 2
+  python3 "$(dirname "$0")/capture.py" "$V/scans_$1.npz" 20
+done
+kill -INT -- -$BR; kill -INT -- -$GZ
+for i in $(seq 1 30); do kill -0 -- -$GZ 2>/dev/null || kill -0 -- -$BR 2>/dev/null || break; sleep 0.5; done
+echo "--- leftovers ---"; pgrep -af "gz sim|parameter_bridge" | grep -v pgrep || echo none
+
+############ SOURCE: ~/thesis_data/lidar_check/capture.py ############
+#!/usr/bin/env python3
+"""Saves N raw LaserScans from /lidar_test into an npz (ranges, angles, stamps, frame, range limits).
+Usage: capture.py <out.npz> <n>"""
+import sys, time
+import numpy as np, rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import LaserScan
+
+out, n = sys.argv[1], int(sys.argv[2])
+rclpy.init()
+nd = Node('lidar_capture')
+got = []
+nd.create_subscription(LaserScan, '/lidar_test', lambda m: got.append(m), 50)
+t0 = time.time()
+while rclpy.ok() and len(got) < n + 3 and time.time() - t0 < 60:
+    rclpy.spin_once(nd, timeout_sec=0.2)
+got = got[3:]  # skip the first scans after (re)placement
+if not got:
+    print('NO SCANS'); sys.exit(1)
+m = got[0]
+np.savez(out, ranges=np.array([g.ranges for g in got], dtype=np.float64), angle_min=m.angle_min, angle_max=m.angle_max,
+         angle_increment=m.angle_increment, range_min=m.range_min, range_max=m.range_max, frame=m.header.frame_id,
+         stamps=np.array([g.header.stamp.sec + g.header.stamp.nanosec * 1e-9 for g in got]))
+print(f'{out}: {len(got)} scans, {len(m.ranges)} beams, angle_min {m.angle_min:.6f} angle_max {m.angle_max:.6f} '
+      f'increment {m.angle_increment:.6f} ({np.degrees(m.angle_increment):.4f} deg), range {m.range_min}..{m.range_max}, frame {m.header.frame_id!r}')
+nd.destroy_node(); rclpy.try_shutdown()
+
+############ SOURCE: ~/thesis_data/lidar_check/analyze.py ############
+#!/usr/bin/env python3
+"""Compares raw single-LiDAR scans with the ranges expected from the world geometry (2D ray cast in the scan plane).
+Geometry (two_way_road_world.sdf): walls N y 1.65..1.75, S y -1.75..-1.65, W x -10.1..-10.0, E x 10.0..10.1 (all 0.4 m
+tall); parked boxes 0.6 x 0.3 x 0.3 at (-6, 1.5), (-2, -1.5), (3, 1.5), (7, -1.5); SUV footprint = visual mesh extent
+x [-0.2036, 0.2147], y [-0.1057, 0.1113] at (x0, 0.8), yaw pi. Ego parked at (-9, -0.8), yaw 0; sensor at the variant's
+mount. The scan plane height is above ground, so a horizontal ray can only hit the ground if the plane is tilted or the
+renderer misbehaves: any finite return where nothing is expected is reported.
+Per beam: median of the 20 scans. Classes: match (|median - expected| <= 0.10 m), gap (expected a hit within range, got no
+return), extra (got a return where nothing is expected, or > 0.10 m short of the expected hit), of which self-hit (< 0.45 m
+from the sensor). Coverage: the bearings of all valid returns.
+Usage: analyze.py <variant_dir> <mount_x> <mount_y>
+"""
+import sys, math, os
+import numpy as np
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+
+V, mx, my = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
+EGO = (-9.0, -0.8)
+RECTS = [(-10.05, 10.05, 1.65, 1.75), (-10.05, 10.05, -1.75, -1.65), (-10.1, -10.0, -1.75, 1.75), (10.0, 10.1, -1.75, 1.75)]
+RECTS += [(cx - 0.3, cx + 0.3, cy - 0.15, cy + 0.15) for cx, cy in [(-6, 1.5), (-2, -1.5), (3, 1.5), (7, -1.5)]]
+FX, FY = (-0.2036, 0.2147), (-0.1057, 0.1113)
+
+
+def ray_rect(o, d, r):
+    x1, x2, y1, y2 = r
+    tmin, tmax = 0.0, np.inf
+    for oo, dd, lo, hi in ((o[0], d[0], x1, x2), (o[1], d[1], y1, y2)):
+        if abs(dd) < 1e-12:
+            if oo < lo or oo > hi:
+                return np.inf
+        else:
+            t1, t2 = (lo - oo) / dd, (hi - oo) / dd
+            tmin, tmax = max(tmin, min(t1, t2)), min(tmax, max(t1, t2))
+    return tmin if tmin <= tmax and tmin > 0 else np.inf
+
+
+def suv_rect(x0):
+    # yaw pi: SUV-frame x [a, b] maps to world x [x0 - b, x0 - a]; y likewise around 0.8
+    return (x0 - FX[1], x0 - FX[0], 0.8 - FY[1], 0.8 - FY[0])
+
+
+out = []
+for place, x0 in (('ahead', -6.5), ('beside', -8.9)):
+    z = np.load(os.path.join(V, f'scans_{place}.npz'))
+    R = z['ranges']; n = R.shape[1]
+    ang = float(z['angle_min']) + float(z['angle_increment']) * np.arange(n)
+    rmin, rmax = float(z['range_min']), float(z['range_max'])
+    o = (EGO[0] + mx, EGO[1] + my)
+    exp = np.array([min([ray_rect(o, (math.cos(a), math.sin(a)), r) for r in RECTS + [suv_rect(x0)]]) for a in ang])
+    exp_in = np.where(exp <= rmax, exp, np.inf)
+    fin = np.isfinite(R) & (R >= rmin) & (R <= rmax)
+    med = np.where(fin.mean(0) >= 0.5, np.nanmedian(np.where(fin, R, np.nan), axis=0), np.inf)
+    valid = np.isfinite(med)
+    match = valid & np.isfinite(exp_in) & (np.abs(med - exp_in) <= 0.10)
+    gap = ~valid & np.isfinite(exp_in)
+    extra = valid & (~np.isfinite(exp_in) | (med < exp_in - 0.10))
+    self_hit = valid & (med < 0.45)
+    longer = valid & np.isfinite(exp_in) & (med > exp_in + 0.10)
+    std = np.nanstd(np.where(fin, R, np.nan), axis=0)
+    degv = np.degrees(ang[valid])
+    print(f'{os.path.basename(V)} {place} (SUV at x {x0}): {n} beams, angles {np.degrees(ang[0]):.3f} .. {np.degrees(ang[-1]):.3f} deg '
+          f'(first-last separation {np.degrees((ang[-1] - ang[0]) % (2 * np.pi)):.3f} deg, increment {np.degrees(ang[1] - ang[0]):.4f})')
+    print(f'   valid returns {valid.sum()} / {n}; expected hits within range {np.isfinite(exp_in).sum()}; match {match.sum()}, gap {gap.sum()}, '
+          f'extra {extra.sum()} (self-hits < 0.45 m: {self_hit.sum()}), longer than expected {longer.sum()}')
+    if valid.any():
+        print(f'   bearings with returns: {degv.min():.1f} .. {degv.max():.1f} deg; largest run of consecutive missing beams where a hit was expected: '
+              f'{max((len(s) for s in np.split(np.arange(n), np.where(np.diff(gap.astype(int)) != 0)[0] + 1) if gap[s[0]]), default=0)} beams')
+    print(f'   per-beam stddev over 20 scans on matched beams: median {np.nanmedian(std[match]):.4f} m' if match.any() else '   no matched beams')
+    for k in np.where(extra)[0][:12]:
+        print(f'     EXTRA beam {k} ({np.degrees(ang[k]):+.1f} deg): measured {med[k]:.3f} m, expected {exp_in[k]:.3f}')
+    for k in np.where(gap)[0][:6]:
+        print(f'     GAP beam {k} ({np.degrees(ang[k]):+.1f} deg): no return, expected {exp_in[k]:.3f} m')
+    out.append((place, ang, med, exp_in, x0, o))
+fig, axs = plt.subplots(1, 2, figsize=(16, 5))
+for ax, (place, ang, med, exp_in, x0, o) in zip(axs, out):
+    for r in RECTS + [suv_rect(x0)]:
+        ax.add_patch(plt.Rectangle((r[0], r[2]), r[1] - r[0], r[3] - r[2], fill=False, color='0.4'))
+    v = np.isfinite(med)
+    ax.scatter(o[0] + med[v] * np.cos(ang[v]), o[1] + med[v] * np.sin(ang[v]), s=4, c='tab:red', label='measured (median of 20 scans)')
+    e = np.isfinite(exp_in)
+    ax.scatter(o[0] + exp_in[e] * np.cos(ang[e]), o[1] + exp_in[e] * np.sin(ang[e]), s=1, c='tab:blue', label='expected from geometry')
+    ax.plot(*o, 'k^'); ax.set_aspect('equal'); ax.set_xlim(-10.5, 3.5); ax.set_ylim(-2.2, 2.2)
+    ax.set_title(f'{os.path.basename(V)}: SUV {place}'); ax.legend(fontsize=7, loc='lower right')
+fig.tight_layout(); fig.savefig(os.path.join(V, 'scan_vs_geometry.png'), dpi=110)
