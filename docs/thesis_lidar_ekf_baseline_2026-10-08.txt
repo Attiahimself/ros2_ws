@@ -1,0 +1,363 @@
+SINGLE LD19-CLASS LIDAR ADOPTED, EKF IMU GAIN, AND THE FIRST REALISTIC-STACK LOCALIZATION BASELINE
+==================================================================================================
+Project : Cross-Modal Dynamic Point Masking for Robust 2D SLAM (thesis simulation)
+Date    : 2026-10-08
+Run by  : Claude Code (claude-opus-5-5), at the project owner's request
+Repos   : package repo (never pushed) c0fea3c (LiDAR); Stage 1 pieces 4-6 were already committed as 885e48f, e7975e5,
+          f18e882 (docs/thesis_stage1_lidar_2026-10-08.txt) before this request arrived. ros2_ws: this file + scripts.
+Data    : ~/thesis_data/stage1/{s2_lidar_drive, ekf_ablation, baseline_r1..r3, baseline_r1_offline}
+
+####################################################################################################
+1. SINGLE LD19-CLASS LIDAR (package c0fea3c)
+####################################################################################################
+Change: one gpu_lidar on the `laser` link at base_link + (0.17, 0, 0.09), exactly as tested in the throwaway check: 450
+beams, 0.8 deg, -180 .. +179.2 deg, 0.02-12 m, gaussian range noise 0.02 m, 10 Hz, no own visual / collision; gz topic
+scan bridged straight to /scan. Removed: the four lidar_link_* links and joints, their four bridge entries, scan_merger
+(launch, CMake, source). cross_modal_scan_filter: the camera offset is now relative to the laser frame (0.57 - 0.17 =
+0.40 m; it was 0.57 with the laser at the base_link origin). The node is not in the default launch; changed so its
+geometry is not silently wrong.
+VERIFIED  one full-stack drive (scripts/stage2_check_lidar.py; truth used only to ray-cast the expected ranges):
+  /scan 10.000 Hz, frame 'laser', 450 beams in every scan, -180.0000 .. 179.2000 deg at 0.8000 deg: first-last
+  separation 359.2 deg (no wrap-around duplicate, no gap).
+  225 900 beams compared: 218 099 valid returns, 213 562 match the world within 0.10 m (97.9 %).
+  Self-hits (< 0.30 m): 0.
+  Returns where nothing is expected: 34, all explained, none on the ground (s2_lidar_nothing_expected.txt):
+    29 on the SUV at 9-12 m, 0.12-0.35 m from its centre (outside the visual-mesh footprint used by the ray cast, inside
+    footprint + 0.15 m); 4 at the 12 m range limit (walls at 12.002-12.007 m read just under 12 m with the noise);
+    1 on parked_box_2's corner.  => no ground hits.
+  Gaps: 104 beams (0.05 % of expected hits), median expected range 11.1 m, 54 within 1 m of the 12 m limit.
+  Short of the expected hit by > 0.10 m: 326 (median 0.124 m short, median range 7.3 m: corners and shallow incidence)
+  plus 1625 at grazing incidence (< 15 deg). Long: 2038 grazing, 428 SUV beams (footprint larger than the SUV's
+  cross-section at the scan height), 86 other (box corners).
+  SUV visible in EVERY scan where it was within range: ahead 107/107, beside 32/32, behind 103/103.
+Notes the owner asked to record:
+  - The ~4 cm scan-height window (above the chassis visual top, 0.1375 m above ground; below the SUV top, 0.179 m) is a
+    SIMULATION-SCALE constraint: the SUV model is 0.179 m tall. A real LD19 on a real car would not have it.
+  - Beams that graze a wall (incidence below ~15 deg) read up to ~0.36 m long (and some short): a known GPU depth-rendering
+    effect, the same in every gpu_lidar configuration tested. They must NOT be counted as SUV points in any evaluation;
+    SUV ground truth stays the footprint + margin test on the true SUV pose (ORACLE-B rule).
+  - Why the September single-LiDAR attempt failed (package caca14e~1): the sensor sat INSIDE its own 3.5 cm visual +
+    collision cylinder; its horizontal span was 0 .. 2 pi with 448 samples, so the first and last beam pointed the same
+    way (duplicate); its <ignition_frame_id> tag is ignored by Harmonic (frame mismatch). The recorded symptom, "reliable
+    ranges only in a ~90 deg cone", does NOT reproduce today: that exact configuration returns full 360 deg coverage in
+    the installed Gazebo Harmonic (docs/thesis_stage1_lidar_2026-10-08.txt, LIDAR (b)). Its root cause is NOT VERIFIED.
+  - Stage 3 cameras must stay out of the scan plane (z 0.09 in base_link, 0.1525 m above ground).
+Consequences NOT yet handled: every offline tool that assumes 448 beams or laser = base_link (drift_extract, drift_masks,
+  stage4_masks, oracle_a360, layout_masks, gate_sweep) must be generalised before reuse with new recordings.
+
+####################################################################################################
+2. STAGE 1 PIECES 4-6: CHECKS ADDED NOW
+####################################################################################################
+(Ground truth off /tf, EKF, SLAM on odom were committed and verified before this request; see the Stage 1 file. Added:)
+VERIFIED  the true pose is used only for scoring and by the test-rig drivers: `ros2 topic info -v /odom_combined` during a
+          drive lists 1 publisher (ros_gz_bridge) and 3 subscribers: rosbag2_recorder (scoring data), scan_band_check
+          (the run script's stop trigger) and ego_vehicle_driver (test rig). No method node (ekf_filter_node, slam_toolbox,
+          wheel_odom_noise) subscribes; odom_combined -> base_link on /tf: 0 messages in every drive.
+VERIFIED  EKF gain from the IMU, on IDENTICAL inputs: each drive's recorded /wheel/odom, /imu and /tf_static replayed offline
+          into (a) the committed EKF (wheel vx, vy + gyro yaw rate) and (b) a wheel-only EKF (wheel vx, vy, yaw rate)
+          (scripts/stage1_ekf_replay.sh, stage1_ekf_score.py). Replay = live: LiDAR drive live RMS 0.2695 m vs offline
+          0.2679 m.
+            drive (drawn scale / steering bias)   heading final: wheel only -> +IMU   position RMS: wheel only -> +IMU
+            r3   (-0.07 %, +1.25 deg)             +70.36 -> +1.07 deg                  6.324 -> 0.077 m
+            r2   (-2.18 %, +0.63 deg)             +33.82 -> +1.60 deg                  3.140 -> 0.294 m
+            p456 (+0.48 %, +0.21 deg)             +12.08 -> -0.66 deg                  1.156 -> 0.087 m
+            r1   (-4.23 %, -0.14 deg)              -8.34 -> -2.64 deg                  0.922 -> 0.576 m
+            lidar drive (+1.46 %, +0.05 deg)       +2.62 -> -2.42 deg                  0.374 -> 0.268 m
+          The IMU removes the steering-bias heading drift (gain grows with the bias). What remains is the gyro's per-run
+          turn-on bias (~1-2.6 deg over a pass) and the wheel scale error, which no gyro corrects (r1: -4.2 % scale ->
+          0.86 m final).
+VERIFIED  SLAM runs cleanly on the EKF output: in all four full-stack drives, 0 SLAM / EKF / TF warning or error lines
+          before shutdown (only the startup "minimum laser range" notice); slam_map -> odom at ~10 Hz.
+VERIFIED  no dropped scans: SLAM processed 95 / 96 / 120 scans (r1 / r2 / r3) of ~500, and an OFFLINE replay of r1's
+          scans and EKF TF into a fresh SLAM (no simulator load) processed exactly the same 95. The count is SLAM
+          Toolbox's own gate (minimum_travel_distance 0.1 m AND minimum_time_interval 0.2 s): at 0.5 m/s the ego moves
+          exactly 0.1 m per 0.2 s, so a slightly under-scaled odometry (r1 -4.2 %, r2 -2.2 %) misses the gate and SLAM
+          takes every third scan instead of every second (r3, scale -0.07 %: 120). With perfect odometry the replays
+          processed 169. This is a property of the committed thresholds at this exact speed, worth knowing for later
+          stages (NOT changed).
+
+####################################################################################################
+3. FIRST REALISTIC-STACK BASELINE: 3 RAW DRIVES (no masking)
+####################################################################################################
+Stack: single LD19-class LiDAR, wheel odometry with the error model (fresh random draw per drive), BMI088-class IMU,
+EKF, SLAM Toolbox (committed params) on the EKF frame. Metric = the drift experiment's: SLAM's base_link estimate
+(slam_map -> odom o odom -> base_link) aligned at the start pose, vs the true pose, from the first SLAM transform to 5 s
+after the ego stops (scripts/stage1_check_ekf_slam.py). Truth used only for scoring.
+VERIFIED  per drive:
+              drawn errors              SLAM RMS   final    max      heading final | EKF RMS / final | wheel-only RMS
+  r1          scale -4.23 %, -0.14 deg  0.0925 m   0.1543   0.1543   -0.652 deg    | 0.547 / 0.861   | 0.862
+  r2          scale -2.18 %, +0.63 deg  0.0893 m   0.1306   0.1404   +0.111 deg    | 0.279 / 0.439   | 2.926
+  r3          scale -0.07 %, +1.25 deg  0.0461 m   0.0553   0.0847   +0.200 deg    | 0.071 / 0.127   | 5.876
+  mean +- sd                            0.0760 +- 0.0259 | 0.1134 +- 0.0517 | 0.1265 +- 0.0368
+  SLAM's final correction slam_map -> odom: r1 (+0.90, -0.31) m / +1.8 deg; r2 (+0.52, +0.22) / -1.4 deg; r3 (+0.08, +0.10)
+  / -0.8 deg: SLAM corrects most of the EKF's drift (EKF final 0.13-0.86 m -> SLAM final 0.06-0.15 m).
+  Stop clearances 0.733 / 0.734 / 0.737 m.
+COMPARISON with the old "perfect odometry" baseline (RAW, ground-truth odometry, 4-LiDAR rig; drift recordings s1-s5):
+              NEW (realistic, n = 3)        OLD (perfect odometry, n = 5)      NEW / OLD   test (3 vs 5)
+  RMS         0.0760 +- 0.0259              0.0568 +- 0.0182                   1.34        ranges overlap, Welch p=0.34, MW p=0.39
+  final       0.1134 +- 0.0517              0.0860 +- 0.0360                   1.32        overlap, Welch p=0.48, MW p=0.79
+  max         0.1265 +- 0.0368              0.0890 +- 0.0344                   1.42        overlap, Welch p=0.23, MW p=0.14
+  (exact Mann-Whitney floor at 3 vs 5: 0.036)
+Reading: with realistic odometry and LiDAR the SLAM error is about a third higher on average, and the spread is set by
+  the per-drive odometry draw (r1 with -4.2 % scale error is the worst, r3 the best). At n = 3 vs 5 the difference is not
+  significant and the ranges overlap. The comparison mixes two changes (odometry AND LiDAR), so it does not attribute the
+  increase to either. This is the first non-perfect-odometry localization number of the project; every earlier one is
+  the perfect-odometry baseline.
+NOT VERIFIED  more drives (n = 3); turning manoeuvres; whether the drift-experiment conditions (masking) separate under the
+  realistic stack (not run: no experiments in this stage).
+
+############ RAW ############
+--- LiDAR drive: run log + probe ---
+21:43:05 run /home/attiahimself/thesis_data/stage1/s2_lidar_drive: launch args [rviz:=false slam:=true], topics [/scan /tf /tf_static /odom_combined /odometry/filtered /wheel/odom /wheel/odom_raw /imu /crossing_vehicle/odom /map /clock], package HEAD f18e882 (+ uncommitted: 7 files)
+21:44:02 stopping recorder, then launch
+--- leftovers ---
+none
+$ source /opt/ros/humble/setup.bash; ros2 topic info -v /odom_combined | grep -E 'Node name|Endpoint type|Topic type|Publisher count|Subscription count'; echo ---; ros2 topic info /scan; ros2 node list
+Publisher count: 1
+Node name: ros_gz_bridge
+Node namespace: /
+Topic type: nav_msgs/msg/Odometry
+Endpoint type: PUBLISHER
+Subscription count: 3
+Node name: rosbag2_recorder
+Node namespace: /
+Topic type: nav_msgs/msg/Odometry
+Endpoint type: SUBSCRIPTION
+Node name: scan_band_check
+Node namespace: /
+Topic type: nav_msgs/msg/Odometry
+Endpoint type: SUBSCRIPTION
+Node name: ego_vehicle_driver
+Node namespace: /
+Topic type: nav_msgs/msg/Odometry
+Endpoint type: SUBSCRIPTION
+---
+Type: sensor_msgs/msg/LaserScan
+Publisher count: 1
+Subscription count: 3
+/crossing_vehicle_driver
+/ego_vehicle_driver
+/ekf_filter_node
+/path_steering_kmph_node
+/robot_state_publisher
+/ros_gz_bridge
+/rosbag2_recorder
+/scan_band_check
+/slam_supervisor
+/slam_toolbox
+/transform_listener_impl_59a51848eae0
+/transform_listener_impl_5f018f91e280
+/transform_listener_impl_62be996fb9e0
+/wheel_odom_noise
+wheel odometry error model: scale error +1.459 %, steering bias +0.0466 deg (drawn, seed -1); speed noise 0.02 m/s, steering noise 0.50 deg, wheel_base 0.3187 m
+Ego stop point reached at x = 7.621 m (stop_x 7.62); commanding 0.
+Crossing vehicle stop point reached at odom x = 16.629 m (world x = -7.629 m); commanding 0.
+--- LiDAR check (stage2_check_lidar.py) ---
+/scan: 503 messages over 50.2 s sim -> 10.000 Hz; frame 'laser'; beams per scan {450}; angle_min -180.0000 deg, angle_max 179.2000 deg, increment 0.8000 deg, first-last separation 359.2000 deg (a duplicate would show 0), range 0.019999999552965164..12.0
+beams compared 225900: valid returns 218099, expected hits within range 218169; match 213562, gap 104, extra 360 (self-hits < 0.30 m: 0; returns where NOTHING is expected, i.e. ground / phantom hits: 34; short of the expected hit: 326), long: SUV 428, grazing 2038, other 86; short at grazing incidence 1625
+SUV visible (scans with >= 1 return on the SUV footprint + 0.15 m / scans with the SUV within range): ahead 107/107, beside 32/32, behind 103/103
+extra: 360 beams
+   t 0.10 s, beam -7.2 deg: measured 6.461, expected 6.582 short, incidence 82.8
+   t 0.10 s, beam +19.2 deg: measured 7.337, expected 7.450 short, incidence 19.2
+   t 0.20 s, beam -7.2 deg: measured 6.455, expected 6.582 short, incidence 82.8
+   t 0.20 s, beam +16.0 deg: measured 8.771, expected 8.888 short, incidence 16.0
+   t 0.30 s, beam -7.2 deg: measured 6.465, expected 6.582 short, incidence 82.8
+   t 0.40 s, beam -7.2 deg: measured 6.472, expected 6.582 short, incidence 82.8
+   t 0.50 s, beam -7.2 deg: measured 6.473, expected 6.582 short, incidence 82.8
+   t 0.60 s, beam -7.2 deg: measured 6.464, expected 6.582 short, incidence 82.8
+   t 0.70 s, beam -7.2 deg: measured 6.430, expected 6.580 short, incidence 82.8
+   t 0.70 s, beam +18.4 deg: measured 7.661, expected 7.762 short, incidence 18.4
+long_other: 86 beams
+   t 2.40 s, beam +27.2 deg: measured 5.462, expected 5.360 incidence 27.2
+   t 2.70 s, beam +36.8 deg: measured 4.123, expected 3.589 incidence 36.8
+   t 3.40 s, beam +38.4 deg: measured 3.905, expected 3.461 incidence 38.4
+   t 4.10 s, beam +11.2 deg: measured 11.226, expected 11.100 incidence 78.8
+   t 5.50 s, beam +48.8 deg: measured 3.290, expected 2.857 incidence 48.8
+   t 5.90 s, beam +52.0 deg: measured 3.110, expected 2.728 incidence 52.0
+   t 6.10 s, beam +53.6 deg: measured 3.079, expected 2.671 incidence 53.6
+   t 6.70 s, beam +59.2 deg: measured 2.863, expected 2.503 incidence 59.2
+   t 7.10 s, beam +63.2 deg: measured 2.722, expected 2.409 incidence 63.2
+   t 7.30 s, beam +65.6 deg: measured 2.738, expected 2.361 incidence 65.6
+gap: 104 beams
+   t 0.10 s, beam +10.4 deg: measured inf, expected 11.910 
+   t 0.20 s, beam +10.4 deg: measured inf, expected 11.910 
+   t 0.30 s, beam +10.4 deg: measured inf, expected 11.910 
+   t 0.40 s, beam +10.4 deg: measured inf, expected 11.910 
+   t 0.50 s, beam +10.4 deg: measured inf, expected 11.910 
+   t 0.60 s, beam +10.4 deg: measured inf, expected 11.910 
+   t 0.70 s, beam +10.4 deg: measured inf, expected 11.910 
+   t 0.80 s, beam +10.4 deg: measured inf, expected 11.910 
+   t 0.90 s, beam +10.4 deg: measured inf, expected 11.910 
+   t 1.00 s, beam +10.4 deg: measured inf, expected 11.910 
+--- returns where nothing was expected, gaps, short returns ---
+34 returns where nothing was expected within 12 m:
+  t   8.80 s beam   +8.8 deg: measured 11.889 m; nearest geometry along the ray at 16.015 m (beyond the 12 m limit by 4.015 m)
+  t   8.90 s beam   +8.8 deg: measured 11.736 m; nearest geometry along the ray at 16.015 m (beyond the 12 m limit by 4.015 m)
+  t   9.30 s beam   +7.2 deg: measured 11.474 m; nearest geometry along the ray at 15.814 m (beyond the 12 m limit by 3.814 m)
+  t   9.30 s beam   +8.8 deg: measured 11.495 m; nearest geometry along the ray at 15.876 m (beyond the 12 m limit by 3.876 m)
+  t   9.40 s beam   +7.2 deg: measured 11.215 m; nearest geometry along the ray at 15.764 m (beyond the 12 m limit by 3.764 m)
+  t   9.40 s beam   +8.8 deg: measured 11.395 m; nearest geometry along the ray at 15.826 m (beyond the 12 m limit by 3.826 m)
+  t   9.50 s beam   +7.2 deg: measured 11.133 m; nearest geometry along the ray at 15.713 m (beyond the 12 m limit by 3.713 m)
+  t   9.50 s beam   +8.8 deg: measured 11.251 m; nearest geometry along the ray at 15.775 m (beyond the 12 m limit by 3.775 m)
+  t   9.60 s beam   +7.2 deg: measured 11.476 m; nearest geometry along the ray at 15.663 m (beyond the 12 m limit by 3.663 m)
+  t   9.60 s beam   +8.8 deg: measured 11.159 m; nearest geometry along the ray at 15.724 m (beyond the 12 m limit by 3.724 m)
+  t   9.70 s beam   +7.2 deg: measured 11.431 m; nearest geometry along the ray at 15.612 m (beyond the 12 m limit by 3.612 m)
+  t  10.00 s beam   +9.6 deg: measured 10.665 m; nearest geometry along the ray at 14.691 m (beyond the 12 m limit by 2.691 m)
+  t  10.40 s beam   +9.6 deg: measured 10.423 m; nearest geometry along the ray at 14.691 m (beyond the 12 m limit by 2.691 m)
+  t  10.50 s beam   +9.6 deg: measured 10.257 m; nearest geometry along the ray at 14.691 m (beyond the 12 m limit by 2.691 m)
+  t  10.90 s beam  +10.4 deg: measured 9.762 m; nearest geometry along the ray at 13.572 m (beyond the 12 m limit by 1.572 m)
+  t  11.30 s beam  +10.4 deg: measured 9.498 m; nearest geometry along the ray at 13.572 m (beyond the 12 m limit by 1.572 m)
+  t  11.70 s beam  +11.2 deg: measured 8.986 m; nearest geometry along the ray at 12.614 m (beyond the 12 m limit by 0.614 m)
+  t  16.90 s beam   +8.0 deg: measured 12.000 m; nearest geometry along the ray at 12.006 m (beyond the 12 m limit by 0.006 m)
+  t  17.00 s beam   +9.6 deg: measured 12.000 m; nearest geometry along the ray at 12.007 m (beyond the 12 m limit by 0.007 m)
+  t  24.40 s beam +171.2 deg: measured 11.957 m; nearest geometry along the ray at 12.002 m (beyond the 12 m limit by 0.002 m)
+  t  30.40 s beam +169.6 deg: measured 9.501 m; nearest geometry along the ray at 13.572 m (beyond the 12 m limit by 1.572 m)
+  t  31.20 s beam +170.4 deg: measured 10.264 m; nearest geometry along the ray at 14.691 m (beyond the 12 m limit by 2.691 m)
+  t  31.30 s beam +170.4 deg: measured 10.392 m; nearest geometry along the ray at 14.691 m (beyond the 12 m limit by 2.691 m)
+  t  31.60 s beam +172.8 deg: measured 11.187 m; nearest geometry along the ray at 15.584 m (beyond the 12 m limit by 3.584 m)
+  t  31.80 s beam -176.0 deg: measured 7.839 m; nearest geometry along the ray at 12.185 m (beyond the 12 m limit by 0.185 m)
+  t  32.00 s beam +172.8 deg: measured 11.408 m; nearest geometry along the ray at 15.785 m (beyond the 12 m limit by 3.785 m)
+  t  32.10 s beam +171.2 deg: measured 11.164 m; nearest geometry along the ray at 15.898 m (beyond the 12 m limit by 3.898 m)
+  t  32.10 s beam +172.8 deg: measured 11.464 m; nearest geometry along the ray at 15.836 m (beyond the 12 m limit by 3.836 m)
+  t  32.20 s beam +171.2 deg: measured 11.271 m; nearest geometry along the ray at 15.948 m (beyond the 12 m limit by 3.948 m)
+  t  32.20 s beam +172.8 deg: measured 11.467 m; nearest geometry along the ray at 15.886 m (beyond the 12 m limit by 3.886 m)
+  t  32.30 s beam +171.2 deg: measured 11.381 m; nearest geometry along the ray at 15.999 m (beyond the 12 m limit by 3.999 m)
+  t  32.30 s beam +172.8 deg: measured 11.402 m; nearest geometry along the ray at 15.936 m (beyond the 12 m limit by 3.936 m)
+  t  32.40 s beam +171.2 deg: measured 11.486 m; nearest geometry along the ray at 16.015 m (beyond the 12 m limit by 4.015 m)
+  t  32.40 s beam +172.8 deg: measured 11.468 m; nearest geometry along the ray at 15.987 m (beyond the 12 m limit by 3.987 m)
+positions of the "nothing expected" returns, relative to the SUV (true pose):
+  t   8.80: point (  5.81,  1.02); ego x  -6.11; SUV (  6.11, 0.80); point - SUV = (-0.30, +0.22); range from laser 11.89
+  t   8.90: point (  5.71,  1.00); ego x  -6.06; SUV (  6.06, 0.80); point - SUV = (-0.35, +0.20); range from laser 11.74
+  t   9.30: point (  5.69,  0.64); ego x  -5.86; SUV (  5.86, 0.80); point - SUV = (-0.17, -0.16); range from laser 11.47
+  t   9.30: point (  5.67,  0.96); ego x  -5.86; SUV (  5.86, 0.80); point - SUV = (-0.19, +0.16); range from laser 11.50
+  t   9.40: point (  5.49,  0.61); ego x  -5.81; SUV (  5.81, 0.80); point - SUV = (-0.32, -0.19); range from laser 11.22
+  t   9.40: point (  5.62,  0.94); ego x  -5.81; SUV (  5.81, 0.80); point - SUV = (-0.19, +0.14); range from laser 11.39
+  t   9.50: point (  5.46,  0.60); ego x  -5.76; SUV (  5.76, 0.80); point - SUV = (-0.30, -0.20); range from laser 11.13
+  t   9.50: point (  5.53,  0.92); ego x  -5.76; SUV (  5.76, 0.80); point - SUV = (-0.23, +0.12); range from laser 11.25
+  t   9.60: point (  5.85,  0.64); ego x  -5.71; SUV (  5.71, 0.80); point - SUV = (+0.14, -0.16); range from laser 11.48
+  t   9.60: point (  5.49,  0.91); ego x  -5.71; SUV (  5.71, 0.80); point - SUV = (-0.22, +0.11); range from laser 11.16
+  t   9.70: point (  5.85,  0.63); ego x  -5.66; SUV (  5.66, 0.80); point - SUV = (+0.19, -0.17); range from laser 11.43
+  t  10.00: point (  5.18,  0.98); ego x  -5.51; SUV (  5.51, 0.80); point - SUV = (-0.33, +0.18); range from laser 10.66
+  t  10.40: point (  5.14,  0.94); ego x  -5.31; SUV (  5.31, 0.80); point - SUV = (-0.17, +0.14); range from laser 10.42
+  t  10.50: point (  5.02,  0.91); ego x  -5.26; SUV (  5.26, 0.80); point - SUV = (-0.24, +0.11); range from laser 10.26
+  t  10.90: point (  4.71,  0.96); ego x  -5.06; SUV (  5.06, 0.80); point - SUV = (-0.35, +0.16); range from laser 9.76
+  t  11.30: point (  4.65,  0.91); ego x  -4.86; SUV (  4.86, 0.80); point - SUV = (-0.21, +0.11); range from laser 9.50
+  t  11.70: point (  4.33,  0.95); ego x  -4.66; SUV (  4.66, 0.80); point - SUV = (-0.33, +0.15); range from laser 8.99
+  t  16.90: point (  9.99,  0.87); ego x  -2.06; SUV (  2.06, 0.80); point - SUV = (+7.93, +0.07); range from laser 12.00
+  t  17.00: point (  9.99,  1.20); ego x  -2.01; SUV (  2.01, 0.80); point - SUV = (+7.98, +0.40); range from laser 12.00
+  t  24.40: point ( -9.96,  1.03); ego x   1.69; SUV ( -1.69, 0.80); point - SUV = (-8.27, +0.23); range from laser 11.96
+  t  30.40: point ( -4.48,  0.92); ego x   4.69; SUV ( -4.69, 0.80); point - SUV = (+0.21, +0.12); range from laser 9.50
+  t  31.20: point ( -4.86,  0.91); ego x   5.09; SUV ( -5.09, 0.80); point - SUV = (+0.23, +0.11); range from laser 10.26
+  t  31.30: point ( -4.94,  0.93); ego x   5.14; SUV ( -5.14, 0.80); point - SUV = (+0.20, +0.13); range from laser 10.39
+  t  31.60: point ( -5.64,  0.60); ego x   5.29; SUV ( -5.29, 0.80); point - SUV = (-0.35, -0.20); range from laser 11.19
+  t  31.80: point ( -2.26, -1.35); ego x   5.39; SUV ( -5.39, 0.80); point - SUV = (+3.13, -2.15); range from laser 7.84
+  t  32.00: point ( -5.66,  0.63); ego x   5.49; SUV ( -5.49, 0.80); point - SUV = (-0.17, -0.17); range from laser 11.41
+  t  32.10: point ( -5.32,  0.91); ego x   5.54; SUV ( -5.54, 0.80); point - SUV = (+0.22, +0.11); range from laser 11.16
+  t  32.10: point ( -5.66,  0.64); ego x   5.54; SUV ( -5.54, 0.80); point - SUV = (-0.12, -0.16); range from laser 11.46
+  t  32.20: point ( -5.38,  0.92); ego x   5.59; SUV ( -5.59, 0.80); point - SUV = (+0.21, +0.12); range from laser 11.27
+  t  32.20: point ( -5.62,  0.64); ego x   5.59; SUV ( -5.59, 0.80); point - SUV = (-0.03, -0.16); range from laser 11.47
+  t  32.30: point ( -5.44,  0.94); ego x   5.64; SUV ( -5.64, 0.80); point - SUV = (+0.20, +0.14); range from laser 11.38
+  t  32.30: point ( -5.50,  0.63); ego x   5.64; SUV ( -5.64, 0.80); point - SUV = (+0.14, -0.17); range from laser 11.40
+  t  32.40: point ( -5.49,  0.96); ego x   5.69; SUV ( -5.69, 0.80); point - SUV = (+0.20, +0.16); range from laser 11.49
+  t  32.40: point ( -5.52,  0.64); ego x   5.69; SUV ( -5.69, 0.80); point - SUV = (+0.17, -0.16); range from laser 11.47
+gaps: 104 beams; expected range of the missed hit: min 7.66 m, median 11.07 m; within 1 m of the 12 m limit: 54
+short returns (non-grazing classification): 326; shortfall min 0.100 median 0.124 max 2.929 m; measured range min 0.54 median 7.34 m
+
+--- EKF ablation (stage1_ekf_score.py; configs ~/thesis_data/stage1/ekf_ablation/ekf_wheel_imu.yaml / ekf_wheel_only.yaml) ---
+live EKF (wheel + IMU, in the drive): 2509 samples over 50.2 s | position error RMS 0.2695 m, final 0.4227 m, max 0.4238 m | heading final -2.435 deg, max |.| 2.436 deg
+offline replay: wheel + IMU (committed): 2505 samples over 50.1 s | position error RMS 0.2679 m, final 0.4200 m, max 0.4210 m | heading final -2.423 deg, max |.| 2.426 deg
+offline replay: wheel only (no IMU): 2506 samples over 50.1 s | position error RMS 0.3741 m, final 0.5892 m, max 0.5898 m | heading final +2.624 deg, max |.| 2.631 deg
+p456 offline: wheel + IMU         : 2507 samples over 50.1 s | position error RMS 0.0868 m, final 0.1295 m, max 0.1320 m | heading final -0.661 deg, max |.| 0.665 deg
+p456 offline: wheel only          : 2508 samples over 50.1 s | position error RMS 1.1564 m, final 1.9071 m, max 1.9074 m | heading final +12.079 deg, max |.| 12.083 deg
+Traceback (most recent call last):
+  File "/home/attiahimself/ros2_ws/scripts/stage1_ekf_score.py", line 15, in <module>
+    label, d = arg.split('=', 1)
+ValueError: not enough values to unpack (expected 2, got 1)
+r1_wheel+IMU                      : 2505 samples over 50.1 s | position error RMS 0.5758 m, final 0.8600 m, max 0.8621 m | heading final -2.642 deg, max |.| 2.649 deg
+r1_wheel_only                     : 2505 samples over 50.1 s | position error RMS 0.9218 m, final 1.4722 m, max 1.4729 m | heading final -8.335 deg, max |.| 8.336 deg
+r2_wheel+IMU                      : 2487 samples over 49.7 s | position error RMS 0.2939 m, final 0.4392 m, max 0.4412 m | heading final +1.603 deg, max |.| 1.606 deg
+r2_wheel_only                     : 2487 samples over 49.7 s | position error RMS 3.1397 m, final 5.1950 m, max 5.1950 m | heading final +33.818 deg, max |.| 33.818 deg
+r3_wheel+IMU                      : 2542 samples over 50.8 s | position error RMS 0.0766 m, final 0.1276 m, max 0.1276 m | heading final +1.073 deg, max |.| 1.073 deg
+r3_wheel_only                     : 2542 samples over 50.8 s | position error RMS 6.3238 m, final 10.4819 m, max 10.4824 m | heading final +70.357 deg, max |.| 70.363 deg
+wheel-only config diff:
+5c5,6
+< # Fused: wheel vx and vy (vy = 0 from the non-holonomic constraint), IMU yaw rate. Wheel yaw rate is not fused: a
+---
+> # ABLATION (wheel only, no IMU): fused wheel vx, vy AND the wheel yaw rate; imu0 removed.
+> # Original: wheel vx and vy (vy = 0 from the non-holonomic constraint), IMU yaw rate. Wheel yaw rate is not fused: a
+21c22
+<     odom0_config: [false, false, false, false, false, false, true,  true,  false, false, false, false, false, false, false]
+---
+>     odom0_config: [false, false, false, false, false, false, true,  true,  false, false, false, true,  false, false, false]
+26,31d26
+<     imu0: /imu
+<     imu0_config:  [false, false, false, false, false, false, false, false, false, false, false, true,  false, false, false]
+<     imu0_differential: false
+<     imu0_relative: false
+<     imu0_queue_size: 20
+<     imu0_remove_gravitational_acceleration: true
+
+--- baseline r1: run log ---
+21:50:55 run /home/attiahimself/thesis_data/stage1/baseline_r1: launch args [rviz:=false slam:=true], topics [/scan /tf /tf_static /odom_combined /odometry/filtered /wheel/odom /imu /pose /map /crossing_vehicle/odom /clock], package HEAD c0fea3c (+ uncommitted: 1 files)
+21:51:51 stopping recorder, then launch
+--- leftovers ---
+none
+wheel odometry error model: scale error -4.233 %, steering bias -0.1433 deg (drawn, seed -1); speed noise 0.02 m/s, steering noise 0.50 deg, wheel_base 0.3187 m
+Ego stop point reached at x = 7.624 m (stop_x 7.62); commanding 0.
+Crossing vehicle stop point reached at odom x = 16.625 m (world x = -7.625 m); commanding 0.
+--- r1 check ---
+ground-truth pair odom_combined -> base_link on /tf: 0 messages (must be 0)
+rates over 50.2 s sim: /odometry/filtered 50.02 Hz, odom->base_link TF 50.02 Hz, /imu 200.08 Hz, /wheel/odom 50.02 Hz, slam_map->odom TF 501 messages
+wheel odometry (dead reck.)  over  46.5 s (2324 true-pose samples): position error RMS 0.8615 m, final 1.4760 m, max 1.4766 m | heading error final -8.411 deg, max |.| 8.411 deg
+EKF (odom -> base_link)      over  46.5 s (2324 true-pose samples): position error RMS 0.5465 m, final 0.8606 m, max 0.8629 m | heading error final -2.463 deg, max |.| 2.467 deg
+SLAM (slam_map -> base_link) over  46.1 s (2305 true-pose samples): position error RMS 0.0925 m, final 0.1543 m, max 0.1543 m | heading error final -0.652 deg, max |.| 0.656 deg
+SLAM correction slam_map -> odom at the end: (+0.9014, -0.3076, +1.800 deg)
+ego stop (true pose): final x 8.8845, wall clearance 0.734 m
+
+--- baseline r2: run log ---
+21:51:54 run /home/attiahimself/thesis_data/stage1/baseline_r2: launch args [rviz:=false slam:=true], topics [/scan /tf /tf_static /odom_combined /odometry/filtered /wheel/odom /imu /pose /map /crossing_vehicle/odom /clock], package HEAD c0fea3c (+ uncommitted: 1 files)
+21:52:50 stopping recorder, then launch
+--- leftovers ---
+none
+wheel odometry error model: scale error -2.175 %, steering bias +0.6263 deg (drawn, seed -1); speed noise 0.02 m/s, steering noise 0.50 deg, wheel_base 0.3187 m
+Ego stop point reached at x = 7.623 m (stop_x 7.62); commanding 0.
+Crossing vehicle stop point reached at odom x = 16.636 m (world x = -7.636 m); commanding 0.
+--- r2 check ---
+ground-truth pair odom_combined -> base_link on /tf: 0 messages (must be 0)
+rates over 49.8 s sim: /odometry/filtered 50.02 Hz, odom->base_link TF 50.02 Hz, /imu 200.08 Hz, /wheel/odom 50.00 Hz, slam_map->odom TF 498 messages
+wheel odometry (dead reck.)  over  46.3 s (2314 true-pose samples): position error RMS 2.9256 m, final 5.2029 m, max 5.2029 m | heading error final +33.848 deg, max |.| 33.848 deg
+EKF (odom -> base_link)      over  46.3 s (2314 true-pose samples): position error RMS 0.2792 m, final 0.4387 m, max 0.4409 m | heading error final +1.520 deg, max |.| 1.521 deg
+SLAM (slam_map -> base_link) over  45.9 s (2295 true-pose samples): position error RMS 0.0893 m, final 0.1306 m, max 0.1404 m | heading error final +0.111 deg, max |.| 0.238 deg
+SLAM correction slam_map -> odom at the end: (+0.5218, +0.2220, -1.400 deg)
+ego stop (true pose): final x 8.8855, wall clearance 0.733 m
+
+--- baseline r3: run log ---
+21:52:53 run /home/attiahimself/thesis_data/stage1/baseline_r3: launch args [rviz:=false slam:=true], topics [/scan /tf /tf_static /odom_combined /odometry/filtered /wheel/odom /imu /pose /map /crossing_vehicle/odom /clock], package HEAD c0fea3c (+ uncommitted: 1 files)
+21:53:50 stopping recorder, then launch
+--- leftovers ---
+none
+wheel odometry error model: scale error -0.074 %, steering bias +1.2535 deg (drawn, seed -1); speed noise 0.02 m/s, steering noise 0.50 deg, wheel_base 0.3187 m
+Crossing vehicle stop point reached at odom x = 16.631 m (world x = -7.631 m); commanding 0.
+Ego stop point reached at x = 7.626 m (stop_x 7.62); commanding 0.
+--- r3 check ---
+ground-truth pair odom_combined -> base_link on /tf: 0 messages (must be 0)
+rates over 50.9 s sim: /odometry/filtered 50.02 Hz, odom->base_link TF 50.02 Hz, /imu 200.14 Hz, /wheel/odom 50.02 Hz, slam_map->odom TF 508 messages
+wheel odometry (dead reck.)  over  47.1 s (2357 true-pose samples): position error RMS 5.8758 m, final 10.5094 m, max 10.5101 m | heading error final +70.501 deg, max |.| 70.507 deg
+EKF (odom -> base_link)      over  47.1 s (2357 true-pose samples): position error RMS 0.0707 m, final 0.1273 m, max 0.1274 m | heading error final +1.002 deg, max |.| 1.005 deg
+SLAM (slam_map -> base_link) over  46.7 s (2338 true-pose samples): position error RMS 0.0461 m, final 0.0553 m, max 0.0847 m | heading error final +0.200 deg, max |.| 0.328 deg
+SLAM correction slam_map -> odom at the end: (+0.0805, +0.1034, -0.800 deg)
+ego stop (true pose): final x 8.8820, wall clearance 0.737 m
+
+--- r1 offline SLAM replay (no simulator; "slam tf 0" because drift_replay_logger.py still looks for slam_map -> odom_combined, one of the tools to update) ---
+saved /home/attiahimself/thesis_data/stage1/baseline_r1_offline/replay/replay.npz: slam tf 0, gt 2510, scans 502, maps 6 (last 405x70 @ 0.05000000074505806); /pose 95; graph msgs 6 (last: 98 markers, 95 spheres)
+logger.log
+play.log
+replay.npz
+slam.log
+
+--- comparison with the perfect-odometry baseline ---
+SLAM localization error vs the true pose, RAW (no masking), same metric (start-pose aligned, first SLAM transform to 5 s after the ego stops)
+NEW = realistic stack (single LD19-class LiDAR, wheel + IMU EKF), 3 live drives r1-r3; OLD = perfect odometry (ground truth) + 4-LiDAR rig, drift recordings s1-s5 replayed (map interval 1 s; drift identical to 10 s)
+  rms  : NEW 0.0925, 0.0893, 0.0461 (mean 0.0760 +- 0.0259) | OLD 0.0886, 0.0558, 0.0468, 0.0471, 0.0457 (mean 0.0568 +- 0.0182) | NEW/OLD 1.34 | ranges overlap | Welch p=0.337, Mann-Whitney exact p=0.393 (floor at 3 vs 5: 0.036)
+  final: NEW 0.1543, 0.1306, 0.0553 (mean 0.1134 +- 0.0517) | OLD 0.1500, 0.0750, 0.0700, 0.0650, 0.0700 (mean 0.0860 +- 0.0360) | NEW/OLD 1.32 | ranges overlap | Welch p=0.475, Mann-Whitney exact p=0.786 (floor at 3 vs 5: 0.036)
+  max  : NEW 0.1543, 0.1404, 0.0847 (mean 0.1265 +- 0.0368) | OLD 0.1500, 0.0800, 0.0700, 0.0750, 0.0700 (mean 0.0890 +- 0.0344) | NEW/OLD 1.42 | ranges overlap | Welch p=0.225, Mann-Whitney exact p=0.143 (floor at 3 vs 5: 0.036)
