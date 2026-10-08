@@ -7,13 +7,15 @@ Spec    : docs/thesis_hardware_profile_2026-10-08.md (decisions 1, 2, 6). No cam
 Repos   : package repo (never pushed): 818551d (Ackermann), c98fe0f (IMU), 2e2b227 (wheel odometry); ros2_ws: this file
           and scripts/stage1_*.  Data: ~/thesis_data/stage1, ~/thesis_data/lidar_check (throwaway, outside the repos).
 
-STATUS
-  DONE + VERIFIED : 1 Ackermann wheel_base / wheel_separation fix; 2 IMU (publishes, 200 Hz, configured noise,
-                    orientation off); 3 wheel odometry at 50 Hz with the error model.
-  NOT DONE        : 4 ground truth out of the SLAM TF tree, 5 robot_localization EKF, 6 SLAM on the EKF output.
-                    Blocked: ros-humble-robot-localization is not installed (candidate 3.5.4 available); the owner runs
-                    sudo. Pieces 4-6 go in together after it: removing the ground-truth odom -> base_link transform
-                    before an EKF provides odom -> base_link would leave SLAM without odometry between commits.
+STATUS (updated after pieces 4-6, same day, after the owner installed ros-humble-robot-localization 3.5.4)
+  DONE + VERIFIED : 1 Ackermann wheel_base / wheel_separation fix (818551d); 2 IMU publishes at 200 Hz with the configured
+                    noise, orientation off (c98fe0f); 3 wheel odometry at 50 Hz with the error model (2e2b227);
+                    4 ground truth off the TF tree (885e48f); 5 robot_localization EKF, odom -> base_link (e7975e5);
+                    6 SLAM Toolbox on the EKF frame odom (f18e882). All in the package repo, never pushed.
+                    Pieces 4-6 cannot work separately (removing the ground-truth transform leaves SLAM without odometry;
+                    adding the EKF beside it would give base_link two parents), so they were verified together in one
+                    drive and committed one by one.
+  Ground truth now: /odom_combined (frame odom_combined) for scoring and the scenario drivers only; not on /tf, not fused.
   LiDAR           : (a) why the single LiDAR was dropped, and (b) the throwaway test: reported below, NOT adopted (the
                     owner chooses after this report).
 
@@ -415,3 +417,107 @@ for ax, (place, ang, med, exp_in, x0, o) in zip(axs, out):
     ax.plot(*o, 'k^'); ax.set_aspect('equal'); ax.set_xlim(-10.5, 3.5); ax.set_ylim(-2.2, 2.2)
     ax.set_title(f'{os.path.basename(V)}: SUV {place}'); ax.legend(fontsize=7, loc='lower right')
 fig.tight_layout(); fig.savefig(os.path.join(V, 'scan_vs_geometry.png'), dpi=110)
+
+####################################################################################################
+PIECES 4-6 - GROUND TRUTH OFF /tf, EKF, SLAM ON THE EKF (package 885e48f, e7975e5, f18e882)
+####################################################################################################
+4 (885e48f) world OdometryPublisher <tf_topic>/model/roboworks/gt_tf</tf_topic> (not bridged): its odom_combined ->
+  base_link no longer reaches /tf. Its odometry stays on /model/roboworks/odometry -> /odom_combined (scoring, drivers).
+5 (e7975e5) config/ekf.yaml + ekf_node in the launch: 2D, 50 Hz, world_frame odom, publish_tf; fuses /wheel/odom vx, vy
+  and /imu yaw rate (IMU orientation not fused; it is off anyway). Static map -> odom_combined removed (odom_combined had
+  two parents with SLAM's slam_map -> odom_combined); path_and_steering map_frame odom.
+6 (f18e882) slam_params.yaml odom_frame odom; RViz fixed frame odom.
+VERIFIED  one default drive with slam:=true (scripts/stage1_run.sh, scripts/stage1_check_ekf_slam.py; truth for scoring):
+  TF tree: odom_combined -> base_link on /tf 0 messages; method chain slam_map -> odom (SLAM) -> base_link (EKF).
+  Rates: /odometry/filtered and odom -> base_link 50.02 Hz, /imu 200.14 Hz, /wheel/odom 50.02 Hz.
+  Error vs the true pose over the drive (46 s, ~2300 true-pose samples; this run drew scale +0.476 %, steering bias
+  +0.2067 deg):
+                                 position RMS   final     max      heading final   max |heading|
+    wheel odometry (dead reck.)   1.0740 m     1.9137 m  1.9141 m   +12.122 deg     12.126 deg
+    EKF (odom -> base_link)       0.0825 m     0.1300 m  0.1325 m    -0.651 deg      0.663 deg
+    SLAM (slam_map -> base_link)  0.0507 m     0.0448 m  0.0960 m    -0.424 deg      0.436 deg
+  SLAM's final correction slam_map -> odom: (-0.055, -0.000) m, +0.200 deg: SLAM now has real odometry error to correct.
+  SLAM log: only the startup "minimum laser range" notice before shutdown; EKF: no warnings before shutdown. All
+  "process has died (exit -2)" lines and Python tracebacks come after the launch's SIGINT (KeyboardInterrupt at shutdown,
+  the same pattern the drivers always showed).
+  Stop distances (drivers stop on the true pose, the scenario harness): ego final x 8.900, SUV final world x -8.900,
+  wall clearance 0.719 m each (s1-s5 ego 8.8735-8.8950; 5 mm beyond that range, within the stop-trigger sampling jitter of
+  ~10 mm at 0.5 m/s and 50 Hz; Stage 2 minimum clearance was 0.694 m). No contact.
+Consequences, NOT yet handled (later stages): the drift-experiment replay tools (drift_replay_logger.py, drift_analyze.py)
+  read slam_map -> odom_combined; with the EKF they must compose slam_map -> odom with odom -> base_link, as
+  stage1_check_ekf_slam.py does. Every localization number before this commit is the "perfect odometry" baseline.
+NOT VERIFIED  turning manoeuvres (all drives straight); a long-run gyro-bias drift effect; more than one drive (n = 1).
+
+############ RAW: pieces 4-6 ############
+--- run log ---
+21:36:23 run /home/attiahimself/thesis_data/stage1/p456_ekf_slam: launch args [rviz:=false slam:=true], topics [/tf /tf_static /odom_combined /odometry/filtered /wheel/odom /wheel/odom_raw /imu /scan /map /crossing_vehicle/odom /clock], package HEAD 2e2b227 (+ uncommitted: 6 files)
+21:37:19 stopping recorder, then launch
+--- leftovers ---
+none
+wheel odometry error model: scale error +0.476 %, steering bias +0.2067 deg (drawn, seed -1); speed noise 0.02 m/s, steering noise 0.50 deg, wheel_base 0.3187 m
+Ego stop point reached at x = 7.627 m (stop_x 7.62); commanding 0.
+Crossing vehicle stop point reached at odom x = 16.632 m (world x = -7.632 m); commanding 0.
+--- check (stage1_check_ekf_slam.py) ---
+TF pairs on /tf: {'base_link -> front_left_wheel_steering_link': 1005, 'base_link -> front_right_wheel_steering_link': 1005, 'base_link -> rear_left_wheel': 1005, 'base_link -> rear_right_wheel': 1005, 'front_left_wheel_steering_link -> front_left_wheel': 1005, 'front_right_wheel_steering_link -> front_right_wheel': 1005, 'odom -> base_link': 2512, 'roboworks -> roboworks/front_left_wheel': 50256, 'roboworks -> roboworks/front_left_wheel_steering_link': 50256, 'roboworks -> roboworks/front_right_wheel': 50256, 'roboworks -> roboworks/front_right_wheel_steering_link': 50256, 'roboworks -> roboworks/rear_left_wheel': 50256, 'roboworks -> roboworks/rear_right_wheel': 50256, 'slam_map -> odom': 1019}
+TF pairs on /tf_static: ['base_link -> camera_link', 'base_link -> chassis', 'base_link -> imu_link', 'base_link -> laser', 'base_link -> lidar_link_front', 'base_link -> lidar_link_left', 'base_link -> lidar_link_rear', 'base_link -> lidar_link_right', 'front_left_wheel -> front_left_tire', 'front_right_wheel -> front_right_tire', 'rear_left_wheel -> rear_left_tire', 'rear_right_wheel -> rear_right_tire', 'roboworks -> roboworks/base_link', 'roboworks -> roboworks/camera_link', 'roboworks -> roboworks/chassis', 'roboworks -> roboworks/front_left_tire', 'roboworks -> roboworks/front_right_tire', 'roboworks -> roboworks/imu_link', 'roboworks -> roboworks/laser', 'roboworks -> roboworks/lidar_link_front', 'roboworks -> roboworks/lidar_link_left', 'roboworks -> roboworks/lidar_link_rear', 'roboworks -> roboworks/lidar_link_right', 'roboworks -> roboworks/rear_left_tire', 'roboworks -> roboworks/rear_right_tire']
+ground-truth pair odom_combined -> base_link on /tf: 0 messages (must be 0)
+rates over 50.2 s sim: /odometry/filtered 50.02 Hz, odom->base_link TF 50.02 Hz, /imu 200.14 Hz, /wheel/odom 50.02 Hz, slam_map->odom TF 502 messages
+wheel odometry (dead reck.)  over  46.4 s (2320 true-pose samples): position error RMS 1.0740 m, final 1.9137 m, max 1.9141 m | heading error final +12.122 deg, max |.| 12.126 deg
+EKF (odom -> base_link)      over  46.4 s (2320 true-pose samples): position error RMS 0.0825 m, final 0.1300 m, max 0.1325 m | heading error final -0.651 deg, max |.| 0.663 deg
+SLAM (slam_map -> base_link) over  46.0 s (2301 true-pose samples): position error RMS 0.0507 m, final 0.0448 m, max 0.0960 m | heading error final -0.424 deg, max |.| 0.436 deg
+SLAM correction slam_map -> odom at the end: (-0.0550, -0.0004, +0.200 deg)
+ego stop (true pose): final x 8.9000, wall clearance 0.719 m
+--- launch.log lines 80-100 (shutdown sequence) ---
+[INFO] [path_and_steering-8]: process started with pid [19744]
+[INFO] [crossing_vehicle_driver-9]: process started with pid [19746]
+[INFO] [ego_vehicle_driver-10]: process started with pid [19748]
+[path_and_steering-8] [INFO] [1791488188.604102950] [path_steering_kmph_node]: Node started: path_steering_kmph_node publishing: steer_marker marker_path
+[path_and_steering-8] [INFO] [1791488188.604241500] [path_steering_kmph_node]: Frames: odom base_link laser
+[crossing_vehicle_driver-9] [INFO] [1791488188.907501194] [crossing_vehicle_driver]: Crossing vehicle driver started: 0.5 m/s until odom x >= 16.62 m (world x = -7.62 m).
+[ego_vehicle_driver-10] [INFO] [1791488188.910028575] [ego_vehicle_driver]: Ego vehicle driver started: 0.5 m/s until world x >= 7.62 m (frame_id odom_combined only).
+[parameter_bridge-2] [INFO] [1791488188.935786595] [ros_gz_bridge]: Passing message from ROS geometry_msgs/msg/Twist to Gazebo gz.msgs.Twist (showing msg only once per type)
+[ego_vehicle_driver-10] [INFO] [1791488225.194942104] [ego_vehicle_driver]: Ego stop point reached at x = 7.627 m (stop_x 7.62); commanding 0.
+[crossing_vehicle_driver-9] [INFO] [1791488225.201502959] [crossing_vehicle_driver]: Crossing vehicle stop point reached at odom x = 16.632 m (world x = -7.632 m); commanding 0.
+[WARNING] [launch]: user interrupted with ctrl-c (SIGINT)
+[INFO] [ego_vehicle_driver-10]: sending signal 'SIGINT' to process[ego_vehicle_driver-10]
+[INFO] [crossing_vehicle_driver-9]: sending signal 'SIGINT' to process[crossing_vehicle_driver-9]
+[INFO] [path_and_steering-8]: sending signal 'SIGINT' to process[path_and_steering-8]
+[INFO] [slam_supervisor-7]: sending signal 'SIGINT' to process[slam_supervisor-7]
+[INFO] [wheel_odom_noise-6]: sending signal 'SIGINT' to process[wheel_odom_noise-6]
+[INFO] [scan_merger-5]: sending signal 'SIGINT' to process[scan_merger-5]
+[ERROR] [path_and_steering-8]: process has died [pid 19744, exit code -2, cmd '/home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/path_and_steering --ros-args --params-fi
+[ERROR] [ego_vehicle_driver-10]: process has died [pid 19748, exit code -2, cmd '/home/attiahimself/ros2_ws/install/robotverseny_bringup/lib/robotverseny_bringup/ego_vehicle_driver --ros-args'].
+[INFO] [ekf_node-4]: sending signal 'SIGINT' to process[ekf_node-4]
+[INFO] [robot_state_publisher-3]: sending signal 'SIGINT' to process[robot_state_publisher-3]
+--- config/ekf.yaml ---
+# robot_localization EKF: wheel odometry + IMU -> odom -> base_link (docs/thesis_hardware_profile_2026-10-08.md, decision 2).
+# Inputs are the realistic sensors only, never the Gazebo ground truth:
+#   /wheel/odom  wheel_odom_noise (speed with per-run scale error and noise; yaw rate from the noisy steering)
+#   /imu         BMI088-class IMU, 200 Hz; orientation output is off in the SDF and is NOT fused
+# Fused: wheel vx and vy (vy = 0 from the non-holonomic constraint), IMU yaw rate. Wheel yaw rate is not fused: a
+# 0.5 deg steering offset alone gives ~0.8 deg/s of heading drift; the gyro is far better (profile, section 1).
+ekf_filter_node:
+  ros__parameters:
+    use_sim_time: true
+    frequency: 50.0
+    sensor_timeout: 0.1
+    two_d_mode: true
+    publish_tf: true
+    map_frame: map
+    odom_frame: odom
+    base_link_frame: base_link
+    world_frame: odom
+
+    odom0: /wheel/odom
+    #               x      y      z      roll   pitch  yaw    vx     vy     vz     vroll  vpitch vyaw   ax     ay     az
+    odom0_config: [false, false, false, false, false, false, true,  true,  false, false, false, false, false, false, false]
+    odom0_differential: false
+    odom0_relative: false
+    odom0_queue_size: 10
+
+    imu0: /imu
+    imu0_config:  [false, false, false, false, false, false, false, false, false, false, false, true,  false, false, false]
+    imu0_differential: false
+    imu0_relative: false
+    imu0_queue_size: 20
+    imu0_remove_gravitational_acceleration: true
