@@ -1,0 +1,33 @@
+#!/bin/bash
+# Stage 1 verification run: launches the scenario with the given launch arguments, records the given topics on sim
+# time for a fixed wall-clock duration (or until the ego stops, with --until-stop), then stops every process group
+# it started and lists leftovers. Each process is started with & under set -m so its PID is its process group.
+# Usage: stage1_run.sh <out_dir> <wall_seconds> "<launch args>" <topic> [<topic> ...]
+#        stage1_run.sh <out_dir> --until-stop "<launch args>" <topic> ...   (waits for the ego to stand still 8 s sim,
+#                                                                           via drift_scan_band_check.py, max 300 s)
+set -m
+source /opt/ros/humble/setup.bash
+source /home/attiahimself/ros2_ws/install/setup.bash
+HERE=$(dirname "$(readlink -f "$0")")
+D=$1; DUR=$2; LARGS=$3; shift 3
+[ -e "$D/bag" ] && { echo "$D/bag exists, refusing to overwrite"; exit 2; }
+mkdir -p "$D"
+ts() { date +%H:%M:%S; }
+echo "$(ts) run $D: launch args [$LARGS], topics [$*], package HEAD $(git -C /home/attiahimself/ros2_ws/src/robotverseny_gazebo24 rev-parse --short HEAD) (+ uncommitted: $(git -C /home/attiahimself/ros2_ws/src/robotverseny_gazebo24 status --short | wc -l) files)"
+ros2 bag record --use-sim-time -o "$D/bag" "$@" > "$D/bag_record.log" 2>&1 & BAG=$!
+sleep 2
+ros2 launch robotverseny_bringup roboworks.launch.py $LARGS > "$D/launch.log" 2>&1 & LCH=$!
+CHK=""
+if [ "$DUR" = "--until-stop" ]; then
+  python3 "$HERE/drift_scan_band_check.py" "$D/band_check.csv" 8.0 > "$D/band_check.log" 2>&1 & CHK=$!
+  for i in $(seq 1 300); do kill -0 $CHK 2>/dev/null || break; sleep 1; done
+  kill -0 $CHK 2>/dev/null && { echo "$(ts) stop check still running after 300 s"; kill -INT $CHK; }
+else
+  sleep "$DUR"
+fi
+echo "$(ts) stopping recorder, then launch"
+kill -INT -- -$BAG; for i in $(seq 1 20); do kill -0 -- -$BAG 2>/dev/null || break; sleep 0.5; done
+kill -INT -- -$LCH; for i in $(seq 1 30); do kill -0 -- -$LCH 2>/dev/null || break; sleep 1; done
+kill -0 -- -$LCH 2>/dev/null && echo "$(ts) WARNING launch group still alive"
+echo "--- leftovers ---"
+ps -eo pid,pgid,cmd | grep -E "gz sim|ros_gz|parameter_bridge|scan_merger|_driver|path_and_steering|robot_state_pub|static_transform|band_check|bag record|ekf_node|slam_toolbox|wheel_odom_noise" | grep -v -E "grep|stage1_run.sh|tee " || echo none
