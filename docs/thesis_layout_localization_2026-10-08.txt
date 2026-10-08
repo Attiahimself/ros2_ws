@@ -1,0 +1,565 @@
+CAMERA LAYOUTS vs LOCALIZATION ERROR (MAIN) AND MASKING / GHOST TRAIL (SECONDARY) - ORACLE RESULTS
+================================================================================================
+Project : Cross-Modal Dynamic Point Masking for Robust 2D SLAM (thesis simulation)
+Date    : 2026-10-08
+Run by  : Claude Code (claude-opus-5-5), at the project owner's request
+Scope   : OFFLINE on the existing drift recordings s1-s5 (n1-n5 as NO-SUV reference). No new sim runs, no change to the
+          repos' SDF / node / launch, nothing pushed.
+IMPORTANT: these are ORACLE results (perfect boxes from the SUV's true pose). They show what each camera layout COULD
+          achieve with a perfect detector, not how a detector performs at 90 deg or 360 deg (that needs rendered images).
+
+-- Method ------------------------------------------------------------------------------------------------------
+Masks (scripts/layout_masks.py): the ORACLE-A method for every camera, depth gate 0.6 m (owner decision 2026-10-07), a
+return is masked if ANY camera masks it. Truth = ORACLE-B (SUV footprint + 0.15 m, true poses).
+Cameras (z = 0.070 m, roll = pitch = 0; positions in base_link):
+  60 deg: the verified forward camera, 640 x 480, fx 554.3827 (hfov 59.99 deg).
+  90 deg: 960 x 720, fx 480 (hfov exactly 90.00 deg).
+  FRONT mount: (+0.5700, 0), yaw 0 = the current camera_link.
+  REAR mount (L2a and L2b, the same pose): (-0.2173, 0), yaw 180 deg = the front mount mirrored about the chassis centre.
+    The chassis collision box is centred at x 0.17635, length 0.3865 (faces at +0.3696 / -0.0169). The front camera is
+    0.2004 m ahead of the front face; the rear one is 0.2004 m behind the rear face, facing backward.
+  L0 RAW: nothing masked.
+  L1a: 1 x 60 front = ORACLE-A. L1b: 1 x 90 front.
+  L2a: 60 front + 60 rear. L2b: 90 front + 90 rear.
+  L3: 4 x 90 at the FRONT mount, yaw 0 / 90 / 180 / 270.
+  L4: one 360 deg panoramic camera at the FRONT mount. Box = the angular interval of the footprint seen from that point;
+    gate = range from that point <= nearest range + 0.6 m.
+    Difference to ORACLE-A360 (6 x 60 pinholes at the same point): one box and one gate instead of six (no seams), and
+    the gate is on range, not each pinhole's forward depth. The masks differ in 4-5 scans per drive: L4 masks 1-3 more
+    SUV returns per drive and 0 non-SUV returns, where ORACLE-A360 masks 39 non-SUV returns in total (wall / box behind
+    the SUV at close range). So L4 is NOT bit-identical to ORACLE-A360 and got its own replays.
+SLAM: committed slam_params.yaml + map_update_interval 1.0 (the same file as docs/thesis_oracle_a360_ghost_time_2026-10-07.txt);
+  every /map logged. New replays: L1b, L2a, L2b, L3, L4 x s1-s5 (scripts/layout_replays.sh).
+  Reused replays at exactly these settings: L0 (RAW), L1a (ORACLE-A: its 0.6 m masks are bit-identical to the 0.8 m
+  bag's, verified 2026-10-07), ORACLE-A360, ORACLE-B, NO-SUV n1-n5. Replays are deterministic (verified repeatedly).
+Localization error (scripts/layout_analyze.py) = the drift experiment's definition: SLAM's estimate of base_link
+  (slam_map -> odom_combined composed with the true pose), aligned at the start pose, vs the true pose. It is evaluated
+  at every true-pose sample (~2300 per drive) from the first SLAM transform to 5 s after the ego stops.
+  RMS over that window = the main metric; final and max error are checked equal to drift()'s own values in every replay.
+Statistics: paired per drive vs RAW; paired t-test and exact two-sided Wilcoxon signed-rank. At n = 5 the smallest
+  achievable Wilcoxon p is 2/32 = 0.0625, so it can never reach 0.05. The paired t-test has no floor but assumes
+  normality on 5 values. Unpaired vs NO-SUV: Welch and exact Mann-Whitney (floor 2/252 = 0.0079).
+
+VERIFIED  regressions: the generic masker reproduces ORACLE-A360 bit for bit (6 x 60 colocated, s1-s5) and ORACLE-A at
+          0.6 m (L1a); truth = ORACLE-B.
+VERIFIED  replay integrity: all 25 new replays with a saved log, scans received = bag, 0 SLAM warning / error lines,
+          no leftover processes. Two replays (s5 L3, s5 L4) had one rclpy message-take error at shutdown (skipped by
+          the logger); both were rerun cleanly, and each rerun gave identical drift and an identical final map
+          (s5 L3: identical every-1 s maps too). The first copies are kept as replay_*_TAKEERROR_rerun.
+
+-- 1. LOCALIZATION ERROR vs TRUE POSE (main) ----------------------------------------------------------------------
+VERIFIED  RMS over the whole drive (m), s1..s5, mean +- sd:
+  L0 RAW               0.0886 0.0558 0.0468 0.0471 0.0457   0.0568 +- 0.0182
+  L1a 1x60 front       0.0460 0.0486 0.0539 0.0595 0.0750   0.0566 +- 0.0115
+  L1b 1x90 front       0.0470 0.0558 0.0487 0.0534 0.0423   0.0494 +- 0.0053
+  L2a 60 front+rear    0.0420 0.0484 0.0494 0.0504 0.0691   0.0519 +- 0.0102
+  L2b 90 front+rear    0.0449 0.0577 0.0448 0.0457 0.0388   0.0464 +- 0.0069
+  L3 4x90 one point    0.0536 0.0663 0.0539 0.0468 0.0458   0.0533 +- 0.0082
+  L4 1x360 one point   0.0536 0.0663 0.0539 0.0468 0.0458   0.0533 +- 0.0082   (identical to L3 and to ORACLE-A360)
+  ORACLE-B (ref)       0.0760 0.0774 0.0701 0.0952 0.0566   0.0751 +- 0.0139
+  NO-SUV (ref)         0.0438 0.0920 0.0586 0.0400 0.0741   0.0617 +- 0.0216   (n1..n5)
+  final error (m): RAW 0.086 | L1a 0.080 | L1b 0.049 | L2a 0.069 | L2b 0.032 | L3 = L4 0.012 | ORACLE-B 0.047 | NO-SUV 0.042
+  max error (m):   RAW 0.089 | L1a 0.093 | L1b 0.092 | L2a 0.087 | L2b 0.090 | L3 = L4 0.096 | ORACLE-B 0.128 | NO-SUV 0.100
+  Per-drive final and max values in the RAW analysis below.
+
+-- 2. PAIRED vs RAW (layout minus RAW, s1..s5) -------------------------------------------------------------------
+RMS:   L1a -0.0426 -0.0072 +0.0071 +0.0124 +0.0293 (lower in 2/5, overlap, t p=0.99, W p=1.00)
+       L1b -0.0416 +0.0000 +0.0018 +0.0062 -0.0034 (2/5, overlap, t p=0.44, W p=1.00)
+       L2a -0.0466 -0.0073 +0.0026 +0.0033 +0.0234 (2/5, overlap, t p=0.69, W p=1.00)
+       L2b -0.0437 +0.0020 -0.0021 -0.0014 -0.0069 (4/5, overlap, t p=0.28, W p=0.19)
+       L3 / L4 -0.0350 +0.0105 +0.0071 -0.0003 +0.0001 (2/5, overlap, t p=0.69, W p=1.00)
+       ORACLE-B -0.0127 +0.0216 +0.0233 +0.0481 +0.0109 (1/5, overlap, t p=0.14, W p=0.19)
+FINAL: L1a 2/5 lower (t p=0.82) | L1b 4/5 (t p=0.15, W p=0.13) | L2a 2/5 (t p=0.52) |
+       L2b -0.120 -0.070 -0.045 -0.005 -0.030: 5/5 lower, NO overlap, t p=0.051, W p=0.0625 (= the floor) |
+       L3 / L4 -0.150 -0.055 -0.055 -0.050 -0.060: 5/5 lower, NO overlap, t p=0.018, W p=0.0625 (= the floor) |
+       ORACLE-B 4/5 (t p=0.13)
+MAX:   no layout lower in more than 2/5 drives; every p >= 0.65 (ORACLE-B higher, t p=0.043).
+
+-- 3. MASKING (s1-s5 pooled, 5948 SUV returns) --------------------------------------------------------------------
+VERIFIED              share of SUV returns masked  precision  wrong  misses: no FOV / no box / box edge / depth gate
+  L0 RAW                  0.00 %                     -          -     -
+  L1a 1x60 front         16.95 %                  100.00 %      0    4792 / 0 / 148 / 0
+  L1b 1x90 front         24.08 %                  100.00 %      0    4328 / 4 / 184 / 0
+  L2a 60 front+rear      35.19 %                   99.48 %     11    3564 / 0 / 291 / 0
+  L2b 90 front+rear      50.62 %                   99.87 %      4    2553 / 4 / 380 / 0
+  L3 4x90 one point      88.67 %                   99.72 %     15       2 / 7 / 665 / 0
+  L4 1x360 one point     88.70 %                  100.00 %      0       0 / 0 / 672 / 0
+  ORACLE-A360 6x60       88.65 %                   99.27 %     39       3 / 12 / 660 / 0
+  ORACLE-B (ref)        100.00 %                  100.00 %      0    -
+Where the misses are, missed / SUV returns by |bearing| from base_link (0 = ahead):
+                0-30     30-60    60-90    90-120   120-150  150-180 deg
+  L1a         364/1372  842/842  824/824  810/810  773/773  1327/1327
+  L1b         164/1372  618/842  824/824  810/810  773/773  1327/1327
+  L2a         364/1372  842/842  824/824  810/810  773/773   242/1327
+  L2b         164/1372  618/842  824/824  810/810  378/773   143/1327
+  L3          164/1372  107/842  113/824   65/810   65/773   160/1327
+  L4          164/1372  106/842  113/824   65/810   64/773   160/1327
+  The SIDE GAP: L2a misses every SUV return between 30 and 150 deg (3249 = 55 % of all SUV returns). L2b misses
+  everything between ~45 and ~135 deg (60-120 deg completely: 1634, plus 618 at 30-60 and 378 at 120-150 deg). With
+  both cameras the side gap is the biggest single block of misses: the SUV passes the ego beside it. L3 / L4 misses
+  are box edges only (returns just outside the projected visual mesh, as in every earlier oracle analysis); the
+  depth gate never cut an SUV return.
+  The wrong returns of L2a / L2b / L3 / ORACLE-A360 were not inspected one by one here (NOT VERIFIED which objects);
+  for ORACLE-A360 they were the north wall and parked_box_3 behind the SUV at close range (2026-10-07).
+
+-- 4. GHOST TRAIL (SUV lane, every 1 s map) -----------------------------------------------------------------------
+VERIFIED              ghost-seconds          peak ghost cells   first ghost -> lane clear
+  L0 RAW               271.4 +- 15.2          52.8 +- 3.2        15.0 +- 0.7 s
+  L1a                   57.1 +- 8.5           10.6 +- 1.1        10.6 +- 0.9 s
+  L1b                   54.2 +- 6.8           10.6 +- 1.5        11.0 +- 1.6 s
+  L2a                   55.2 +- 8.3           10.6 +- 1.7        10.8 +- 0.8 s
+  L2b                   53.0 +- 6.2           10.8 +- 0.8        10.8 +- 1.5 s
+  L3                    22.8 +- 0.8            9.4 +- 0.5         4.6 +- 0.6 s
+  L4                    23.4 +- 1.7            9.4 +- 0.9         4.6 +- 0.5 s
+  ORACLE-A360           22.8 +- 0.8            9.4 +- 0.9         4.6 +- 0.5 s
+  ORACLE-B / NO-SUV      0                      0                  0
+  Every layout is lower than RAW on all three in 5/5 drives with no overlap (t p <= 0.003, W p = 0.0625 = the floor).
+
+-- 60 deg -> 90 deg, and L2 vs L4 (paired per drive) ---------------------------------------------------------------
+L1b - L1a: RMS -0.0072 (lower 3/5, t p=0.35) | final -0.031 (5/5, t p=0.035, W 0.0625) | max -0.001 (p=0.94) |
+           ghost-s -2.8 (5/5, t p=0.030) | lane clear +0.4 s (p=0.59) | share masked +7.1 points (16.95 -> 24.08 %)
+L2b - L2a: RMS -0.0055 (3/5, t p=0.46) | final -0.037 (5/5, t p=0.020, W 0.0625) | max +0.003 (p=0.77) |
+           ghost-s -2.2 (4/5, p=0.25) | lane clear 0.0 s | share masked +15.4 points (35.19 -> 50.62 %)
+L4 - L3 and L4 - ORACLE-A360: RMS, final and max identical in all five drives; ghost-s within +-3 cell-s.
+Share of L4's improvement over RAW kept (on the means):
+  final error : L1a 8 %, L1b 50 %, L2a 23 %, L2b 73 %, L3 100 %
+  ghost-s     : L1a 86 %, L1b 88 %, L2a 87 %, L2b 88 %, L3 100 %
+  peak        : 97 % for all of L1a-L2b
+  lane clear  : L1a 42 %, L1b 38 %, L2a 40 %, L2b 40 %
+  RMS         : not computed. L4's own RMS change (-0.0035 m, p=0.69) is not an effect, so a share of it is
+                meaningless. The first output's "210 % / 295 %" were exactly that artefact and are withdrawn.
+
+-- PLAIN ANSWERS ----------------------------------------------------------------------------------------------------
+Does any layout reduce localization error vs RAW?
+  On the MAIN metric (RMS over the whole drive): NO. Every layout's per-drive differences straddle zero, every range
+  overlaps RAW, every p >= 0.28 (t) and >= 0.19 (Wilcoxon). Max error: no change either.
+  The only movement is in the FINAL error. L3 / L4 (5/5 lower, no overlap, t p=0.018) and L2b (5/5, no overlap,
+  t p=0.051) end with less error than RAW; both are at the Wilcoxon floor of 0.0625. That is one sample at the end of
+  each drive, it does not show in RMS or max, and two things make it a weak result:
+   - L3 / L4 end with LESS error than the NO-SUV drives (0.012 vs 0.042 m);
+   - perfect removal of every SUV return (ORACLE-B) does not reduce RMS or final error significantly and raises max error.
+  So the reading is that the SUV does not measurably harm localization over the drive in this scenario (RAW RMS 0.057
+  vs NO-SUV 0.062, MW p=1.0), and no masking layout can improve on that. The final-error drop is an end-of-run effect
+  of which returns SLAM sees last, not better localization during the drive (NOT VERIFIED as a mechanism).
+How much of L4's result do L2a and L2b keep?
+  Ghost trail: most of it. ghost-seconds 87 % (L2a) / 88 % (L2b) of L4's reduction, peak 97 %, but only 40 % of its
+    lane-clear-time reduction (10.8 s vs 4.6 s). The front and rear cameras remove the trail ahead and behind, and the
+    side gap leaves the part written while the SUV passes beside the ego.
+  Masking: L2a 35 % and L2b 51 % of SUV returns vs L4's 89 %. The side gap (30-150 / 45-135 deg) is the difference.
+  Final error: L2a 23 %, L2b 73 %. RMS: there is no L4 effect to keep.
+What does 60 -> 90 deg add?
+  Coverage: +7 points front-only (17 -> 24 %), +15 points front+rear (35 -> 51 %).
+  Ghost trail: almost nothing (ghost-s -2 to -3 cell-s, peak and lane-clear time unchanged).
+  Localization: RMS unchanged (p 0.35 / 0.46); final error lower in 5/5 drives for both pairs (t p 0.035 / 0.020, at the
+    Wilcoxon floor). The same end-of-run caveat applies.
+  Going from 2 to 4 cameras (L2b -> L3, closing the side gap) adds far more than 60 -> 90 deg on every masking and
+  ghost metric, and L3 (4 x 90) = L4 (360) in every result.
+NOT VERIFIED: real detection at 90 deg / 360 deg (needs rendered images); the rear mount's view of the ego body
+  (rendering not checked); other speeds, paths or SUV positions; n = 5, one scenario, replayed SLAM.
+
+############ RAW: layout definitions and masks (layout_masks.log) ############
+l1a: cam at (+0.5700, +0.0000, 0.070) yaw 0 deg, 640x480 fx 554.3827 hfov 59.99 deg
+l1b: cam at (+0.5700, +0.0000, 0.070) yaw 0 deg, 960x720 fx 480.0000 hfov 90.00 deg
+l2a: cam at (+0.5700, +0.0000, 0.070) yaw 0 deg, 640x480 fx 554.3827 hfov 59.99 deg; cam at (-0.2173, +0.0000, 0.070) yaw 180 deg, 640x480 fx 554.3827 hfov 59.99 deg
+l2b: cam at (+0.5700, +0.0000, 0.070) yaw 0 deg, 960x720 fx 480.0000 hfov 90.00 deg; cam at (-0.2173, +0.0000, 0.070) yaw 180 deg, 960x720 fx 480.0000 hfov 90.00 deg
+l3: cam at (+0.5700, +0.0000, 0.070) yaw 0 deg, 960x720 fx 480.0000 hfov 90.00 deg; cam at (+0.5700, +0.0000, 0.070) yaw 90 deg, 960x720 fx 480.0000 hfov 90.00 deg; cam at (+0.5700, +0.0000, 0.070) yaw 180 deg, 960x720 fx 480.0000 hfov 90.00 deg; cam at (+0.5700, +0.0000, 0.070) yaw 270 deg, 960x720 fx 480.0000 hfov 90.00 deg
+l4: one 360 deg panoramic camera at (+0.5700, +0.0000, 0.070); angular box, range gate
+l1a: truth 5948, masked 1008, correct 1008, wrong 0, precision 100.00 %, share of SUV returns masked 16.95 % | misses 4940: no FOV 4792, no box 0, box edge 148, depth gate 0
+   misses / SUV returns by |bearing| from base_link: 0-30 deg 364/1372, 30-60 deg 842/842, 60-90 deg 824/824, 90-120 deg 810/810, 120-150 deg 773/773, 150-180 deg 1327/1327
+l1b: truth 5948, masked 1432, correct 1432, wrong 0, precision 100.00 %, share of SUV returns masked 24.08 % | misses 4516: no FOV 4328, no box 4, box edge 184, depth gate 0
+   misses / SUV returns by |bearing| from base_link: 0-30 deg 164/1372, 30-60 deg 618/842, 60-90 deg 824/824, 90-120 deg 810/810, 120-150 deg 773/773, 150-180 deg 1327/1327
+l2a: truth 5948, masked 2104, correct 2093, wrong 11, precision 99.48 %, share of SUV returns masked 35.19 % | misses 3855: no FOV 3564, no box 0, box edge 291, depth gate 0
+   misses / SUV returns by |bearing| from base_link: 0-30 deg 364/1372, 30-60 deg 842/842, 60-90 deg 824/824, 90-120 deg 810/810, 120-150 deg 773/773, 150-180 deg 242/1327
+l2b: truth 5948, masked 3015, correct 3011, wrong 4, precision 99.87 %, share of SUV returns masked 50.62 % | misses 2937: no FOV 2553, no box 4, box edge 380, depth gate 0
+   misses / SUV returns by |bearing| from base_link: 0-30 deg 164/1372, 30-60 deg 618/842, 60-90 deg 824/824, 90-120 deg 810/810, 120-150 deg 378/773, 150-180 deg 143/1327
+l3: truth 5948, masked 5289, correct 5274, wrong 15, precision 99.72 %, share of SUV returns masked 88.67 % | misses 674: no FOV 2, no box 7, box edge 665, depth gate 0
+   misses / SUV returns by |bearing| from base_link: 0-30 deg 164/1372, 30-60 deg 107/842, 60-90 deg 113/824, 90-120 deg 65/810, 120-150 deg 65/773, 150-180 deg 160/1327
+l4: truth 5948, masked 5276, correct 5276, wrong 0, precision 100.00 %, share of SUV returns masked 88.70 % | misses 672: no FOV 0, no box 0, box edge 672, depth gate 0
+   misses / SUV returns by |bearing| from base_link: 0-30 deg 164/1372, 30-60 deg 106/842, 60-90 deg 113/824, 90-120 deg 65/810, 120-150 deg 64/773, 150-180 deg 160/1327
+(per-drive mask counts:)
+  l1a s1: masked 200, correct 200, truth 1186
+  l1a s2: masked 200, correct 200, truth 1186
+  l1a s3: masked 203, correct 203, truth 1195
+  l1a s4: masked 204, correct 204, truth 1186
+  l1a s5: masked 201, correct 201, truth 1195
+  l1b s1: masked 285, correct 285, truth 1186
+  l1b s2: masked 285, correct 285, truth 1186
+  l1b s3: masked 287, correct 287, truth 1195
+  l1b s4: masked 289, correct 289, truth 1186
+  l1b s5: masked 286, correct 286, truth 1195
+  l2a s1: masked 421, correct 419, truth 1186
+  l2a s2: masked 421, correct 419, truth 1186
+  l2a s3: masked 424, correct 420, truth 1195
+  l2a s4: masked 422, correct 420, truth 1186
+  l2a s5: masked 416, correct 415, truth 1195
+  l2b s1: masked 604, correct 603, truth 1186
+  l2b s2: masked 604, correct 603, truth 1186
+  l2b s3: masked 604, correct 603, truth 1195
+  l2b s4: masked 604, correct 604, truth 1186
+  l2b s5: masked 599, correct 598, truth 1195
+  l3 s1: masked 1057, correct 1054, truth 1186
+  l3 s2: masked 1057, correct 1054, truth 1186
+  l3 s3: masked 1056, correct 1053, truth 1195
+  l3 s4: masked 1064, correct 1060, truth 1186
+  l3 s5: masked 1055, correct 1053, truth 1195
+  l4 s1: masked 1054, correct 1054, truth 1186
+  l4 s2: masked 1054, correct 1054, truth 1186
+  l4 s3: masked 1053, correct 1053, truth 1195
+  l4 s4: masked 1061, correct 1061, truth 1186
+  l4 s5: masked 1054, correct 1054, truth 1195
+
+############ RAW: regressions (regression_a360.txt, regression_l1a_l4.txt; check_a360.log) ############
+s1: generic 6 x 60 colocated == ORACLE-A360 (oracle_a360.py): True; truth == ORACLE-B: True
+s2: generic 6 x 60 colocated == ORACLE-A360 (oracle_a360.py): True; truth == ORACLE-B: True
+s3: generic 6 x 60 colocated == ORACLE-A360 (oracle_a360.py): True; truth == ORACLE-B: True
+s4: generic 6 x 60 colocated == ORACLE-A360 (oracle_a360.py): True; truth == ORACLE-B: True
+s5: generic 6 x 60 colocated == ORACLE-A360 (oracle_a360.py): True; truth == ORACLE-B: True
+s1: L1a == ORACLE-A at 0.6: True | L4 vs ORACLE-A360: identical False; only L4 1 (of them SUV 1), only A360 9 (SUV 0); scans differing 5
+s2: L1a == ORACLE-A at 0.6: True | L4 vs ORACLE-A360: identical False; only L4 1 (of them SUV 1), only A360 9 (SUV 0); scans differing 5
+s3: L1a == ORACLE-A at 0.6: True | L4 vs ORACLE-A360: identical False; only L4 0 (of them SUV 0), only A360 8 (SUV 0); scans differing 5
+s4: L1a == ORACLE-A at 0.6: True | L4 vs ORACLE-A360: identical False; only L4 1 (of them SUV 1), only A360 7 (SUV 0); scans differing 4
+s5: L1a == ORACLE-A at 0.6: True | L4 vs ORACLE-A360: identical False; only L4 0 (of them SUV 0), only A360 6 (SUV 0); scans differing 4
+check_a360: truth 5948, masked 5312, correct 5273, wrong 39, precision 99.27 %, share of SUV returns masked 88.65 % | misses 675: no FOV 3, no box 12, box edge 660, depth gate 0
+   misses / SUV returns by |bearing| from base_link: 0-30 deg 167/1372, 30-60 deg 106/842, 60-90 deg 113/824, 90-120 deg 65/810, 120-150 deg 64/773, 150-180 deg 160/1327
+
+############ RAW: replay bags (make_bags.log) ############
+s1 l1b: /scan 500, /odom_combined 2550, /tf 53516, /tf_static 52; returns set to inf: 285
+s2 l1b: /scan 502, /odom_combined 2560, /tf 53712, /tf_static 52; returns set to inf: 285
+s3 l1b: /scan 512, /odom_combined 2614, /tf 54848, /tf_static 53; returns set to inf: 287
+s4 l1b: /scan 504, /odom_combined 2572, /tf 53975, /tf_static 52; returns set to inf: 289
+s5 l1b: /scan 503, /odom_combined 2566, /tf 53852, /tf_static 52; returns set to inf: 286
+s1 l2a: /scan 500, /odom_combined 2550, /tf 53516, /tf_static 52; returns set to inf: 421
+s2 l2a: /scan 502, /odom_combined 2560, /tf 53712, /tf_static 52; returns set to inf: 421
+s3 l2a: /scan 512, /odom_combined 2614, /tf 54848, /tf_static 53; returns set to inf: 424
+s4 l2a: /scan 504, /odom_combined 2572, /tf 53975, /tf_static 52; returns set to inf: 422
+s5 l2a: /scan 503, /odom_combined 2566, /tf 53852, /tf_static 52; returns set to inf: 416
+s1 l2b: /scan 500, /odom_combined 2550, /tf 53516, /tf_static 52; returns set to inf: 604
+s2 l2b: /scan 502, /odom_combined 2560, /tf 53712, /tf_static 52; returns set to inf: 604
+s3 l2b: /scan 512, /odom_combined 2614, /tf 54848, /tf_static 53; returns set to inf: 604
+s4 l2b: /scan 504, /odom_combined 2572, /tf 53975, /tf_static 52; returns set to inf: 604
+s5 l2b: /scan 503, /odom_combined 2566, /tf 53852, /tf_static 52; returns set to inf: 599
+s1 l3: /scan 500, /odom_combined 2550, /tf 53516, /tf_static 52; returns set to inf: 1057
+s2 l3: /scan 502, /odom_combined 2560, /tf 53712, /tf_static 52; returns set to inf: 1057
+s3 l3: /scan 512, /odom_combined 2614, /tf 54848, /tf_static 53; returns set to inf: 1056
+s4 l3: /scan 504, /odom_combined 2572, /tf 53975, /tf_static 52; returns set to inf: 1064
+s5 l3: /scan 503, /odom_combined 2566, /tf 53852, /tf_static 52; returns set to inf: 1055
+s1 l4: /scan 500, /odom_combined 2550, /tf 53516, /tf_static 52; returns set to inf: 1054
+s2 l4: /scan 502, /odom_combined 2560, /tf 53712, /tf_static 52; returns set to inf: 1054
+s3 l4: /scan 512, /odom_combined 2614, /tf 54848, /tf_static 53; returns set to inf: 1053
+s4 l4: /scan 504, /odom_combined 2572, /tf 53975, /tf_static 52; returns set to inf: 1061
+s5 l4: /scan 503, /odom_combined 2566, /tf 53852, /tf_static 52; returns set to inf: 1054
+
+############ RAW: replays (replays.log, replays_resume.log, replays_resume2.log) ############
+16:28:56 s1 l1b
+    slam tf 1241, gt 2500, scans 500, maps 62 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 500 / bag 500 | take errors 0
+16:30:06 s2 l1b
+    slam tf 1244, gt 2510, scans 502, maps 62 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 502 / bag 502 | take errors 0
+16:31:13 s3 l1b
+    slam tf 1266, gt 2563, scans 512, maps 63 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 63 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 512 / bag 512 | take errors 0
+16:32:21 s4 l1b
+    slam tf 1249, gt 2522, scans 504, maps 63 (last 403x67 @ 0.05000000074505806); /pose 168; graph msgs 63 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 504 / bag 504 | take errors 0
+16:33:29 s5 l1b
+    slam tf 1247, gt 2516, scans 503, maps 63 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503 | take errors 0
+16:34:36 s1 l2a
+    slam tf 1241, gt 2500, scans 500, maps 62 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 500 / bag 500 | take errors 0
+16:35:42 s2 l2a
+    slam tf 1244, gt 2510, scans 502, maps 62 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 502 / bag 502 | take errors 0
+16:36:50 s3 l2a
+    slam tf 1266, gt 2563, scans 512, maps 63 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 63 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 512 / bag 512 | take errors 0
+16:37:58 s4 l2a
+    slam tf 1249, gt 2522, scans 504, maps 63 (last 403x67 @ 0.05000000074505806); /pose 168; graph msgs 63 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 504 / bag 504 | take errors 0
+16:39:05 s5 l2a
+    slam tf 1247, gt 2516, scans 503, maps 62 (last 404x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503 | take errors 0
+16:40:12 s1 l2b
+    slam tf 1241, gt 2500, scans 500, maps 62 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 500 / bag 500 | take errors 0
+16:41:19 s2 l2b
+    slam tf 1244, gt 2510, scans 502, maps 62 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 502 / bag 502 | take errors 0
+16:42:26 s3 l2b
+    slam tf 1265, gt 2563, scans 512, maps 63 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 63 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 512 / bag 512 | take errors 0
+16:43:34 s4 l2b
+    slam tf 1250, gt 2522, scans 504, maps 63 (last 403x67 @ 0.05000000074505806); /pose 168; graph msgs 63 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 504 / bag 504 | take errors 0
+16:44:42 s5 l2b
+    slam tf 1247, gt 2516, scans 503, maps 63 (last 403x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503 | take errors 0
+16:45:49 s1 l3
+    slam tf 1241, gt 2500, scans 500, maps 62 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 500 / bag 500 | take errors 0
+16:46:56 s2 l3
+    slam tf 1245, gt 2510, scans 502, maps 62 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 502 / bag 502 | take errors 0
+16:48:03 s3 l3
+    slam tf 1266, gt 2563, scans 512, maps 63 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 63 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 512 / bag 512 | take errors 0
+16:49:11 s4 l3
+    slam tf 1250, gt 2522, scans 504, maps 63 (last 402x67 @ 0.05000000074505806); /pose 168; graph msgs 63 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 504 / bag 504 | take errors 0
+16:50:18 s5 l3
+    slam tf 1247, gt 2516, scans 503, maps 63 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503 | take errors 1
+16:51:26 STOP: s5 l3 failed the integrity check
+--- resume ---
+16:51:48 s1 l3 exists, skipped
+16:51:48 s2 l3 exists, skipped
+16:51:48 s3 l3 exists, skipped
+16:51:48 s4 l3 exists, skipped
+16:51:48 s5 l3
+    slam tf 1247, gt 2516, scans 503, maps 63 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503 | take errors 0
+16:52:55 s1 l4
+    slam tf 1241, gt 2500, scans 500, maps 62 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 500 / bag 500 | take errors 0
+16:54:02 s2 l4
+    slam tf 1245, gt 2510, scans 502, maps 63 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 63 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 502 / bag 502 | take errors 0
+16:55:09 s3 l4
+    slam tf 1266, gt 2563, scans 512, maps 63 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 63 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 512 / bag 512 | take errors 0
+16:56:17 s4 l4
+    slam tf 1249, gt 2522, scans 504, maps 63 (last 402x67 @ 0.05000000074505806); /pose 168; graph msgs 63 (last: 171 markers, 168 spheres) | warnings 0 | scans rx 504 / bag 504 | take errors 0
+16:57:25 s5 l4
+    slam tf 1247, gt 2516, scans 503, maps 63 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503 | take errors 1
+16:58:32 STOP: s5 l4 failed the integrity check
+--- resume 2 ---
+16:58:46 s1 l4 exists, skipped
+16:58:46 s2 l4 exists, skipped
+16:58:46 s3 l4 exists, skipped
+16:58:46 s4 l4 exists, skipped
+16:58:46 s5 l4
+    slam tf 1247, gt 2516, scans 503, maps 62 (last 402x67 @ 0.05000000074505806); /pose 169; graph msgs 62 (last: 172 markers, 169 spheres) | warnings 0 | scans rx 503 / bag 503 | take errors 0
+16:59:54 all replays done
+
+############ RAW: take-error reruns compared (s5_l3_rerun_check.txt) ############
+s5 L3 rerun vs the replay with the skipped message: final 0.0100 vs 0.0100, max 0.0800 vs 0.0800; final map identical True; maps 63 vs 63; per-map data identical True; graph msgs 62 vs 62
+s5 L4 rerun vs the replay with the skipped message: final 0.0100 vs 0.0100, max 0.0800 vs 0.0800; final map identical True; per-map data identical shapes differ
+
+############ RAW: analysis (analysis.txt, scripts/layout_analyze.py) ############
+drive layout                       |   RMS m final m   max m | check vs drift() | peak ghost-s clear s | maps
+s1    L0 RAW                       |  0.0886  0.1500  0.1500 | same (2291 samples) |   57   280.4   15.01 | 62
+s1    L1a 1x60 front (ORACLE-A)    |  0.0460  0.0650  0.0750 | same (2291 samples) |    9    55.1   10.01 | 62
+s1    L1b 1x90 front               |  0.0470  0.0550  0.0950 | same (2291 samples) |    9    53.0   12.01 | 62
+s1    L2a 60 front+rear            |  0.0420  0.0500  0.0750 | same (2291 samples) |    8    51.0   11.00 | 62
+s1    L2b 90 front+rear            |  0.0449  0.0300  0.0950 | same (2291 samples) |   11    54.0   11.01 | 62
+s1    L3 4x90 one point            |  0.0536  0.0000  0.1050 | same (2291 samples) |    9    23.1    5.01 | 62
+s1    L4 1x360 one point           |  0.0536  0.0000  0.1050 | same (2291 samples) |    8    22.0    5.00 | 62
+s1    ORACLE-A360 6x60 one point   |  0.0536  0.0000  0.1050 | same (2291 samples) |    8    22.0    5.01 | 62
+s1    ORACLE-B (ref)               |  0.0760  0.0400  0.1450 | same (2291 samples) |    0     0.0    0.00 | 62
+s2    L0 RAW                       |  0.0558  0.0750  0.0800 | same (2302 samples) |   51   250.0   14.00 | 62
+s2    L1a 1x60 front (ORACLE-A)    |  0.0485  0.0400  0.0900 | same (2302 samples) |   10    43.0   11.01 | 62
+s2    L1b 1x90 front               |  0.0558  0.0000  0.1100 | same (2302 samples) |   10    43.0    9.01 | 62
+s2    L2a 60 front+rear            |  0.0484  0.0400  0.0900 | same (2302 samples) |   10    43.1   11.01 | 62
+s2    L2b 90 front+rear            |  0.0577  0.0050  0.1100 | same (2302 samples) |   10    43.0    9.00 | 62
+s2    L3 4x90 one point            |  0.0663  0.0200  0.1200 | same (2302 samples) |   10    23.1    5.01 | 62
+s2    L4 1x360 one point           |  0.0663  0.0200  0.1200 | same (2302 samples) |   10    26.0    5.00 | 63
+s2    ORACLE-A360 6x60 one point   |  0.0663  0.0200  0.1200 | same (2302 samples) |   10    23.0    5.00 | 62
+s2    ORACLE-B (ref)               |  0.0774  0.0450  0.1200 | same (2302 samples) |    0     0.0    0.00 | 63
+s3    L0 RAW                       |  0.0468  0.0700  0.0700 | same (2348 samples) |   52   269.0   15.01 | 64
+s3    L1a 1x60 front (ORACLE-A)    |  0.0539  0.0800  0.0850 | same (2348 samples) |   11    62.1   10.01 | 63
+s3    L1b 1x90 front               |  0.0487  0.0550  0.0950 | same (2348 samples) |   13    59.0   10.00 | 63
+s3    L2a 60 front+rear            |  0.0494  0.0700  0.0850 | same (2348 samples) |   12    59.0   10.00 | 63
+s3    L2b 90 front+rear            |  0.0448  0.0250  0.0950 | same (2348 samples) |   12    55.1   11.01 | 63
+s3    L3 4x90 one point            |  0.0539  0.0150  0.0950 | same (2348 samples) |    9    22.0    5.01 | 63
+s3    L4 1x360 one point           |  0.0539  0.0150  0.0950 | same (2348 samples) |    9    22.0    5.00 | 63
+s3    ORACLE-A360 6x60 one point   |  0.0539  0.0150  0.0950 | same (2348 samples) |    9    22.1    5.01 | 63
+s3    ORACLE-B (ref)               |  0.0701  0.0400  0.1250 | same (2348 samples) |    0     0.0    0.00 | 63
+s4    L0 RAW                       |  0.0471  0.0650  0.0750 | same (2305 samples) |   55   290.5   15.01 | 63
+s4    L1a 1x60 front (ORACLE-A)    |  0.0595  0.0950  0.0950 | same (2305 samples) |   12    64.0   12.01 | 63
+s4    L1b 1x90 front               |  0.0534  0.0800  0.0800 | same (2305 samples) |   11    60.0   13.01 | 63
+s4    L2a 60 front+rear            |  0.0504  0.0750  0.0750 | same (2305 samples) |   12    64.1   12.01 | 63
+s4    L2b 90 front+rear            |  0.0457  0.0600  0.0700 | same (2305 samples) |   11    60.0   13.01 | 63
+s4    L3 4x90 one point            |  0.0468  0.0150  0.0800 | same (2305 samples) |    9    22.0    4.00 | 63
+s4    L4 1x360 one point           |  0.0468  0.0150  0.0800 | same (2305 samples) |   10    23.0    4.00 | 63
+s4    ORACLE-A360 6x60 one point   |  0.0468  0.0150  0.0800 | same (2305 samples) |   10    23.0    4.00 | 63
+s4    ORACLE-B (ref)               |  0.0952  0.0800  0.1500 | same (2305 samples) |    0     0.0    0.00 | 63
+s5    L0 RAW                       |  0.0457  0.0700  0.0700 | same (2302 samples) |   49   267.1   16.01 | 62
+s5    L1a 1x60 front (ORACLE-A)    |  0.0750  0.1200  0.1200 | same (2302 samples) |   11    61.0   10.01 | 63
+s5    L1b 1x90 front               |  0.0423  0.0550  0.0800 | same (2302 samples) |   10    56.0   11.01 | 63
+s5    L2a 60 front+rear            |  0.0691  0.1100  0.1100 | same (2302 samples) |   11    59.0   10.00 | 62
+s5    L2b 90 front+rear            |  0.0388  0.0400  0.0800 | same (2302 samples) |   10    53.1   10.01 | 63
+s5    L3 4x90 one point            |  0.0458  0.0100  0.0800 | same (2302 samples) |   10    24.0    4.00 | 63
+s5    L4 1x360 one point           |  0.0458  0.0100  0.0800 | same (2302 samples) |   10    24.0    4.00 | 62
+s5    ORACLE-A360 6x60 one point   |  0.0458  0.0100  0.0800 | same (2302 samples) |   10    24.0    4.01 | 63
+s5    ORACLE-B (ref)               |  0.0566  0.0300  0.1000 | same (2302 samples) |    0     0.0    0.00 | 63
+n1    NO-SUV                       |  0.0438  0.0100  0.0800 | same (2289 samples) |    0     0.0    0.00 | 62
+n2    NO-SUV                       |  0.0920  0.0750  0.1400 | same (2293 samples) |    0     0.0    0.00 | 62
+n3    NO-SUV                       |  0.0586  0.0250  0.0950 | same (2295 samples) |    0     0.0    0.00 | 62
+n4    NO-SUV                       |  0.0400  0.0550  0.0650 | same (2286 samples) |    0     0.0    0.00 | 61
+n5    NO-SUV                       |  0.0741  0.0450  0.1200 | same (2298 samples) |    0     0.0    0.00 | 62
+
+PER LAYOUT (n = 5 drives; NO-SUV = n1..n5): values | mean +- sd [min .. max]
+RMS localization error (m):
+   L0 RAW                      : 0.0886, 0.0558, 0.0468, 0.0471, 0.0457        | 0.0568 +- 0.0182 [0.045705 .. 0.08862]
+   L1a 1x60 front (ORACLE-A)   : 0.0460, 0.0486, 0.0539, 0.0595, 0.0750        | 0.0566 +- 0.0115 [0.045981 .. 0.074956]
+   L1b 1x90 front              : 0.0470, 0.0558, 0.0487, 0.0534, 0.0423        | 0.0494 +- 0.0053 [0.042264 .. 0.05577]
+   L2a 60 front+rear           : 0.0420, 0.0484, 0.0494, 0.0504, 0.0691        | 0.0519 +- 0.0102 [0.042 .. 0.069073]
+   L2b 90 front+rear           : 0.0449, 0.0577, 0.0448, 0.0457, 0.0388        | 0.0464 +- 0.0069 [0.038782 .. 0.057726]
+   L3 4x90 one point           : 0.0536, 0.0663, 0.0539, 0.0468, 0.0458        | 0.0533 +- 0.0082 [0.045773 .. 0.06625]
+   L4 1x360 one point          : 0.0536, 0.0663, 0.0539, 0.0468, 0.0458        | 0.0533 +- 0.0082 [0.045773 .. 0.06625]
+   ORACLE-A360 6x60 one point  : 0.0536, 0.0663, 0.0539, 0.0468, 0.0458        | 0.0533 +- 0.0082 [0.045773 .. 0.06625]
+   ORACLE-B (ref)              : 0.0760, 0.0774, 0.0701, 0.0952, 0.0566        | 0.0751 +- 0.0139 [0.056634 .. 0.095207]
+   NO-SUV (ref)                : 0.0438, 0.0920, 0.0586, 0.0400, 0.0741        | 0.0617 +- 0.0216 [0.039974 .. 0.091954]
+final error (m):
+   L0 RAW                      : 0.1500, 0.0750, 0.0700, 0.0650, 0.0700        | 0.0860 +- 0.0360 [0.065 .. 0.15]
+   L1a 1x60 front (ORACLE-A)   : 0.0650, 0.0400, 0.0800, 0.0950, 0.1200        | 0.0800 +- 0.0302 [0.04 .. 0.12]
+   L1b 1x90 front              : 0.0550, 0.0000, 0.0550, 0.0800, 0.0550        | 0.0490 +- 0.0295 [0 .. 0.08]
+   L2a 60 front+rear           : 0.0500, 0.0400, 0.0700, 0.0750, 0.1100        | 0.0690 +- 0.0270 [0.04 .. 0.11]
+   L2b 90 front+rear           : 0.0300, 0.0050, 0.0250, 0.0600, 0.0400        | 0.0320 +- 0.0202 [0.005 .. 0.06]
+   L3 4x90 one point           : 0.0000, 0.0200, 0.0150, 0.0150, 0.0100        | 0.0120 +- 0.0076 [0 .. 0.02]
+   L4 1x360 one point          : 0.0000, 0.0200, 0.0150, 0.0150, 0.0100        | 0.0120 +- 0.0076 [0 .. 0.02]
+   ORACLE-A360 6x60 one point  : 0.0000, 0.0200, 0.0150, 0.0150, 0.0100        | 0.0120 +- 0.0076 [0 .. 0.02]
+   ORACLE-B (ref)              : 0.0400, 0.0450, 0.0400, 0.0800, 0.0300        | 0.0470 +- 0.0192 [0.03 .. 0.08]
+   NO-SUV (ref)                : 0.0100, 0.0750, 0.0250, 0.0550, 0.0450        | 0.0420 +- 0.0254 [0.01 .. 0.075]
+max error (m):
+   L0 RAW                      : 0.1500, 0.0800, 0.0700, 0.0750, 0.0700        | 0.0890 +- 0.0344 [0.07 .. 0.15]
+   L1a 1x60 front (ORACLE-A)   : 0.0750, 0.0900, 0.0850, 0.0950, 0.1200        | 0.0930 +- 0.0168 [0.075 .. 0.12]
+   L1b 1x90 front              : 0.0950, 0.1100, 0.0950, 0.0800, 0.0800        | 0.0920 +- 0.0125 [0.08 .. 0.11]
+   L2a 60 front+rear           : 0.0750, 0.0900, 0.0850, 0.0750, 0.1100        | 0.0870 +- 0.0144 [0.075 .. 0.11]
+   L2b 90 front+rear           : 0.0950, 0.1100, 0.0950, 0.0700, 0.0800        | 0.0900 +- 0.0154 [0.07 .. 0.11]
+   L3 4x90 one point           : 0.1050, 0.1200, 0.0950, 0.0800, 0.0800        | 0.0960 +- 0.0171 [0.08 .. 0.12]
+   L4 1x360 one point          : 0.1050, 0.1200, 0.0950, 0.0800, 0.0800        | 0.0960 +- 0.0171 [0.08 .. 0.12]
+   ORACLE-A360 6x60 one point  : 0.1050, 0.1200, 0.0950, 0.0800, 0.0800        | 0.0960 +- 0.0171 [0.08 .. 0.12]
+   ORACLE-B (ref)              : 0.1450, 0.1200, 0.1250, 0.1500, 0.1000        | 0.1280 +- 0.0202 [0.1 .. 0.15]
+   NO-SUV (ref)                : 0.0800, 0.1400, 0.0950, 0.0650, 0.1200        | 0.1000 +- 0.0302 [0.065 .. 0.14]
+peak ghost cells:
+   L0 RAW                      : 57, 51, 52, 55, 49                            | 52.8000 +- 3.1937 [49 .. 57]
+   L1a 1x60 front (ORACLE-A)   : 9, 10, 11, 12, 11                             | 10.6000 +- 1.1402 [9 .. 12]
+   L1b 1x90 front              : 9, 10, 13, 11, 10                             | 10.6000 +- 1.5166 [9 .. 13]
+   L2a 60 front+rear           : 8, 10, 12, 12, 11                             | 10.6000 +- 1.6733 [8 .. 12]
+   L2b 90 front+rear           : 11, 10, 12, 11, 10                            | 10.8000 +- 0.8367 [10 .. 12]
+   L3 4x90 one point           : 9, 10, 9, 9, 10                               | 9.4000 +- 0.5477 [9 .. 10]
+   L4 1x360 one point          : 8, 10, 9, 10, 10                              | 9.4000 +- 0.8944 [8 .. 10]
+   ORACLE-A360 6x60 one point  : 8, 10, 9, 10, 10                              | 9.4000 +- 0.8944 [8 .. 10]
+   ORACLE-B (ref)              : 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+   NO-SUV (ref)                : 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+ghost-seconds:
+   L0 RAW                      : 280.418, 249.999, 269.008, 290.527, 267.108   | 271.4118 +- 15.2425 [249.999 .. 290.527]
+   L1a 1x60 front (ORACLE-A)   : 55.0694, 43.0398, 62.0894, 64.0194, 61.0395   | 57.0515 +- 8.5161 [43.0398 .. 64.0194]
+   L1b 1x90 front              : 53.0194, 43.0096, 58.9995, 60.0096, 56.0096   | 54.2095 +- 6.8315 [43.0096 .. 60.0096]
+   L2a 60 front+rear           : 50.9998, 43.0798, 58.9997, 64.1195, 58.9997   | 55.2397 +- 8.2608 [43.0798 .. 64.1195]
+   L2b 90 front+rear           : 54.0397, 42.9997, 55.0895, 60.0095, 53.0997   | 53.0476 +- 6.2166 [42.9997 .. 60.0095]
+   L3 4x90 one point           : 23.0699, 23.0598, 22.0099, 21.9998, 23.9999   | 22.8279 +- 0.8427 [21.9998 .. 23.9999]
+   L4 1x360 one point          : 21.9999, 25.9998, 21.9998, 22.9998, 23.9998   | 23.3998 +- 1.6733 [21.9998 .. 25.9998]
+   ORACLE-A360 6x60 one point  : 22.0197, 22.9999, 22.0897, 22.9998, 24.0099   | 22.8238 +- 0.8146 [22.0197 .. 24.0099]
+   ORACLE-B (ref)              : 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+   NO-SUV (ref)                : 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+first ghost -> lane clear (s):
+   L0 RAW                      : 15.0099, 13.9999, 15.0099, 15.0099, 16.0098   | 15.0079 +- 0.7106 [13.9999 .. 16.0098]
+   L1a 1x60 front (ORACLE-A)   : 10.0099, 11.0099, 10.0099, 12.0099, 10.0099   | 10.6099 +- 0.8944 [10.0099 .. 12.0099]
+   L1b 1x90 front              : 12.0099, 9.00992, 9.99992, 13.0099, 11.0099   | 11.0079 +- 1.5827 [9.00992 .. 13.0099]
+   L2a 60 front+rear           : 10.9999, 11.0099, 9.99995, 12.0099, 9.99994   | 10.8039 +- 0.8408 [9.99994 .. 12.0099]
+   L2b 90 front+rear           : 11.0099, 8.99994, 11.0099, 13.0099, 10.0099   | 10.8079 +- 1.4863 [8.99994 .. 13.0099]
+   L3 4x90 one point           : 5.00997, 5.00997, 5.01, 3.99996, 3.99998      | 4.6060 +- 0.5532 [3.99996 .. 5.01]
+   L4 1x360 one point          : 4.99997, 4.99997, 4.99996, 3.99997, 4         | 4.6000 +- 0.5477 [3.99997 .. 4.99997]
+   ORACLE-A360 6x60 one point  : 5.00995, 4.99994, 5.00993, 3.99995, 4.00998   | 4.6059 +- 0.5486 [3.99995 .. 5.00995]
+   ORACLE-B (ref)              : 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+   NO-SUV (ref)                : 0, 0, 0, 0, 0                                 | 0.0000 +- 0.0000 [0 .. 0]
+
+PAIRED vs L0 RAW (diff = layout - RAW per drive s1..s5; Wilcoxon exact two-sided, floor 0.0625 at n = 5)
+-- rms
+   L1a 1x60 front (ORACLE-A)   : diffs -0.0426, -0.0072, +0.0071, +0.0124, +0.0293 | mean -0.0002 | lower than RAW in 2/5 | ranges overlap | paired t p=0.9868 | Wilcoxon p=1.0000
+   L1b 1x90 front              : diffs -0.0416, +0.0000, +0.0018, +0.0062, -0.0034 | mean -0.0074 | lower than RAW in 2/5 | ranges overlap | paired t p=0.4428 | Wilcoxon p=1.0000
+   L2a 60 front+rear           : diffs -0.0466, -0.0073, +0.0026, +0.0033, +0.0234 | mean -0.0049 | lower than RAW in 2/5 | ranges overlap | paired t p=0.6910 | Wilcoxon p=1.0000
+   L2b 90 front+rear           : diffs -0.0437, +0.0020, -0.0021, -0.0014, -0.0069 | mean -0.0104 | lower than RAW in 4/5 | ranges overlap | paired t p=0.2843 | Wilcoxon p=0.1875
+   L3 4x90 one point           : diffs -0.0350, +0.0105, +0.0071, -0.0003, +0.0001 | mean -0.0035 | lower than RAW in 2/5 | ranges overlap | paired t p=0.6870 | Wilcoxon p=1.0000
+   L4 1x360 one point          : diffs -0.0350, +0.0105, +0.0071, -0.0003, +0.0001 | mean -0.0035 | lower than RAW in 2/5 | ranges overlap | paired t p=0.6870 | Wilcoxon p=1.0000
+   ORACLE-A360 6x60 one point  : diffs -0.0350, +0.0105, +0.0071, -0.0003, +0.0001 | mean -0.0035 | lower than RAW in 2/5 | ranges overlap | paired t p=0.6870 | Wilcoxon p=1.0000
+   ORACLE-B (ref)              : diffs -0.0127, +0.0216, +0.0233, +0.0481, +0.0109 | mean +0.0183 | lower than RAW in 1/5 | ranges overlap | paired t p=0.1371 | Wilcoxon p=0.1875
+-- final
+   L1a 1x60 front (ORACLE-A)   : diffs -0.0850, -0.0350, +0.0100, +0.0300, +0.0500 | mean -0.0060 | lower than RAW in 2/5 | ranges overlap | paired t p=0.8168 | Wilcoxon p=1.0000
+   L1b 1x90 front              : diffs -0.0950, -0.0750, -0.0150, +0.0150, -0.0150 | mean -0.0370 | lower than RAW in 4/5 | ranges overlap | paired t p=0.1468 | Wilcoxon p=0.1250
+   L2a 60 front+rear           : diffs -0.1000, -0.0350, +0.0000, +0.0100, +0.0400 | mean -0.0170 | lower than RAW in 2/5 | ranges overlap | paired t p=0.5171 | Wilcoxon p=n/a (zero diffs)
+   L2b 90 front+rear           : diffs -0.1200, -0.0700, -0.0450, -0.0050, -0.0300 | mean -0.0540 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0510 | Wilcoxon p=0.0625
+   L3 4x90 one point           : diffs -0.1500, -0.0550, -0.0550, -0.0500, -0.0600 | mean -0.0740 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0178 | Wilcoxon p=0.0625
+   L4 1x360 one point          : diffs -0.1500, -0.0550, -0.0550, -0.0500, -0.0600 | mean -0.0740 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0178 | Wilcoxon p=0.0625
+   ORACLE-A360 6x60 one point  : diffs -0.1500, -0.0550, -0.0550, -0.0500, -0.0600 | mean -0.0740 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0178 | Wilcoxon p=0.0625
+   ORACLE-B (ref)              : diffs -0.1100, -0.0300, -0.0300, +0.0150, -0.0400 | mean -0.0390 | lower than RAW in 4/5 | ranges overlap | paired t p=0.1250 | Wilcoxon p=0.1250
+-- max
+   L1a 1x60 front (ORACLE-A)   : diffs -0.0750, +0.0100, +0.0150, +0.0200, +0.0500 | mean +0.0040 | lower than RAW in 1/5 | ranges overlap | paired t p=0.8578 | Wilcoxon p=0.6250
+   L1b 1x90 front              : diffs -0.0550, +0.0300, +0.0250, +0.0050, +0.0100 | mean +0.0030 | lower than RAW in 1/5 | ranges overlap | paired t p=0.8533 | Wilcoxon p=0.6250
+   L2a 60 front+rear           : diffs -0.0750, +0.0100, +0.0150, +0.0000, +0.0400 | mean -0.0020 | lower than RAW in 1/5 | ranges overlap | paired t p=0.9229 | Wilcoxon p=n/a (zero diffs)
+   L2b 90 front+rear           : diffs -0.0550, +0.0300, +0.0250, -0.0050, +0.0100 | mean +0.0010 | lower than RAW in 2/5 | ranges overlap | paired t p=0.9510 | Wilcoxon p=0.8125
+   L3 4x90 one point           : diffs -0.0450, +0.0400, +0.0250, +0.0050, +0.0100 | mean +0.0070 | lower than RAW in 1/5 | ranges overlap | paired t p=0.6517 | Wilcoxon p=0.6250
+   L4 1x360 one point          : diffs -0.0450, +0.0400, +0.0250, +0.0050, +0.0100 | mean +0.0070 | lower than RAW in 1/5 | ranges overlap | paired t p=0.6517 | Wilcoxon p=0.6250
+   ORACLE-A360 6x60 one point  : diffs -0.0450, +0.0400, +0.0250, +0.0050, +0.0100 | mean +0.0070 | lower than RAW in 1/5 | ranges overlap | paired t p=0.6517 | Wilcoxon p=0.6250
+   ORACLE-B (ref)              : diffs -0.0050, +0.0400, +0.0550, +0.0750, +0.0300 | mean +0.0390 | lower than RAW in 1/5 | ranges overlap | paired t p=0.0433 | Wilcoxon p=0.1250
+-- gs
+   L1a 1x60 front (ORACLE-A)   : diffs -225.3481, -206.9589, -206.9184, -226.5079, -206.0681 | mean -214.3603 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   L1b 1x90 front              : diffs -227.3981, -206.9890, -210.0083, -230.5177, -211.0980 | mean -217.2022 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   L2a 60 front+rear           : diffs -229.4177, -206.9188, -210.0082, -226.4078, -208.1079 | mean -216.1721 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   L2b 90 front+rear           : diffs -226.3778, -206.9989, -213.9183, -230.5177, -214.0079 | mean -218.3641 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   L3 4x90 one point           : diffs -257.3477, -226.9388, -246.9980, -268.5274, -243.1077 | mean -248.5839 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   L4 1x360 one point          : diffs -258.4177, -223.9988, -247.0081, -267.5274, -243.1078 | mean -248.0119 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   ORACLE-A360 6x60 one point  : diffs -258.3978, -226.9988, -246.9181, -267.5274, -243.0977 | mean -248.5880 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   ORACLE-B (ref)              : diffs -280.4175, -249.9986, -269.0079, -290.5273, -267.1076 | mean -271.4118 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+-- peak
+   L1a 1x60 front (ORACLE-A)   : diffs -48.0000, -41.0000, -41.0000, -43.0000, -38.0000 | mean -42.2000 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   L1b 1x90 front              : diffs -48.0000, -41.0000, -39.0000, -44.0000, -39.0000 | mean -42.2000 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   L2a 60 front+rear           : diffs -49.0000, -41.0000, -40.0000, -43.0000, -38.0000 | mean -42.2000 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   L2b 90 front+rear           : diffs -46.0000, -41.0000, -40.0000, -44.0000, -39.0000 | mean -42.0000 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   L3 4x90 one point           : diffs -48.0000, -41.0000, -43.0000, -46.0000, -39.0000 | mean -43.4000 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   L4 1x360 one point          : diffs -49.0000, -41.0000, -43.0000, -45.0000, -39.0000 | mean -43.4000 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   ORACLE-A360 6x60 one point  : diffs -49.0000, -41.0000, -43.0000, -45.0000, -39.0000 | mean -43.4000 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   ORACLE-B (ref)              : diffs -57.0000, -51.0000, -52.0000, -55.0000, -49.0000 | mean -52.8000 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+-- clear
+   L1a 1x60 front (ORACLE-A)   : diffs -5.0000, -2.9900, -5.0000, -3.0000, -5.9999 | mean -4.3980 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0019 | Wilcoxon p=0.0625
+   L1b 1x90 front              : diffs -3.0000, -4.9900, -5.0100, -2.0000, -4.9999 | mean -4.0000 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0032 | Wilcoxon p=0.0625
+   L2a 60 front+rear           : diffs -4.0100, -2.9900, -5.0099, -2.9999, -6.0099 | mean -4.2039 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0020 | Wilcoxon p=0.0625
+   L2b 90 front+rear           : diffs -4.0000, -5.0000, -4.0000, -1.9999, -5.9999 | mean -4.1999 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0032 | Wilcoxon p=0.0625
+   L3 4x90 one point           : diffs -9.9999, -8.9899, -9.9999, -11.0099, -12.0099 | mean -10.4019 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   L4 1x360 one point          : diffs -10.0099, -8.9999, -10.0099, -11.0099, -12.0098 | mean -10.4079 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   ORACLE-A360 6x60 one point  : diffs -9.9999, -9.0000, -10.0000, -11.0099, -11.9999 | mean -10.4019 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+   ORACLE-B (ref)              : diffs -15.0099, -13.9999, -15.0099, -15.0099, -16.0098 | mean -15.0079 | lower than RAW in 5/5 | ranges NO overlap | paired t p=0.0000 | Wilcoxon p=0.0625
+
+UNPAIRED vs NO-SUV (reference): Welch / Mann-Whitney exact (floor 2/252 = 0.0079 at 5 vs 5)
+   rms   L0 RAW                      : mean 0.0568 vs NO-SUV 0.0617 | Welch p=0.7099 | MW p=1.0000
+   rms   L1a 1x60 front (ORACLE-A)   : mean 0.0566 vs NO-SUV 0.0617 | Welch p=0.6580 | MW p=1.0000
+   rms   L1b 1x90 front              : mean 0.0494 vs NO-SUV 0.0617 | Welch p=0.2783 | MW p=0.5476
+   rms   L2a 60 front+rear           : mean 0.0519 vs NO-SUV 0.0617 | Welch p=0.3955 | MW p=0.6905
+   rms   L2b 90 front+rear           : mean 0.0464 vs NO-SUV 0.0617 | Welch p=0.1942 | MW p=0.4206
+   rms   L3 4x90 one point           : mean 0.0533 vs NO-SUV 0.0617 | Welch p=0.4519 | MW p=0.8413
+   rms   L4 1x360 one point          : mean 0.0533 vs NO-SUV 0.0617 | Welch p=0.4519 | MW p=0.8413
+   rms   ORACLE-A360 6x60 one point  : mean 0.0533 vs NO-SUV 0.0617 | Welch p=0.4519 | MW p=0.8413
+   rms   ORACLE-B (ref)              : mean 0.0751 vs NO-SUV 0.0617 | Welch p=0.2841 | MW p=0.3095
+   final L0 RAW                      : mean 0.0860 vs NO-SUV 0.0420 | Welch p=0.0595 | MW p=0.0952
+   final L1a 1x60 front (ORACLE-A)   : mean 0.0800 vs NO-SUV 0.0420 | Welch p=0.0645 | MW p=0.0952
+   final L1b 1x90 front              : mean 0.0490 vs NO-SUV 0.0420 | Welch p=0.6981 | MW p=0.6905
+   final L2a 60 front+rear           : mean 0.0690 vs NO-SUV 0.0420 | Welch p=0.1423 | MW p=0.3095
+   final L2b 90 front+rear           : mean 0.0320 vs NO-SUV 0.0420 | Welch p=0.5111 | MW p=0.6905
+   final L3 4x90 one point           : mean 0.0120 vs NO-SUV 0.0420 | Welch p=0.0554 | MW p=0.0952
+   final L4 1x360 one point          : mean 0.0120 vs NO-SUV 0.0420 | Welch p=0.0554 | MW p=0.0952
+   final ORACLE-A360 6x60 one point  : mean 0.0120 vs NO-SUV 0.0420 | Welch p=0.0554 | MW p=0.0952
+   final ORACLE-B (ref)              : mean 0.0470 vs NO-SUV 0.0420 | Welch p=0.7354 | MW p=1.0000
+   max   L0 RAW                      : mean 0.0890 vs NO-SUV 0.1000 | Welch p=0.6056 | MW p=0.6905
+   max   L1a 1x60 front (ORACLE-A)   : mean 0.0930 vs NO-SUV 0.1000 | Welch p=0.6660 | MW p=0.8413
+   max   L1b 1x90 front              : mean 0.0920 vs NO-SUV 0.1000 | Welch p=0.6065 | MW p=0.8413
+   max   L2a 60 front+rear           : mean 0.0870 vs NO-SUV 0.1000 | Welch p=0.4200 | MW p=0.5476
+   max   L2b 90 front+rear           : mean 0.0900 vs NO-SUV 0.1000 | Welch p=0.5343 | MW p=0.8413
+   max   L3 4x90 one point           : mean 0.0960 vs NO-SUV 0.1000 | Welch p=0.8048 | MW p=1.0000
+   max   L4 1x360 one point          : mean 0.0960 vs NO-SUV 0.1000 | Welch p=0.8048 | MW p=1.0000
+   max   ORACLE-A360 6x60 one point  : mean 0.0960 vs NO-SUV 0.1000 | Welch p=0.8048 | MW p=1.0000
+   max   ORACLE-B (ref)              : mean 0.1280 vs NO-SUV 0.1000 | Welch p=0.1286 | MW p=0.1508
+
+RETAINED SHARE OF L4 (RAW -> layout as a fraction of RAW -> L4), on the means: rms: L1a 6%, L1b 210%, L2a 140%, L2b 295%, L3 100%; gs: L1a 86%, L1b 88%, L2a 87%, L2b 88%, L3 100%; peak: L1a 97%, L1b 97%, L2a 97%, L2b 97%, L3 100%; clear: L1a 42%, L1b 38%, L2a 40%, L2b 40%, L3 100%
+
+############ RAW: 60 vs 90 deg and shares of L4 (fov_pairs.txt) ############
+60 -> 90 deg and L4 vs others, paired per drive (diff = second minus first):
+  L1b - L1a         rms  : diffs +0.0010, +0.0072, -0.0053, -0.0062, -0.0327 | mean -0.0072 | lower in 3/5 | t p=0.3513 | W p=0.6250
+  L1b - L1a         final: diffs -0.0100, -0.0400, -0.0250, -0.0150, -0.0650 | mean -0.0310 | lower in 5/5 | t p=0.0354 | W p=0.0625
+  L1b - L1a         max  : diffs +0.0200, +0.0200, +0.0100, -0.0150, -0.0400 | mean -0.0010 | lower in 2/5 | t p=0.9358 | W p=1.0000
+  L1b - L1a         gs   : diffs -2.0501, -0.0301, -3.0899, -4.0098, -5.0299 | mean -2.8420 | lower in 5/5 | t p=0.0297 | W p=0.0625
+  L1b - L1a         clear: diffs +2.0000, -2.0000, -0.0100, +1.0000, +1.0000 | mean +0.3980 | lower in 2/5 | t p=0.5890 | W p=0.6250
+  L1b - L1a         peak : diffs +0.0000, +0.0000, +2.0000, -1.0000, -1.0000 | mean +0.0000 | lower in 2/5 | t p=1.0000 | W p=n/a
+  L2b - L2a         rms  : diffs +0.0029, +0.0093, -0.0047, -0.0047, -0.0303 | mean -0.0055 | lower in 3/5 | t p=0.4599 | W p=0.6250
+  L2b - L2a         final: diffs -0.0200, -0.0350, -0.0450, -0.0150, -0.0700 | mean -0.0370 | lower in 5/5 | t p=0.0197 | W p=0.0625
+  L2b - L2a         max  : diffs +0.0200, +0.0200, +0.0100, -0.0050, -0.0300 | mean +0.0030 | lower in 2/5 | t p=0.7664 | W p=0.8125
+  L2b - L2a         gs   : diffs +3.0400, -0.0801, -3.9102, -4.1099, -5.9000 | mean -2.1921 | lower in 4/5 | t p=0.2464 | W p=0.1875
+  L2b - L2a         clear: diffs +0.0100, -2.0100, +1.0100, +1.0000, +0.0100 | mean +0.0040 | lower in 1/5 | t p=0.9946 | W p=0.6250
+  L2b - L2a         peak : diffs +3.0000, +0.0000, +0.0000, -1.0000, -1.0000 | mean +0.2000 | lower in 2/5 | t p=0.7990 | W p=n/a
+  L4 - L3           rms  : diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 | lower in 0/5 | t p=nan | W p=n/a
+  L4 - L3           final: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 | lower in 0/5 | t p=nan | W p=n/a
+  L4 - L3           max  : diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 | lower in 0/5 | t p=nan | W p=n/a
+  L4 - L3           gs   : diffs -1.0700, +2.9400, -0.0101, +1.0000, -0.0001 | mean +0.5720 | lower in 3/5 | t p=0.4455 | W p=1.0000
+  L4 - L3           clear: diffs -0.0100, -0.0100, -0.0100, +0.0000, +0.0000 | mean -0.0060 | lower in 3/5 | t p=0.0711 | W p=0.3125
+  L4 - L3           peak : diffs -1.0000, +0.0000, +0.0000, +1.0000, +0.0000 | mean +0.0000 | lower in 1/5 | t p=1.0000 | W p=n/a
+  L4 - ORACLE-A360  rms  : diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 | lower in 0/5 | t p=nan | W p=n/a
+  L4 - ORACLE-A360  final: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 | lower in 0/5 | t p=nan | W p=n/a
+  L4 - ORACLE-A360  max  : diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 | lower in 0/5 | t p=nan | W p=n/a
+  L4 - ORACLE-A360  gs   : diffs -0.0198, +3.0000, -0.0900, +0.0000, -0.0100 | mean +0.5760 | lower in 3/5 | t p=0.3958 | W p=0.8125
+  L4 - ORACLE-A360  clear: diffs -0.0100, +0.0000, -0.0100, +0.0000, -0.0100 | mean -0.0060 | lower in 3/5 | t p=0.0712 | W p=0.3125
+  L4 - ORACLE-A360  peak : diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 | lower in 0/5 | t p=nan | W p=n/a
+
+share of L4's improvement over RAW kept by each layout (on means; only metrics where L4 moves clearly):
+  final: RAW 0.0860 -> L4 0.0120; L1a 0.0800 (8 %), L1b 0.0490 (50 %), L2a 0.0690 (23 %), L2b 0.0320 (73 %), L3 0.0120 (100 %)
+  gs   : RAW 271.4118 -> L4 23.3998; L1a 57.0515 (86 %), L1b 54.2095 (88 %), L2a 55.2397 (87 %), L2b 53.0476 (88 %), L3 22.8279 (100 %)
+  clear: RAW 15.0079 -> L4 4.6000; L1a 10.6099 (42 %), L1b 11.0079 (38 %), L2a 10.8039 (40 %), L2b 10.8079 (40 %), L3 4.6060 (100 %)
+  peak : RAW 52.8000 -> L4 9.4000; L1a 10.6000 (97 %), L1b 10.6000 (97 %), L2a 10.6000 (97 %), L2b 10.8000 (97 %), L3 9.4000 (100 %)
+  rms  : RAW 0.0568, L4 0.0533 (difference -0.0035 m, paired p=0.69): a share of a non-effect is not meaningful; not computed
