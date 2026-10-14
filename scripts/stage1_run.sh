@@ -5,6 +5,8 @@
 # Usage: [PROBE="cmd" PROBE_AT=s] stage1_run.sh <out_dir> <wall_seconds> "<launch args>" <topic> [<topic> ...]
 #        stage1_run.sh <out_dir> --until-stop "<launch args>" <topic> ...   (waits for the ego to stand still 8 s sim,
 #                                                                           via drift_scan_band_check.py, max 300 s)
+#        EXTRA="cmd" runs cmd for the whole run in its own process group (output in extra.log) and stops it with
+#        SIGINT before the recorder (e.g. scripts/paired_frame_saver.py, which writes its files on SIGINT)
 set -m
 source /opt/ros/humble/setup.bash
 source /home/attiahimself/ros2_ws/install/setup.bash
@@ -18,6 +20,10 @@ ros2 bag record --use-sim-time -o "$D/bag" "$@" > "$D/bag_record.log" 2>&1 & BAG
 sleep 2
 ros2 launch robotverseny_bringup roboworks.launch.py $LARGS > "$D/launch.log" 2>&1 & LCH=$!
 CHK=""
+EXT=""
+if [ -n "${EXTRA:-}" ]; then
+  bash -c "$EXTRA" > "$D/extra.log" 2>&1 & EXT=$!
+fi
 # optional: PROBE="<command>" runs once, PROBE_AT seconds (default 20) after the launch, output in probe.log
 if [ -n "${PROBE:-}" ]; then
   ( sleep "${PROBE_AT:-20}"; echo "\$ $PROBE"; bash -c "$PROBE" ) > "$D/probe.log" 2>&1 &
@@ -29,9 +35,14 @@ if [ "$DUR" = "--until-stop" ]; then
 else
   sleep "$DUR"
 fi
+if [ -n "$EXT" ]; then
+  echo "$(ts) stopping extra"
+  kill -INT -- -$EXT; for i in $(seq 1 30); do kill -0 -- -$EXT 2>/dev/null || break; sleep 0.5; done
+  kill -0 -- -$EXT 2>/dev/null && echo "$(ts) WARNING extra group still alive"
+fi
 echo "$(ts) stopping recorder, then launch"
 kill -INT -- -$BAG; for i in $(seq 1 20); do kill -0 -- -$BAG 2>/dev/null || break; sleep 0.5; done
 kill -INT -- -$LCH; for i in $(seq 1 30); do kill -0 -- -$LCH 2>/dev/null || break; sleep 1; done
 kill -0 -- -$LCH 2>/dev/null && echo "$(ts) WARNING launch group still alive"
 echo "--- leftovers ---"
-ps -eo pid,pgid,cmd | grep -E "gz sim|ros_gz|parameter_bridge|scan_merger|_driver|path_and_steering|robot_state_pub|static_transform|band_check|bag record|ekf_node|slam_toolbox|wheel_odom_noise" | grep -v -E "grep|stage1_run.sh|tee " || echo none
+ps -eo pid,pgid,cmd | grep -E "gz sim|ros_gz|parameter_bridge|scan_merger|_driver|path_and_steering|robot_state_pub|static_transform|band_check|bag record|ekf_node|slam_toolbox|wheel_odom_noise|frame_saver" | grep -v -E "grep|stage1_run.sh|tee " || echo none
