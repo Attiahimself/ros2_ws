@@ -12,7 +12,11 @@ ORACLE-B masked count; drawn wheel errors (launch.log) equal for the pair; IMU l
 Statistics: paired by seed. Per-pair differences, mean / sd, range overlap, paired t-test, exact two-sided Wilcoxon
 signed-rank (zero differences dropped; the minimum achievable p with m nonzero pairs is 2 / 2^m, 0.00195 at m = 10).
 Values rounded to 1e-6 before statistics.
-Usage: paired_analyze.py <root> <seed> [<seed> ...]
+Camera layouts (--layouts c1f,c2fr,c4; rs_layout_masks.py + paired_layout_offline.sh): extra conditions replayed
+from the SUV drive with the oracle layout masks; compared with RAW and with ORACLE-B (paired), plus the share of
+ORACLE-B's recovery each layout keeps, (RAW - layout) / (RAW - ORACLE-B), per seed and from the means, and the share
+of SUV returns (ORACLE-B truth) each layout masks.
+Usage: paired_analyze.py <root> [--layouts <l1>,<l2>,...] <seed> [<seed> ...]
 """
 import math, os, re, sys
 import numpy as np
@@ -21,8 +25,14 @@ from scipy import stats
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import loc_score as L
 
-root, seeds = sys.argv[1], [int(s) for s in sys.argv[2:]]
+root, args = sys.argv[1], sys.argv[2:]
+LAYOUT_NAMES = {'c1f': '1x90 F', 'c2fr': '2x90 F+R', 'c4': '4x90 at F'}
+layouts = []
+if args[:1] == ['--layouts']:
+    layouts, args = args[1].split(','), args[2:]
+seeds = [int(s) for s in args]
 COND = {'RAW': ('suv', 'raw'), 'ORACLE-B': ('suv', 'oracle_b'), 'NO-SUV': ('nosuv', 'raw')}
+COND.update({LAYOUT_NAMES.get(l, l): ('suv', l) for l in layouts})
 R = {}
 print('=' * 120)
 print('PER-SEED CHECKS')
@@ -111,7 +121,7 @@ def paired(ca, cb):
         if nz >= 2:
             t = stats.ttest_rel(b, a)
             w = stats.wilcoxon(d[d != 0], mode='exact')
-            line += f' | paired t p={t.pvalue:.4f}, Wilcoxon exact p={w.pvalue:.4f} (m={nz}, min p {2 / 2 ** nz:.5f})'
+            line += f' | paired t p={t.pvalue:.4f}, Wilcoxon exact p={w.pvalue:.4f} (m={nz}, min p {2 / 2 ** nz:.3g})'
         else:
             line += f' | {nz} nonzero differences: no test'
         print(line)
@@ -119,10 +129,35 @@ def paired(ca, cb):
 
 print()
 print('=' * 120)
-print('PAIRED COMPARISONS')
+print(f'PAIRED COMPARISONS (n = {len(seeds)} seeds: {seeds})')
 paired('NO-SUV', 'RAW')
 paired('RAW', 'ORACLE-B')
 paired('NO-SUV', 'ORACLE-B')
+for l in layouts:
+    nm = LAYOUT_NAMES.get(l, l)
+    paired('RAW', nm)
+    paired('ORACLE-B', nm)
+if layouts:
+    print()
+    print('=' * 120)
+    print('SHARE OF ORACLE-B\'S RECOVERY KEPT: (RAW - layout) / (RAW - ORACLE-B); 1 = all of it, 0 = none, per seed and from the means')
+    for m, lab, dp in METRICS[:3] + [x for x in METRICS if x[0] == 'gs']:
+        r_, b_ = vals('RAW', m), vals('ORACLE-B', m)
+        for l in layouts:
+            v = vals(LAYOUT_NAMES.get(l, l), m)
+            per = [f'{(a - c) / (a - b):+.2f}' if a != b else 'n/a' for a, b, c in zip(r_, b_, v)]
+            dm = r_.mean() - b_.mean()
+            print(f'{lab:>26} {LAYOUT_NAMES.get(l, l):>10}: from means {(r_.mean() - v.mean()) / dm:+.3f} | per seed {", ".join(per)}')
+    print('\nSHARE OF SUV RETURNS MASKED (correct / ORACLE-B truth), per seed, and wrongly masked returns')
+    for l in layouts:
+        sh, wr = [], []
+        for s in seeds:
+            ex = os.path.join(root, f's{s}_suv', 'extract')
+            tr = np.load(os.path.join(ex, 'masks.npz'))['oracle_b']; mk = np.load(os.path.join(ex, f'masks_{l}.npz'))[l]
+            sh.append(100 * (mk & tr).sum() / tr.sum()); wr.append(int((mk & ~tr).sum()))
+        sh = np.array(sh)
+        print(f'   {LAYOUT_NAMES.get(l, l):>10}: {sh.mean():.2f} % +- {sh.std(ddof=1):.2f} [{sh.min():.2f} .. {sh.max():.2f}] | wrong per seed '
+              f'{", ".join(map(str, wr))}')
 
 print()
 print('=' * 120)
