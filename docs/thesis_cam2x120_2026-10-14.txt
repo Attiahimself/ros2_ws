@@ -1,0 +1,216 @@
+LAYOUT A: 2 x 120 DEG CAMERAS FRONT + REAR ON THE REALISTIC STACK - raw evidence, 2026-10-14
+=========================================================================================
+Owner request (2026-10-14): compare 2 x 120 deg front + rear and 1 x 360 deg with REAL YOLO detection; Layout A first:
+A1 cameras in the sim, A2 recordings seeds 1-20, A3 auto-labels + 20 overlays (STOP for review), A4 training,
+A5 evaluation. This file: A1-A3.
+Driver : NVIDIA 595.99.02. Data: ~/thesis_data/cam2x120/ (a1_check/, run/, labels_eval/, a3_overlays/).
+
+
+A1. CAMERAS IN THE SIM
+----------------------
+Change (package repo f884749, not pushed; main default unchanged): launch argument cameras (default 'default').
+  cameras:=front_rear_120 writes, for that launch only (temporary directory), a model whose camera_link (60 deg rgbd
+  camera at 0.57 m) and camera_joint are replaced by config/cameras_front_rear_120.sdf, a world that includes that
+  model, and a bridge config whose /image_raw and /camera_info entries are replaced by
+  config/cameras_front_rear_120_bridge.yaml. robot_state_publisher gets the same model (TF frames
+  camera_front_link, camera_rear_link).
+  Cameras: gz `camera` sensors (RGB, no depth), hfov 2.0943951 rad (120 deg), 1280 x 960, 30 Hz, no noise, no
+  distortion (calibrated-undistorted assumption, hardware profile point 4), near clip 0.01 m.
+    camera_front_link: base_link + (0.37, 0, 0.12), yaw 0      -> /camera_front/image_raw, /camera_front/camera_info
+    camera_rear_link : base_link + (-0.02, 0, 0.12), yaw pi    -> /camera_rear/image_raw,  /camera_rear/camera_info
+  z 0.12 is 0.03 m above the laser link (z 0.09): outside the LiDAR scan plane; the links have no visual or
+  collision geometry.
+Recording of frames (scripts/paired_frame_saver.py; scripts/stage1_run.sh EXTRA hook, adf2f46): raw bags of two
+1280 x 960 30 fps streams would be ~11 GB per drive, so for every /scan the frame of each camera nearest the scan
+stamp (|dt| <= 0.05 s, the filter's sync slop) is saved as a lossless PNG (~38 kB each in this scene) and the header
+stamp of every frame is logged. The sim still renders and publishes both cameras at 30 Hz.
+
+A1.1 Default unchanged (VERIFIED): launch without the argument (a1_check/default_check): topics /camera_info and
+  /image_raw only, camera_info frame roboworks/camera_link/my_rgbd_camera, 640 x 480; the camera_variant code path
+  did not run. Offline: cameras:=default returns the committed world, model and bridge files unchanged.
+  Generated files for front_rear_120 diffed against the committed ones: only camera_link + camera_joint removed,
+  the two camera links + joints added, the roboworks include URI changed, the two camera bridge entries replaced.
+
+A1.2 Live camera_info (VERIFIED; a1_check/v1_s1/probe.log, 15 s into a seed-1 drive)
+  /camera_front/camera_info: frame_id camera_front_link, 1280 x 960, plumb_bob, d = 0,
+                             k = [369.50416564941406, 0, 640; 0, 369.5042037963867, 480; 0, 0, 1]
+  /camera_rear/camera_info : frame_id camera_rear_link, identical intrinsics
+  fx = 640 / tan(60 deg) = 369.504 (hfov 120 deg); 1280 px / 120 deg = 10.67 px/deg, the same angular resolution as
+  the old 640 px / 60 deg camera.
+
+A1.3 Frame rate, timing, real-time factor (VERIFIED; v1_s1 = seed 1, SUV, cameras, live SLAM, until stop)
+  header stamps: camera_front 1518 frames 0.002..50.062 s -> 30.304 Hz, gaps median 33.0 ms, max 34.0 ms, none
+  > 50 ms, no duplicate stamps; camera_rear 1517 frames, identical figures.
+  Scan pairing: 500 / 501 (front) and 501 / 501 (rear) scans got a frame, |dt| median 8.0 ms, max 16.0 ms. The one
+  missing front decision was the last scan at shutdown (an interrupt inside the decision loop); fixed (the row is
+  recorded before the camera leaves the pending set) and confirmed on the next drive: 501 / 501 both cameras.
+  gz /stats real_time_factor 0.99974, 0.99979, 1.00014 (three samples at ~15 s). (ros2 topic hz shows ~25 Hz: the
+  Python CLI subscriber cannot keep up with 3.7 MB images; the header stamps are the reference.)
+
+A1.4 Bearing vs the true SUV pose (VERIFIED at 1.9-9 m; close range by inspection)
+  scripts/cam_bearing_capture.sh + cam_bearing_check.py (a0a43a2): parked sim, ego teleported to (0, -0.8, yaw 0),
+  SUV placed (yaw pi) at 16 positions, one frame per camera each, then the SUV removed for background frames; true
+  poses read back with `gz model -p` (exact to 1e-6). Measured = largest component of |frame - background| > 25;
+  predicted = the SUV visual-mesh footprint from the true poses, projected with the camera_info pinhole.
+  (a1_check/bearing/check.txt; overlays in a1_check/bearing/cap/check/)
+    k cam   | range, bearing  | predicted u       | measured u   | d left, right px
+     1 front| 1.96 m  +54.8   | [   0.0,  227.5]  | [   0,  220] |   (edge)  -7.5
+     2 front| 2.66 m  +36.9   | [ 310.9,  404.3]  | [ 308,  400] |   -2.9   -4.3
+     3 front| 3.97 m  +23.8   | [ 455.5,  496.5]  | [ 458,  494] |   +2.5   -2.5
+     4 front| 6.82 m  +13.6   | [ 541.8,  559.5]  | [ 542,  557] |   +0.2   -2.5
+     5 front| 2.63 m   +0.0   | [ 623.8,  657.0]  | [ 623,  655] |   -0.8   -2.0
+     6 front| 8.63 m   +0.0   | [ 635.4,  644.9]  | [ 636,  643] |   +0.6   -1.9
+     7 front| 0.71 m  -57.7   | [ 953.0, 1279.0]  | [ 966, 1279] |  +13.0  (edge)
+     8 rear | 1.88 m  -58.5   | [1100.4, 1279.0]  | [1099, 1279] |   -1.4  (edge)
+     9 rear | 2.25 m  -45.4   | [ 946.5, 1097.9]  | [ 951, 1091] |   +4.5   -6.9
+    10 rear | 3.38 m  -28.2   | [ 812.2,  867.0]  | [ 815,  864] |   +2.8   -3.0
+    11 rear | 6.19 m  -15.0   | [ 728.8,  749.1]  | [ 730,  747] |   +1.2   -2.1
+    12 rear | 2.48 m   +0.0   | [ 621.9,  657.2]  | [ 624,  656] |   +2.1   -1.2
+    13 rear | 8.98 m   +0.0   | [ 635.3,  644.5]  | [ 636,  643] |   +0.7   -1.5
+    14 rear | 0.71 m  +57.7   | [   0.0,  332.9]  | [   0,  352] |  (edge) +19.1
+    no box predicted and nothing measured in the other 18 camera / placement cases, including the SUV beside the
+    ego (0.2, 0.8: bearing +96 / -98 deg) and placements just outside the 60 deg half-field (68.5 deg).
+  At 1.9-9 m all edges agree within 7.5 px; the measured silhouette lies slightly inside the footprint box, as the
+  mesh is narrower than its bounding footprint. At 0.71 m (image edges) the difference region includes the SUV's
+  ground shadow (overlays p7_camera_front, p14_camera_rear: diagonal band below the SUV); the body itself lies inside
+  the predicted box in both overlays (visual inspection, not measured).
+  Note: the SUV model's two steering-link markers (white cylinders r 0.01 m at SUV-frame (0.3187, +-0.131), z of the
+  wheel centres) render ~0.1 m ahead of the mesh: small separate blobs (48-483 px components at close range). They are
+  below the LiDAR plane and were present for the old camera too; labels use the mesh.
+
+A1.5 No self-view (VERIFIED)
+  Frames inspected (a1_check/v1_s1/frames_*/00010, 00190, 00230): no part of the ego visible. Over all 501 frames
+  per camera of v1_s1: bottom band (rows 840..959) never deviates from the ground by > 25 (0 of 153600 pixels, both
+  cameras); side bands (cols 0..39 and 1240..1279): pixels deviating in > 50 % of frames lie in rows 316..627 only
+  (the walls meet the image edges there); occasional deviations reach row 715 (passing SUV, its shadow, parked
+  boxes); rows 716..959 never (a1_check/selfview_check.txt). (The chassis mesh's raw x extent is -0.034..0.353, i.e.
+  1.4 cm behind the rear camera's x; the images show none of it. Why it stays out of view geometrically - its
+  height below the camera - was not computed.)
+
+A1.6 LiDAR geometry unchanged (VERIFIED; scripts/stage2_check_lidar.py, a1_check/v1_s1_lidar_check.txt)
+                              match share  robust sd   resid mean  self-hits  nothing-expected  gaps
+  seed 1, no cameras (595.99)   97.91 %    0.02232 m   -0.00108 m     0           33            104
+  seed 1, front_rear_120        97.91 %    0.02229 m   -0.00110 m     0           31            104
+  450 beams, 10.000 Hz; SUV visible ahead 107/107, beside 32/32, behind 103/104.
+
+
+A2. RECORDINGS, SEEDS 1-20 (VERIFIED)
+-------------------------------------
+Protocol unchanged (scripts/paired_record.sh, bd1ce2a): rviz:=false slam:=true seed:=S, until the ego stands still
+8 s, plus cameras:=front_rear_120 and paired_frame_saver.py for both cameras. Recorded: seeds 1-20, SUV drive AND
+NO-SUV drive (SUV removed 2 s after launch), 40 drives, all valid at the first attempt (message counts, no gz crash,
+ego stop, removal confirmed, >= 98 % of scans with a saved frame per camera: in fact 500-512 frames per camera per
+drive). Data: ~/thesis_data/cam2x120/run/ (3.7 GB), run/batch.log. Frame saver starts with the launch, ~2 s after
+the recorder: its scan_index is NOT the bag's scan index (seed 1: 501 saver scans vs 506 in the bag); frames are
+matched to scans by stamp (frames.csv scan_stamp).
+
+A2.1 Do the odometry errors match the existing seeds (~/thesis_data/paired/run)? (scripts/recording_match_check.py,
+46296b8; run/match_check.txt)
+seed | wheel drawn N suv / N nosuv / O suv | IMU lead N suv-nosuv, N-O suv | N-O suv mean diff: gyro x, y (rad/s) accel x, y, z (m/s^2) | EKF RMS N, O (m)
+   1 | (0.691, 0.4108) = |   47    0 | -0.000024 -0.000015 | -0.0002 +0.0001 -0.0003 | 0.1029 0.1062
+   2 | (0.378, -0.2614) = |   55    0 | +0.000025 +0.000022 | -0.0001 -0.0001 -0.0001 | 0.0566 0.0531
+   3 | (4.082, -1.2778) = |  102    0 | -0.000009 +0.000004 | +0.0000 -0.0000 -0.0000 | 0.5598 0.5590
+   4 | (-1.304, -0.0874) = |  115    0 | -0.000001 -0.000004 | +0.0000 -0.0000 +0.0001 | 0.2475 0.2449
+   5 | (-1.604, -0.6622) = |  115    0 | -0.000003 -0.000005 | -0.0000 +0.0000 -0.0001 | 0.2003 0.2009
+   6 | (2.106, 0.8882) = |  117    0 | -0.000000 -0.000021 | +0.0001 +0.0000 -0.0000 | 0.2496 0.2521
+   7 | (0.002, 0.1494) = |  115    0 | -0.000001 +0.000003 | -0.0000 +0.0000 -0.0000 | 0.1607 0.1611
+   8 | (-3.477, -0.6683) = |  114    0 | +0.000006 +0.000009 | +0.0000 +0.0000 +0.0001 | 0.4178 0.4184
+   9 | (-1.606, 0.1214) = |  115    0 | +0.000035 -0.000028 | -0.0003 -0.0001 -0.0000 | 0.3724 0.3688
+  10 | (-2.207, -0.3625) = |  114    0 | +0.000029 -0.000015 | +0.0003 -0.0001 +0.0003 | 0.4054 0.4027
+  11 | (0.068, 0.6799) = |  112    0 | +0.000015 -0.000026 | +0.0001 +0.0001 +0.0001 | 0.0174 0.0149
+  12 | (-0.014, 0.5231) = |  100    0 | +0.000010 +0.000004 | +0.0000 -0.0000 -0.0000 | 0.3190 0.3163
+  13 | (3.654, -1.5392) = |   89    0 | -0.000018 -0.000057 | +0.0002 -0.0001 -0.0001 | 0.5238 0.5220
+  14 | (1.391, -0.4897) = |  109    0 | +0.000016 -0.000028 | +0.0005 -0.0001 +0.0004 | 0.1763 0.1751
+  15 | (-2.862, -0.4683) = |  112    0 | -0.000066 +0.000041 | +0.0002 -0.0002 -0.0000 | 0.3230 0.3229
+  16 | (-1.189, 0.3154) = |  105    0 | +0.000006 +0.000010 | -0.0000 -0.0001 +0.0000 | 0.2500 0.2501
+  17 | (2.203, 0.1692) = |  114    0 | +0.000055 +0.000070 | -0.0000 +0.0004 +0.0001 | 0.3166 0.3181
+  18 | (-0.865, -0.565) = |  116    0 | -0.000000 +0.000025 | +0.0001 +0.0001 +0.0000 | 0.1198 0.1202
+  19 | (-0.74, 0.497) = |  114    0 | -0.000009 -0.000003 | -0.0000 +0.0000 -0.0000 | 0.1877 0.1855
+  20 | (-0.719, 0.6018) = |  131    0 | +0.000001 -0.000002 | -0.0000 +0.0000 +0.0000 | 0.1994 0.1973
+max |gyro x, y mean diff| 0.000070 rad/s (median 0.000012); max |accel mean diff| 0.0005 m/s^2 (median 0.0001); EKF RMS N vs O: Pearson r 0.9999, mean |diff| 0.0018 m, max 0.0036 m
+
+  Reading:
+  - wheel errors (scale, steering bias): identical in all 20 seeds (N suv = N nosuv = O suv).
+  - IMU biases, new set internally: SUV vs NO-SUV drive of every seed share 47..131 bit-identical leading samples:
+    biases PROVEN equal inside the new set (unlike the old set's seed 6).
+  - IMU new vs old: NOT bit-identical (0 leading identical samples in every seed): adding the two camera sensors
+    changes the gz random sequence from the first IMU sample on. The biases match statistically: gyro x, y means
+    within 7e-5 rad/s (median 1.2e-5; a different seed differs by ~1e-3) and accel means within 5e-4 m/s^2 (bias sd
+    0.02); EKF RMS new vs old r 0.9999, mean |diff| 1.8 mm.
+  - Consequence (owner rule): the old set is not bit-paired with the camera set, so ALL conditions for this layout
+    (RAW, YOLO, ORACLE-2x120, ORACLE-B, NO-SUV) come from the new recordings only; NO-SUV was recorded with the same
+    cameras for that reason.
+
+
+A3. AUTO-LABELS AND OVERLAYS (labels VERIFIED; review pending)
+--------------------------------------------------------------
+Tool scripts/cam_autolabel.py (390b683): yolo_autolabel.py's geometry and filters, for any camera mount:
+  SUV = 3D box of its visual mesh, x [-0.2036, 0.2147], y [-0.1057, 0.1113], z [-0.0632, 0.1165] in the SUV
+  base_link; true poses (ego /odom_combined, SUV /crossing_vehicle/odom) interpolated to the IMAGE stamp; the 12 box
+  edges clipped at x_c >= 0.05 m, projected with the live camera_info pinhole (u = cx - fx y_c / x_c,
+  v = cy - fy z_c / x_c), 2D bbox clipped to the image. Status label / not_in_view (negative) kept; too_small
+  (min side < 6 px), sliver (truncated, < 25 % visible), occluded (all 27 rays blocked by parked boxes) excluded;
+  no_suv for the NO-SUV drives (frames before the removal excluded).
+  Min side stays 6 px: 1280 px / 120 deg = 10.7 px/deg, the old camera's angular resolution.
+
+A3.1 Label accuracy against the segmented SUV (scripts/cam_label_check.py; the A1.4 placements; label_check.txt)
+threshold 25; d = measured - label (px); "-" = edge at the image border
+k cam   | range m | label [u1, v1, u2, v2] | measured [u1, v1, u2, v2] | d left, d top, d right | (d bottom, shadow)
+ 1 front |  1.96 | [   0.0  481.0  227.5  554.0] | [   0  481  221  557] |    -     +0.0   -6.5 | (  +3.0)
+ 2 front |  2.66 | [ 310.9  480.6  404.3  515.3] | [ 308  480  401  516] |   -2.9   -0.6   -3.3 | (  +0.7)
+ 3 front |  3.97 | [ 455.5  480.3  496.5  499.8] | [ 458  480  495  500] |   +2.5   -0.3   -1.5 | (  +0.2)
+ 4 front |  6.82 | [ 541.8  480.2  559.5  490.6] | [ 542  480  558  491] |   +0.2   -0.2   -1.5 | (  +0.4)
+ 5 front |  2.63 | [ 623.8  480.5  657.0  508.0] | [ 623  481  656  509] |   -0.8   +0.5   -1.0 | (  +1.0)
+ 6 front |  8.63 | [ 635.4  480.1  644.9  488.0] | [ 636  480  644  488] |   +0.6   -0.1   -0.9 | (  -0.0)
+ 7 front |  0.71 | [ 953.0  482.2 1280.0  889.5] | [ 966  482 1280  724] |  +13.0   -0.2    -   | (-165.5)
+ 8 rear  |  1.88 | [1100.4  481.1 1280.0  567.2] | [1099  482 1280  557] |   -1.4   +0.9    -   | ( -10.2)
+ 9 rear  |  2.25 | [ 946.5  480.7 1097.9  529.2] | [ 951  481 1092  527] |   +4.5   +0.3   -5.9 | (  -2.2)
+10 rear  |  3.38 | [ 812.2  480.4  867.0  504.4] | [ 815  480  865  504] |   +2.8   -0.4   -2.0 | (  -0.4)
+11 rear  |  6.19 | [ 728.8  480.2  749.1  491.7] | [ 730  480  748  492] |   +1.2   -0.2   -1.1 | (  +0.3)
+12 rear  |  2.48 | [ 621.9  480.5  657.2  509.7] | [ 624  480  657  509] |   +2.1   -0.5   -0.2 | (  -0.7)
+13 rear  |  8.98 | [ 635.3  480.1  644.5  487.7] | [ 636  480  644  488] |   +0.7   -0.1   -0.5 | (  +0.3)
+14 rear  |  0.71 | [   0.0  482.2  332.9  863.7] | [   0  485  353  717] |    -     +2.8  +20.1 | (-146.7)
+judged edges 38: max |d| 20.1 px, median 0.9 px
+
+  Left / right / top edges: median 0.9 px; at 1.9-9 m max 6.5 px. Top edge at the horizon (v ~ 480) within 1 px
+  everywhere (SUV roof 0.179 m above ground, camera at 0.1825 m). At 0.71 m (image edges) the label is loose:
+  bottom ~150 px below the visible SUV, inner edge 13 / 20 px (measured region includes the shadow) - the 3D-box
+  corners near the 0.05 m near plane project far out. In the drives this range never occurs in view: the closest
+  label is 1.81 m (a passing SUV 1.6 m to the side leaves the 60 deg half-field at 1.6 / sin 60 = 1.85 m).
+  Bottom edges (judged by eye, shadow): within 3 px at >= 2.6 m untruncated; loose by ~10 px (p8, 1.88 m) and up to
+  ~35-40 px on close truncated labels at the image edge (overlay 17: box bottom 583, wheels end ~545).
+
+A3.2 Labels on seeds 1-20 (labels_eval/, summary.txt, autolabel.log)
+suv   camera_front: 20 drives, label 2089, no_suv_pose 20, not_in_view 5974, sliver 40, too_small 1913 | labels: range 1.82..11.39 m, truncated 72, partly occluded 0
+suv   camera_rear: 20 drives, label 2088, no_suv_pose 20, not_in_view 4377, sliver 34, too_small 3517 | labels: range 1.81..11.39 m, truncated 70, partly occluded 0
+nosuv camera_front: 20 drives, excluded_pre_removal 676, no_suv 9302
+nosuv camera_rear: 20 drives, excluded_pre_removal 676, no_suv 9302
+
+  Partly occluded labels: 0 (the parked boxes never stand between a camera and the SUV in this scenario).
+
+A3.3 Overlays for review: ~/thesis_data/cam2x120/a3_overlays/ (20 PNGs + contact_sheet.png; green = label,
+orange = excluded frame's box)
+00 far | s1_suv front | label | t 9.108 s | range 11.372 m | vis 1.000 | box 9x6 px
+01 far | s1_suv rear | label | t 32.010 s | range 11.366 m | vis 1.000 | box 9x6 px
+02 mid | s1_suv front | label | t 16.699 s | range 4.002 m | vis 1.000 | box 40x19 px
+03 mid | s1_suv rear | label | t 24.388 s | range 3.968 m | vis 1.000 | box 41x19 px
+04 near | s1_suv front | label | t 19.107 s | range 2.037 m | vis 1.000 | box 227x64 px
+05 near | s1_suv rear | label | t 22.011 s | range 2.033 m | vis 1.000 | box 225x64 px
+06 truncated | s1_suv front | label | t 19.206 s | range 1.977 m | vis 0.901 | box 237x71 px
+07 truncated | s1_suv rear | label | t 21.912 s | range 1.973 m | vis 0.914 | box 238x70 px
+08 sliver | s1_suv front | sliver | t 19.701 s | range 1.733 m | vis 0.010 | box 7x149 px
+09 sliver | s1_suv rear | sliver | t 21.484 s | range 1.757 m | vis 0.090 | box 56x128 px
+10 too_small | s1_suv front | too_small | t 4.588 s | range 15.818 m | vis 1.000 | box 6x4 px
+11 too_small | s1_suv rear | too_small | t 41.086 s | range 17.834 m | vis 1.000 | box 5x4 px
+12 left_view | s1_suv front | not_in_view | t 19.800 s | range 1.697 m | vis 0.000
+13 enter_view | s1_suv rear | not_in_view | t 21.385 s | range 1.719 m | vis 0.000
+14 no_suv | s1_nosuv front | no_suv | t 26.599 s | range - m | vis 0.000
+15 no_suv | s1_nosuv rear | no_suv | t 26.599 s | range - m | vis 0.000
+16 closest_truncated | s1_suv front | label | t 19.503 s | range 1.818 m | vis 0.274 | box 125x103 px
+17 closest_truncated | s1_suv rear | label | t 21.615 s | range 1.816 m | vis 0.282 | box 127x102 px
+18 truncated | s2_suv rear | label | t 22.704 s | range 1.960 m | vis 0.856 | box 232x72 px
+19 far | s2_suv rear | label | t 32.802 s | range 11.343 m | vis 1.000 | box 9x6 px
+
+  Observations: boxes tight at far (9 x 6 px), mid, near; truncated boxes clip at the image edge; the out-of-view
+  frames (12 front, after the SUV crossed out; 13 rear, before it enters) contain no SUV body, but 13 shows the SUV
+  model's small steering-link marker (white cylinder, 0.1 m ahead of the mesh) already in view; no-SUV frames clean.
