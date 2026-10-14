@@ -6,7 +6,10 @@
 #                          LiDAR range at ~9.5 s sim; the removal is checked again offline: 0 SUV-band returns)
 # Each drive is validated; a failed drive (gz startup crash, too few messages, ego never stopped, removal not
 # confirmed) is renamed <dir>_failedN and recorded again, at most 3 attempts.
-# Usage: paired_record.sh <root> <seed> [<seed> ...]
+# Optional environment: EXTRA_LARGS (more launch arguments, e.g. cameras:=front_rear_120), MODES (default
+# "suv nosuv"), SAVE_CAMS (camera topic prefixes: paired_frame_saver.py runs for the whole drive via stage1_run's
+# EXTRA hook, and the drive must have a saved frame for >= 98 % of its scans per camera).
+# Usage: [EXTRA_LARGS=.. MODES=.. SAVE_CAMS=..] paired_record.sh <root> <seed> [<seed> ...]
 ROOT=$1; shift
 HERE=$(dirname "$(readlink -f "$0")")
 TOPICS="/scan /tf /tf_static /odom_combined /odometry/filtered /wheel/odom /imu /pose /map /crossing_vehicle/odom /clock"
@@ -29,16 +32,30 @@ print('counts', {k: c.get(k, 0) for k in need}, 'BAD' if bad else 'ok')
 sys.exit(1 if bad else 0)
 EOF
   if [ "$M" = nosuv ]; then grep -q "PLACE OK (remove)" "$D/probe.log" || { echo "SUV removal not confirmed"; return 1; }; fi
+  if [ -n "${SAVE_CAMS:-}" ]; then
+    python3 - "$D" $SAVE_CAMS <<'EOF2' || return 1
+import csv, sys, yaml
+d, cams = sys.argv[1], sys.argv[2:]
+m = yaml.safe_load(open(d + '/bag/metadata.yaml'))['rosbag2_bagfile_information']
+n_scan = {t['topic_metadata']['name']: t['message_count'] for t in m['topics_with_message_count']}['/scan']
+rows = list(csv.DictReader(open(d + '/frames.csv')))
+saved = {c: sum(1 for r in rows if r['cam'] == c and r['saved'] == '1') for c in cams}
+bad = {c: v for c, v in saved.items() if v < 0.98 * n_scan}
+print('frames saved', saved, 'of', n_scan, 'scans', 'BAD' if bad else 'ok')
+sys.exit(1 if bad else 0)
+EOF2
+  fi
   return 0
 }
 
 for S in "$@"; do
-  for M in suv nosuv; do
+  for M in ${MODES:-suv nosuv}; do
     D="$ROOT/s${S}_$M"
     for attempt in 1 2 3; do
       if [ "$M" = nosuv ]; then export PROBE="bash $HERE/stage2_place_suv.sh remove" PROBE_AT=2; else unset PROBE PROBE_AT; fi
+      if [ -n "${SAVE_CAMS:-}" ]; then export EXTRA="python3 $HERE/paired_frame_saver.py $D $SAVE_CAMS"; else unset EXTRA; fi
       echo "$(ts) seed $S $M attempt $attempt"
-      bash "$HERE/stage1_run.sh" "$D" --until-stop "rviz:=false slam:=true seed:=$S" $TOPICS > "$D.console.txt" 2>&1
+      bash "$HERE/stage1_run.sh" "$D" --until-stop "rviz:=false slam:=true seed:=$S ${EXTRA_LARGS:-}" $TOPICS > "$D.console.txt" 2>&1
       tail -2 "$D.console.txt"
       R=$(validate "$D" "$M"); OK=$?
       echo "$(ts)   validate: $R"
