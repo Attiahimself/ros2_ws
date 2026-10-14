@@ -26,18 +26,27 @@ ORACLE-B : camera-agnostic, applied to EVERY scan: a return is masked if its wor
            0.15 m, not 0.10 m: at 0.10 m the s1 check left 13 of 1186 SUV returns outside, all at
            SUV-frame x -0.304..-0.309 (its rear, seen by the rear LiDAR after the vehicles pass), which
            fits a ~0.1 s skew between the merged /scan stamp and the rear LiDAR at 1 m/s closing speed.
-Usage: drift_masks.py <run_dir> <weights.pt>
+Laser mount (generalised 2026-10-14): returns are first put into base_link with the extract's `laser` pose
+(drift_extract.py; (0.17, 0, 0) for the single LD19 LiDAR, (0, 0, 0) for the merged-scan rig and for extracts
+written before it was saved), then x_c, y_c are taken relative to the camera at base_link + (0.57, 0) as before.
+Without <weights.pt>, or for a recording without camera frames, only ORACLE-B is computed (no YOLO / ORACLE-A
+keys in masks.npz); that mode needs no torch / ultralytics and runs in the ROS system Python.
+Usage: drift_masks.py <run_dir> [<weights.pt>]
 """
 import csv, json, os, sys, time
 import numpy as np
-import torch
-from ultralytics import YOLO
 
-run, weights = sys.argv[1], sys.argv[2]
+run = sys.argv[1]
+weights = sys.argv[2] if len(sys.argv) > 2 else None
 ex = os.path.join(run, 'extract')
 z = np.load(os.path.join(ex, 'scans.npz'))
 cam = json.load(open(os.path.join(ex, 'camera_info.json')))
-FX, CX, W = float(cam['fx']), float(cam['cx']), int(cam['width'])
+use_cam = weights is not None and cam is not None
+if use_cam:
+    import torch
+    from ultralytics import YOLO
+    FX, CX, W = float(cam['fx']), float(cam['cx']), int(cam['width'])
+LX, LY, LW = z['laser'] if 'laser' in z.files else (0.0, 0.0, 0.0)
 CAM_OFF_X, CAM_OFF_Y, DEPTH_TOL = 0.57, 0.0, 0.8
 IMGSZ, CONF = 1280, 0.15
 FOOT_X, FOOT_Y = (-0.2036, 0.2147), (-0.1057, 0.1113)
@@ -88,9 +97,10 @@ def oracle_a_box(i):
     return (x1, x2) if x1 <= x2 else None
 
 
-model = YOLO(weights)
-dev = torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU'
-masks = {'yolo': [], 'oracle_a': [], 'oracle_b': []}
+if use_cam:
+    model = YOLO(weights)
+    dev = torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU'
+masks = {'yolo': [], 'oracle_a': [], 'oracle_b': []} if use_cam else {'oracle_b': []}
 rows = []
 t0 = time.perf_counter()
 for i in range(N):
@@ -98,15 +108,19 @@ for i in range(N):
     ang = z['angle_min'][i] + z['angle_inc'][i] * np.arange(M)
     finite = np.isfinite(r)
     rr = np.where(finite, r, 0.0)
-    xc = rr * np.cos(ang) - CAM_OFF_X
-    yc = rr * np.sin(ang) - CAM_OFF_Y
-    with np.errstate(divide='ignore', invalid='ignore'):
-        u = np.where(xc > 0, CX - FX * yc / np.where(xc > 0, xc, 1.0), np.nan)
+    bx = LX + rr * np.cos(LW + ang)  # return in base_link
+    by = LY + rr * np.sin(LW + ang)
+    xc = bx - CAM_OFF_X
+    yc = by - CAM_OFF_Y
+    if use_cam:
+        with np.errstate(divide='ignore', invalid='ignore'):
+            u = np.where(xc > 0, CX - FX * yc / np.where(xc > 0, xc, 1.0), np.nan)
     # ground truth / ORACLE-B: world position inside the grown footprint
     truth = np.zeros(M, bool)
     if not np.isnan(suv[i, 0]):
-        a = ego[i, 2] + ang
-        wx, wy = ego[i, 0] + rr * np.cos(a), ego[i, 1] + rr * np.sin(a)
+        ew = ego[i, 2]
+        wx = ego[i, 0] + bx * np.cos(ew) - by * np.sin(ew)
+        wy = ego[i, 1] + bx * np.sin(ew) + by * np.cos(ew)
         dx, dy = wx - suv[i, 0], wy - suv[i, 1]
         lx = dx * np.cos(suv[i, 2]) + dy * np.sin(suv[i, 2])
         ly = -dx * np.sin(suv[i, 2]) + dy * np.cos(suv[i, 2])
@@ -115,7 +129,7 @@ for i in range(N):
     m_y = np.zeros(M, bool)
     m_a = np.zeros(M, bool)
     yboxes, abox = [], None
-    if img_idx[i] >= 0:
+    if use_cam and img_idx[i] >= 0:
         res = model.predict(os.path.join(ex, 'frames', f'{i:05d}.png'), imgsz=IMGSZ, conf=CONF,
                             device=0 if torch.cuda.is_available() else 'cpu', verbose=False)[0]
         for b, c, cl in zip(res.boxes.xyxy.cpu().numpy(), res.boxes.conf.cpu().numpy(),
@@ -125,9 +139,10 @@ for i in range(N):
         abox = oracle_a_box(i)
         if abox:
             m_a = gate(xc, u, finite, abox[0], abox[1])
-    in_view = truth & (xc > 0) & (u >= 0) & (u <= W - 1)
-    masks['yolo'].append(np.nonzero(m_y)[0])
-    masks['oracle_a'].append(np.nonzero(m_a)[0])
+    in_view = truth & (xc > 0) & (u >= 0) & (u <= W - 1) if use_cam else np.zeros(M, bool)
+    if use_cam:
+        masks['yolo'].append(np.nonzero(m_y)[0])
+        masks['oracle_a'].append(np.nonzero(m_a)[0])
     masks['oracle_b'].append(np.nonzero(truth)[0])
     rows.append([i, f'{stamps[i]:.3f}', int(img_idx[i] >= 0), len(yboxes),
                  ';'.join(f'{b[0]:.1f}-{b[1]:.1f}:{b[3]}:{b[2]:.2f}' for b in yboxes),
@@ -155,6 +170,12 @@ with open(os.path.join(ex, 'masks_per_scan.csv'), 'w', newline='') as fh:
 
 A = np.array([[int(x) for x in (r[2], r[3], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13])] for r in rows])
 paired, nb, tr, tv, ym, yc_, yw, am, ac, aw = A.sum(axis=0)
+print(f'laser pose in base_link (x, y, yaw deg): ({LX:.4f}, {LY:.4f}, {np.degrees(LW):.3f})')
+if not use_cam:
+    print(f'run {run}: {N} scans, ORACLE-B only ({"no weights given" if weights is None else "no camera in this recording"}), '
+          f'{elapsed:.1f} s')
+    print(f'  ORACLE-B : masked {tr} returns (SUV footprint + {B_MARGIN} m, true poses) in {int(np.sum(A[:, 2] > 0))} scans')
+    sys.exit(0)
 print(f'run {run}: {N} scans, {paired} with a paired frame, YOLOv8n imgsz {IMGSZ} conf {CONF} on {dev}, '
       f'{elapsed:.1f} s; fx {FX} cx {CX} width {W}')
 print(f'  ground truth SUV returns (ORACLE-B gate): {tr} in {int(np.sum(A[:, 2] > 0))} scans; of them inside the '
