@@ -12,6 +12,8 @@ Per beam, against a 2D ray cast of the world (walls, parked boxes, SUV visual-me
   long    > 0.10 m beyond the expected hit; split into GRAZING (incidence on the hit surface < 15 deg: the known GPU
           depth-rendering effect) and other; on the SUV the visual footprint is larger than its cross-section at the
           scan height, so SUV beams are reported separately
+Noise: residual measured - expected over the matched beams (mean, sd, robust sd = 1.4826 x MAD; the sensor's
+configured noise is sd 0.02 m).
 SUV visibility: returns within the SUV footprint + 0.15 m, by the SUV's bearing from the ego (ahead |b| < 45 deg,
 beside 45-135, behind > 135) while its nearest footprint point is within range_max.
 Usage: stage2_check_lidar.py <run_dir>
@@ -94,6 +96,7 @@ print(f'/scan: {len(scans)} messages over {stamps[-1] - stamps[0]:.1f} s sim -> 
 tot = dict(beams=0, valid=0, exp=0, match=0, gap=0, extra=0, selfhit=0, nothing=0, short=0, long_graze=0, long_suv=0, long_other=0, short_graze=0)
 suv_vis = {'ahead': [0, 0], 'beside': [0, 0], 'behind': [0, 0]}
 examples = {'extra': [], 'long_other': [], 'gap': []}
+resid = []
 for s in scans:
     t = st(s.header)
     if t < ego[0, 0] or t > ego[-1, 0]:
@@ -138,6 +141,7 @@ for s in scans:
                 tot['extra'] += 1; tot['nothing'] += 1; examples['extra'].append((t, math.degrees(a), m, exp, f'nothing expected'))
             elif abs(m - exp) <= 0.10:
                 tot['match'] += 1
+                resid.append(m - exp)
             elif m < exp - 0.10:
                 if inc < 15:
                     tot['short_graze'] += 1
@@ -162,6 +166,9 @@ short_d = []
 print(f'beams compared {tot["beams"]}: valid returns {tot["valid"]}, expected hits within range {tot["exp"]}; match {tot["match"]}, '
       f'gap {tot["gap"]}, extra {tot["extra"]} (self-hits < 0.30 m: {tot["selfhit"]}; returns where NOTHING is expected, i.e. ground / phantom hits: {tot["nothing"]}; short of the expected hit: {tot["short"]}), long: SUV {tot["long_suv"]}, grazing '
       f'{tot["long_graze"]}, other {tot["long_other"]}; short at grazing incidence {tot["short_graze"]}')
+rs = np.array(resid)
+print(f'noise, matched beams (n {len(rs)}): residual mean {rs.mean():+.5f} m, sd {rs.std(ddof=1):.5f} m, robust sd '
+      f'{1.4826 * np.median(np.abs(rs - np.median(rs))):.5f} m; match share of valid returns {100 * tot["match"] / tot["valid"]:.2f}%')
 print('SUV visible (scans with >= 1 return on the SUV footprint + 0.15 m / scans with the SUV within range): ' +
       ', '.join(f'{k} {v[1]}/{v[0]}' for k, v in suv_vis.items()))
 for k, lst in examples.items():
