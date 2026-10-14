@@ -1,0 +1,50 @@
+#!/bin/bash
+# Paired experiment recorder (realistic stack): for each seed, one drive WITH the SUV and one WITHOUT it, same seed
+# (same wheel scale / steering bias and gz IMU biases), recorded with stage1_run.sh --until-stop, live SLAM on.
+#   <root>/s<seed>_suv   : rviz:=false slam:=true seed:=<seed>
+#   <root>/s<seed>_nosuv : the same, plus stage2_place_suv.sh remove 2 s after the launch (the SUV is first within
+#                          LiDAR range at ~9.5 s sim; the removal is checked again offline: 0 SUV-band returns)
+# Each drive is validated; a failed drive (gz startup crash, too few messages, ego never stopped, removal not
+# confirmed) is renamed <dir>_failedN and recorded again, at most 3 attempts.
+# Usage: paired_record.sh <root> <seed> [<seed> ...]
+ROOT=$1; shift
+HERE=$(dirname "$(readlink -f "$0")")
+TOPICS="/scan /tf /tf_static /odom_combined /odometry/filtered /wheel/odom /imu /pose /map /crossing_vehicle/odom /clock"
+mkdir -p "$ROOT"
+nvidia-smi --query-gpu=name,driver_version --format=csv,noheader >> "$ROOT/driver.txt"
+ts() { date +%H:%M:%S; }
+
+validate() {  # <dir> <mode>; prints the reason and returns 1 if the drive is unusable
+  local D=$1 M=$2
+  grep -q "Segmentation fault" "$D/launch.log" && { echo "gz segfault"; return 1; }
+  grep -q "stopped for" "$D/band_check.log" 2>/dev/null || grep -q "ego stopped" "$D/band_check.log" 2>/dev/null || {
+    echo "no ego stop in band_check.log"; return 1; }
+  python3 - "$D" <<'EOF' || return 1
+import sys, yaml
+m = yaml.safe_load(open(sys.argv[1] + '/bag/metadata.yaml'))['rosbag2_bagfile_information']
+c = {t['topic_metadata']['name']: t['message_count'] for t in m['topics_with_message_count']}
+need = {'/scan': 400, '/imu': 8000, '/odom_combined': 2000, '/odometry/filtered': 2000, '/pose': 50, '/map': 3}
+bad = {k: c.get(k, 0) for k, v in need.items() if c.get(k, 0) < v}
+print('counts', {k: c.get(k, 0) for k in need}, 'BAD' if bad else 'ok')
+sys.exit(1 if bad else 0)
+EOF
+  if [ "$M" = nosuv ]; then grep -q "PLACE OK (remove)" "$D/probe.log" || { echo "SUV removal not confirmed"; return 1; }; fi
+  return 0
+}
+
+for S in "$@"; do
+  for M in suv nosuv; do
+    D="$ROOT/s${S}_$M"
+    for attempt in 1 2 3; do
+      if [ "$M" = nosuv ]; then export PROBE="bash $HERE/stage2_place_suv.sh remove" PROBE_AT=2; else unset PROBE PROBE_AT; fi
+      echo "$(ts) seed $S $M attempt $attempt"
+      bash "$HERE/stage1_run.sh" "$D" --until-stop "rviz:=false slam:=true seed:=$S" $TOPICS > "$D.console.txt" 2>&1
+      tail -2 "$D.console.txt"
+      R=$(validate "$D" "$M"); OK=$?
+      echo "$(ts)   validate: $R"
+      [ $OK -eq 0 ] && break
+      mv "$D" "${D}_failed$attempt"; mv "$D.console.txt" "${D}_failed$attempt.console.txt"
+    done
+    echo "$(ts)   drawn: $(grep -o 'scale error.*seed [0-9-]*)' "$D/launch.log")"
+  done
+done
