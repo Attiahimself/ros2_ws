@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Logger for one drift-experiment replay; saves everything on SIGINT to <out.npz>.
 use_sim_time is false so wall and sim are recorded separately.
-  slam : every slam_map -> odom_combined on /tf: header stamp, /clock at receipt, x, y, yaw
+  slam : every slam_map -> odom_combined or slam_map -> odom on /tf: header stamp, /clock at receipt, x, y, yaw;
+         slam_child records which child frame it was (generalised 2026-10-14: the realistic stack's SLAM publishes
+         slam_map -> odom, the old perfect-odometry stack slam_map -> odom_combined)
+  odom_bl: every odom -> base_link on /tf (the EKF's transform, replayed from the bag): stamp, x, y, yaw; with the
+         realistic stack SLAM's estimate of base_link is slam -> odom_bl (empty for old bags)
   gt   : every /odom_combined with frame_id odom_combined: stamp, x, y, yaw, vx
   scan : header stamp of every /scan received (drop check against the bag)
   map  : the last /map (OccupancyGrid) plus the /clock and wall time of every /map received
@@ -39,6 +43,7 @@ class L(Node):
         super().__init__('drift_replay_logger')
         self.clock = float('nan')
         self.slam, self.gt, self.scan, self.map_rx = [], [], [], []
+        self.odom_bl, self.slam_child = [], set()
         self.pose, self.graph = [], []
         self.all_maps = []
         self.map = None
@@ -61,10 +66,13 @@ class L(Node):
 
     def on_tf(self, m):
         for t in m.transforms:
-            if t.header.frame_id == 'slam_map' and t.child_frame_id == 'odom_combined':
-                tr = t.transform
+            tr = t.transform
+            if t.header.frame_id == 'slam_map' and t.child_frame_id in ('odom_combined', 'odom'):
+                self.slam_child.add(t.child_frame_id)
                 self.slam.append((st(t.header.stamp), self.clock, tr.translation.x, tr.translation.y,
                                   yaw_of(tr.rotation)))
+            elif t.header.frame_id == 'odom' and t.child_frame_id == 'base_link':
+                self.odom_bl.append((st(t.header.stamp), tr.translation.x, tr.translation.y, yaw_of(tr.rotation)))
 
     def on_odom(self, m):
         if m.header.frame_id != 'odom_combined':
@@ -109,8 +117,10 @@ def main():
         extra.update(maps_clock=np.array([a[0] for a in n.all_maps]), maps_shape=np.array([a[1:3] for a in n.all_maps]),
                      maps_origin=np.array([a[3:5] for a in n.all_maps]), maps_data=np.concatenate([a[5] for a in n.all_maps]))
     np.savez_compressed(sys.argv[1], slam=np.array(n.slam), gt=np.array(n.gt), scan=np.array(n.scan),
-                        map_rx=np.array(n.map_rx), pose=np.array(n.pose), graph=np.array(n.graph), **extra)
-    print(f'saved {sys.argv[1]}: slam tf {len(n.slam)}, gt {len(n.gt)}, scans {len(n.scan)}, '
+                        map_rx=np.array(n.map_rx), pose=np.array(n.pose), graph=np.array(n.graph),
+                        odom_bl=np.array(n.odom_bl), slam_child=','.join(sorted(n.slam_child)), **extra)
+    print(f'saved {sys.argv[1]}: slam tf {len(n.slam)} (child {sorted(n.slam_child)}), odom->base_link {len(n.odom_bl)}, '
+          f'gt {len(n.gt)}, scans {len(n.scan)}, '
           f'maps {len(n.map_rx)}' + (f' (last {m.info.width}x{m.info.height} @ {m.info.resolution})' if m else '') +
           f'; /pose {len(n.pose)}; graph msgs {len(n.graph)}' + (f' (last: {n.graph[-1][1]} markers, {n.graph[-1][2]} spheres)' if n.graph else ''))
     n.destroy_node()
