@@ -1,0 +1,835 @@
+PAIRED EXPERIMENT n = 20 AND CAMERA LAYOUTS ON THE REALISTIC STACK - raw evidence, 2026-10-14
+==============================================================================================
+Follows docs/thesis_paired_experiment_2026-10-14.txt (seeds 1-10). Owner request (2026-10-14): (0) keep the gyro bias
+in Gazebo, document seed 6 as statistically paired; (1) explain seed 3; (2) seeds 11-20, n = 20; (3) oracle camera
+layouts on the realistic stack.
+Driver : NVIDIA 595.99.02 (kernel module and userspace; run/driver.txt). Data: ~/thesis_data/paired/ (run/, seed3/,
+         layouts/).
+Status : 0 documented; 1 DONE (along-track mechanism VERIFIED, heading part NOT VERIFIED); 2 DONE, VERIFIED (one
+         caveat: live vs replay in 2/40 drives, 2.4); 3 DONE, VERIFIED as an oracle (upper-bound) result.
+
+
+0. GYRO BIAS PAIRING (owner decision, no change)
+------------------------------------------------
+The per-run IMU biases stay in Gazebo's noise model (seed:=N -> gz --seed N). Seed 6 is paired STATISTICALLY, not bit
+for bit: its first IMU sample already differs (the GPU LiDAR drew from the shared gz generator before it), but its
+gyro means agree within 8e-6 rad/s and its accel means within 1e-4 m/s^2, about 100x below the difference between
+different seeds (doc of seeds 1-10, 3.1). The masked conditions (ORACLE-B, layouts) are replayed from the SUV drive
+itself, so the pairing only matters for the NO-SUV comparisons. Seeds 11-20: see 2.1.
+
+
+1. SEED 3 - WHY RAW BEATS NO-SUV AND ORACLE-B
+---------------------------------------------
+Tool: scripts/seed_investigate.py (1fcf5e4). Outputs: seed3/seed3_detail.txt, seed3/seed1_detail.txt,
+seed3/seed8_detail.txt, seed3/all_seeds_along_track.txt.
+
+1.1 The SUV pushes SLAM's estimate FORWARD along the road, in every seed (VERIFIED)
+  Final along-track (world x) error, m, and the RAW - ORACLE-B shift (same drive, only the SUV returns differ):
+    seed | RAW     ORACLE-B NO-SUV | RAW-ORB | cross-track y: RAW ORB NO-SUV | EKF along-track | scale %, steer deg
+       1 | +0.0986 -0.0014 -0.0510 | +0.1000 | -0.0320 -0.0338 +0.0739 | +0.1080 | +0.691, +0.4108
+       2 | +0.1737 +0.0637 +0.0331 | +0.1100 | -0.0400 -0.0344 -0.0184 | +0.0447 | +0.378, -0.2614
+       3 | +0.0685 -0.1845 -0.1928 | +0.2530 | -0.2182 -0.3406 -0.2396 | +0.7410 | +4.082, -1.2778
+       4 | +0.1534 +0.0533 +0.0628 | +0.1001 | -0.0413 -0.0595 -0.0629 | -0.2231 | -1.304, -0.0874
+       5 | +0.1557 +0.0457 -0.0123 | +0.1100 | -0.0097 -0.0176 -0.0162 | -0.2654 | -1.604, -0.6622
+       6 | +0.1377 -0.0223 -0.0715 | +0.1600 | +0.0104 +0.0105 +0.0122 | +0.3887 | +2.106, +0.8882
+       7 | +0.0851 -0.0447 -0.0038 | +0.1297 | -0.1790 -0.1636 -0.1733 | +0.0135 | +0.002, +0.1494
+       8 | +0.1258 +0.0558 +0.0457 | +0.0700 | +0.0586 +0.0579 +0.0042 | -0.6342 | -3.477, -0.6683
+       9 | +0.1574 +0.0473 +0.0278 | +0.1101 | -0.0559 -0.0738 -0.0712 | -0.2934 | -1.606, +0.1214
+      10 | +0.1348 +0.0248 +0.0347 | +0.1100 | +0.0096 -0.0116 -0.0357 | -0.4440 | -2.207, -0.3625
+  RAW - ORACLE-B along-track: +0.07 .. +0.25 m, positive in 10/10.
+  The correction gap C_x(RAW) - C_x(ORACLE-B) (slam_map -> odom) is 0.000 at the first scan with SUV returns in all
+  10 seeds and is built while the SUV is in the scans (90-120 % of the final gap between the first and last scan
+  with SUV returns, ~8.5 s to ~33 s); after the SUV has left it no longer grows.
+
+1.2 Mechanism: the scan matcher locks onto the SUV's own earlier returns (VERIFIED in seeds 3, 1, 8)
+  SLAM Toolbox (defaults here: scan_buffer_size 10, translation step 0.01 m, fine angle step 0.2 deg) matches each
+  new scan against the buffer of recent processed scans, not against the published map. For every processed scan
+  with SUV returns, the nearest return in the previous 10 processed scans (true positions):
+    seed 3: 582 SUV returns; nearest buffer return is an earlier SUV return for 579, a static one for 3; median
+            distance 0.060 m to the nearest earlier SUV return, 0.880 m to the nearest static return
+    seed 1: 471; 468 / 3; 0.067 m / 0.882 m
+    seed 8: 285; 283 / 2; 0.130 m / 0.885 m
+  Between processed scans the SUV moves -0.10 m along x (toward the ego). The matcher sees a "static" object that has
+  slid 0.1 m since the buffer scans; aligning it back means believing the ego has moved further forward than it
+  has, so the pose estimate is pushed +x. (Against the published map instead: 0 SUV returns within 0.05 m of an
+  occupied cell of the previous map; the map is not what the matcher uses.)
+
+1.3 Seed 3 (VERIFIED for along-track, NOT VERIFIED for the heading part)
+  seed 3: SLAM RMS RAW 0.1319, ORACLE-B 0.2388, NO-SUV 0.1880; odometry error the largest of all seeds (scale +4.082 %,
+  steering bias -1.2778 deg; EKF along-track +0.741 m at the end).
+  Without the SUV (ORACLE-B, NO-SUV) SLAM pulls the EKF's along-track overshoot back too far and ends 0.18-0.19 m
+  BEHIND the true pose. The SUV's forward push is the largest of all seeds here (+0.253 m) and cancels most of that,
+  so RAW ends +0.069 m ahead. RAW and ORACLE-B diverge from 11.24 s (first SUV cells, SUV returns in the scans); the
+  RAW correction stops pulling back while the SUV passes (C_x -0.24 -> -0.39 m from 12 to 24 s) while ORACLE-B keeps
+  pulling (-0.26 -> -0.60 m); afterwards both change at the same rate.
+  Why the push is largest in seed 3: across seeds 1-10 the push grows with the number of scans SLAM processed
+  (Pearson r 0.814, Spearman rho 0.661, p 0.038), and the scan count follows the drawn scale error (Spearman rho 0.948:
+  odometry that over-reports distance passes the 0.1 m travel gate more often). Seed 3 has the largest scale error
+  and the most processed scans (172) - more SUV scans matched - and also the largest push per processed scan
+  (1.46 mm vs 0.74-1.15 mm in the other seeds; not explained).
+  Heading: RAW also took more 0.2-deg heading-correction steps (+0.6 .. +1.4 deg by 38 s vs +0.4 .. +0.6 for
+  ORACLE-B), giving RAW a smaller heading error (final -1.49 vs -2.29 deg) and cross-track error (-0.218 vs -0.341 m).
+  Whether the SUV causes these heading steps is NOT VERIFIED: across seeds 1-10 the ORACLE-B - RAW heading
+  differences are 0 in 6 seeds and of both signs otherwise (prev. doc 3.2).
+  Plain language: in seed 3 the SUV does NOT help localization. It pushes the estimate forward as in every seed; in
+  this seed SLAM without the SUV happened to end up behind the true position, so the forward push cancelled most of
+  that error by coincidence.
+
+
+2. MORE SEEDS: n = 20
+---------------------
+Seeds 11-20 recorded with the same protocol (scripts/paired_record.sh, run/batch_11_20.log): 20 drives, all valid
+at the first attempt. Offline: scripts/paired_offline.sh (run/offline_11_20.log), 30 replays, 0 SLAM warnings.
+Analysis: scripts/paired_analyze.py, run/analysis_n20.txt (seeds 1-20), run/analysis_n19_no3.txt (seed 3 left out).
+Minimum achievable exact two-sided Wilcoxon p: 2 / 2^20 = 1.9e-6 at n = 20; 2 / 2^19 = 3.8e-6 at n = 19.
+
+2.1 Integrity, seeds 11-20 (VERIFIED, one caveat)
+  - Drawn wheel errors equal in every pair. IMU: leading bit-identical samples 21..147 in all 10 pairs (biases proven
+    equal; no seed like seed 6). EKF RMS SUV vs NO-SUV over all 20 seeds: Pearson r 0.9996, mean |diff| 0.0019 m.
+  - NO-SUV drives 0 SUV-band returns; SUV drives 1145..1161; ORACLE-B masked 1144..1160.
+  - Live SLAM vs replay: identical (RMS to 6 decimals, /pose equal) in 18 of the 20 new drives. CAVEAT: the NO-SUV
+    drives of seeds 18 and 20 differ: live 0.031865 / replay 0.027088 m and live 0.072320 / replay 0.077161 m, with
+    equal /pose (101, 106). The replays themselves are reproducible (2.4): it is the live run that differs.
+  - ORACLE-B leaves one ghost cell for 4 s in seeds 15 and 19 (ghost-s 4.0, peak 1). In exactly those two seeds one
+    SUV return lies 2-3 mm beyond the grown footprint's front edge (SUV-frame x +0.367 / +0.368 vs edge +0.365) at
+    ~12 s; the ghost cell appears 3-4 s later. Link plausible, cell position NOT VERIFIED. Definition unchanged.
+
+2.2 Results, n = 20 (mean +- sd [min .. max], median)
+  SLAM RMS (main): RAW      0.1020 +- 0.0218 [0.0602 .. 0.1427] median 0.1007
+                   ORACLE-B 0.0683 +- 0.0573 [0.0183 .. 0.2388] median 0.0458
+                   NO-SUV   0.0662 +- 0.0542 [0.0155 .. 0.2031] median 0.0538
+  RAW - NO-SUV    : RMS mean +0.0358 (sd 0.0467), RAW worse in 16/20; t p = 0.0028, Wilcoxon p = 0.0073
+                    final +0.0508, 16/20, t 0.0028, W 0.0056 | max +0.0526, 17/20, t 0.0024, W 0.0056
+                    EKF RMS +0.0009, t 0.34 (same odometry errors) | ghost-seconds +133.4, 20/20, NO overlap
+  ORACLE-B - RAW  : RMS mean -0.0337 (sd 0.0497), ORACLE-B better in 16/20; t p = 0.0068, Wilcoxon p = 0.0073
+                    final -0.0516, 16/20, t 0.0039, W 0.0049 | max -0.0482, 16/20, t 0.0054, W 0.0042
+                    ghost-seconds -133.0, 20/20, NO overlap
+  ORACLE-B - NO-SUV: RMS mean +0.0021 (sd 0.0219), 8 lower / 12 higher; t p = 0.667, Wilcoxon p = 0.648
+                    final -0.0008, t 0.93, W 0.96 | max +0.0044, t 0.55, W 0.41
+  Per-seed ranges overlap in every SLAM-error comparison; the ghost comparisons have no overlap.
+  The seeds where RAW is NOT worse than NO-SUV: 3, 13, 14, 17. Seeds 3 and 13 have the two largest scale errors
+  (+4.082 %, +3.654 %; 172 / 171 processed scans), 17 has +2.203 % (165 scans), 14 +1.391 % (156): four of the five
+  seeds whose odometry over-reports distance most (ranks 1, 2, 3, 5 of 20; the exception is seed 6, +2.106 %, rank
+  4, where RAW is worse by +0.028 m). This fits section 1 (without the SUV, SLAM ends behind; the SUV's forward push
+  cancels part of that) but is NOT VERIFIED beyond seed 3 (along-track analysis not run for 13, 14, 17).
+
+2.3 Results without seed 3, n = 19
+  RAW - NO-SUV    : RMS +0.0407 (sd 0.0426), 16/19; t p = 0.0006, Wilcoxon p = 0.0028 | final +0.0576, t 0.0006, W 0.0020
+  ORACLE-B - RAW  : RMS -0.0411 (sd 0.0380), 16/19; t p = 0.0002, Wilcoxon p = 0.0005 | final -0.0626, t <0.0001, W 0.0003
+  ORACLE-B - NO-SUV: RMS -0.0004 (sd 0.0192); t p = 0.925, Wilcoxon p = 0.922
+  Means: RAW 0.1005, ORACLE-B 0.0593, NO-SUV 0.0598.
+  Leaving seed 3 out makes both SUV effects clearer; no conclusion depends on it.
+
+2.4 Replay repeatability (VERIFIED)
+  Seeds 18 and 20, NO-SUV and SUV (RAW) bags, each replayed twice more (run/repeatability.log, repeatability.txt):
+    s18_nosuv: live 0.031865 | replay 0.027088, repeat 1 0.027088, repeat 2 0.027088 (final 0.046783 in all three)
+    s20_nosuv: live 0.072320 | replay 0.077161, repeat 1 0.077161, repeat 2 0.077161 (final 0.138651)
+    s18_suv  : live 0.096739 | replay 0.096739 x 3
+    s20_suv  : live 0.142733 | replay 0.142733 x 3
+  The offline replay is reproducible (12 replays, identical to 6 decimals per bag, 0 SLAM warnings, no leftovers).
+  What differs is the LIVE SLAM (running beside the simulator, default map timer) vs the replay, in 2 of 40 drives
+  (|diff| 0.0048 m RMS). Cause NOT VERIFIED. Every condition in the analysis is a replay, so all comparisons use the
+  same, reproducible path.
+
+
+3. CAMERA LAYOUTS (ORACLE, OFFLINE)
+-----------------------------------
+Method (scripts/rs_layout_masks.py, 8641dca): the 2026-10-08 layout study's oracle method unchanged - a perfect box
+from the SUV's TRUE pose (visual-mesh footprint), 90 deg pinholes 960 x 720 (fx 480), depth gate 0.6 m on camera
+depth, a return masked if any camera masks it - with the realistic stack's laser mount applied. Mounts (base_link,
+the 2D method uses x, y, yaw): hardware-profile option (ii) on-chassis F = (0.37, 0, z 0.12) yaw 0, R = (-0.02, 0,
+z 0.12) yaw 180.
+  1x90 F   (c1f) : one 90 deg camera at F
+  2x90 F+R (c2fr): 90 deg at F + 90 deg at R (the planned Stage 3 cameras)
+  4x90 at F (c4) : four 90 deg cameras at F, yaw 0 / 90 / 180 / 270 (the old study's L3 put them at its front mount;
+                   here the on-chassis F)
+Not modelled (as in the old study): occlusion of a camera's view by the ego's own body (the rear camera's view of the
+ego is a Stage 3 check), vertical field of view, detector errors. Every layout here is an upper bound for that
+camera geometry, not a method result.
+Regression (VERIFIED): with laser = base_link and the old mounts, the old study's l1b, l2b, l3 masks on drift s1-s5
+are reproduced bit-identically (15/15). On seeds 1-20 the tool's truth set equals drift_masks.py's ORACLE-B mask in
+all 60 runs.
+Replays: scripts/paired_layout_offline.sh (5708c8d), 60 replays, 0 SLAM warnings, /pose equal to RAW in every seed.
+Analysis: scripts/paired_analyze.py --layouts c1f,c2fr,c4 1..20 (aeb3211) -> run/analysis_n20_layouts.txt;
+recovery-share bootstrap -> run/layout_recovery_ci.txt.
+
+3.1 Share of SUV returns masked (20 seeds, 23077 SUV returns in all)
+              masked correct   share       wrong | misses: no camera sees it   box edge   depth gate
+  1x90 F       6798          29.46 %          8 |          15975 (69.2 %)     304 (1.3 %)   0
+  2x90 F+R    13645          59.13 %         46 |           8870 (38.4 %)     562 (2.4 %)   0
+  4x90 at F   22505          97.52 %        126 |              8 (0.0 %)      564 (2.4 %)   0
+  Per seed: 1x90 F 29.14..29.96 %, 2x90 F+R 58.66..59.56 %, 4x90 at F 97.32..97.90 %.
+  2x90 F+R misses the SUV while it is BESIDE the ego (in neither camera's 90 deg view), as in the old study.
+
+3.2 Localization and ghosts, n = 20 (mean +- sd [min .. max], median)
+  SLAM RMS (main): RAW       0.1020 +- 0.0218 [0.0602 .. 0.1427] median 0.1007
+                   1x90 F    0.0806 +- 0.0330 [0.0350 .. 0.1642] median 0.0789
+                   2x90 F+R  0.0762 +- 0.0396 [0.0341 .. 0.1831] median 0.0650
+                   4x90 at F 0.0685 +- 0.0572 [0.0211 .. 0.2388] median 0.0458
+                   ORACLE-B  0.0683 +- 0.0573 [0.0183 .. 0.2388] median 0.0458
+                   NO-SUV    0.0662 +- 0.0542 [0.0155 .. 0.2031] median 0.0538
+  ghost-seconds:   RAW 133.4 +- 13.6 | 1x90 F 6.2 +- 6.2 | 2x90 F+R 6.3 +- 6.2 | 4x90 at F 3.6 +- 4.9 | ORACLE-B 0.4 | NO-SUV 0
+
+  Paired (differences per seed; Wilcoxon exact two-sided, minimum achievable p 1.9e-6 at 20 nonzero pairs):
+  vs RAW       RMS                                     final                         ghost-seconds
+   1x90 F      -0.0215, lower 17/20, t <0.0001, W 0.0005   -0.0288, 18/20, t 0.0001, W 0.0003   -127.2, 20/20, no overlap
+   2x90 F+R    -0.0258, lower 17/20, t 0.0010, W 0.0014    -0.0360, 17/20, t 0.0014, W 0.0017   -127.1, 20/20, no overlap
+   4x90 at F   -0.0336, lower 16/20, t 0.0069, W 0.0073    -0.0511, 16/20, t 0.0041, W 0.0049   -129.8, 20/20, no overlap
+  vs ORACLE-B
+   1x90 F      +0.0122, higher 14/20, t 0.130, W 0.083     +0.0228, 15/20, t 0.061, W 0.040     +5.8, higher 15/20, W 0.0003 (m 17)
+   2x90 F+R    +0.0079, higher 13/20, t 0.137, W 0.064     +0.0156, 14/20, t 0.043, W 0.0073    +5.9, higher 15/20, W 0.0002 (m 17)
+   4x90 at F   +0.0001, identical in 18/20, W 0.50 (m 2)   +0.0005, identical in 19/20          +3.2, higher 8/20, W 0.012 (m 9)
+  Per-seed SLAM-error ranges overlap in every comparison.
+
+3.3 How much of ORACLE-B's localization recovery does 2x90 F+R keep?
+  (RAW - layout) / (RAW - ORACLE-B) from the means, 95 % bootstrap interval over the 20 seeds (10000 resamples):
+                RMS (main)                  final
+   1x90 F       0.637 [0.489 .. 1.252]       0.558 [0.421 .. 0.986]
+   2x90 F+R     0.765 [0.650 .. 1.145]       0.697 [0.586 .. 0.954]
+   4x90 at F    0.996 [0.983 .. 1.000]       0.991 [0.964 .. 1.000]
+  Plain: with perfect boxes, the planned front + rear 90 deg cameras keep about three quarters of ORACLE-B's RMS
+  recovery (0.765; interval 0.65 .. 1.15, i.e. the data do not rule out all of it) while masking only 59 % of the
+  SUV's returns; on the final error 0.70 (0.59 .. 0.95, short of all of it). The gap to ORACLE-B is not significant
+  on RMS (W p 0.064) but is on final error (W p 0.0073). Four cameras at one point reach ORACLE-B (identical SLAM
+  result in 18/20 seeds). Ghost cells: every layout removes 95-98 % of RAW's ghost-seconds (2x90 F+R 0.956 of
+  ORACLE-B's reduction); where the remaining ghost cells come from (unmasked returns beside the ego / at box edges)
+  is NOT VERIFIED (cells not traced). 1x90 F and 2x90 F+R leave the same ghost-seconds (6.2 vs 6.3).
+  Per-seed ratios are unstable where RAW and ORACLE-B are close (seed 14: RAW 0.0602 < ORACLE-B 0.0743, ratio -0.16
+  for 2x90 F+R); the from-means ratio and its interval are the numbers to use.
+  Caveats: oracle boxes (no detector misses, no latency), no self-occlusion, one scenario; the rear camera's view
+  of the ego body is NOT VERIFIED.
+
+
+APPENDIX A - scripts/paired_analyze.py --layouts c1f,c2fr,c4 1..20 (verbatim, run/analysis_n20_layouts.txt)
+----------------------------------------------------------------------------------------------------
+========================================================================================================================
+PER-SEED CHECKS
+seed  1: drawn suv (0.691, 0.4108) nosuv (0.691, 0.4108) SAME | IMU leading identical samples 22 | SUV-band returns suv 1162, nosuv 0 | ORACLE-B masked 1162
+         live vs RAW replay (suv drive): RMS 0.073712 / 0.073712, /pose 134 / 134 | nosuv drive: RMS 0.065257 / 0.065257, /pose 140 / 140 | scans rx 499, 499, 496
+seed  2: drawn suv (0.378, -0.2614) nosuv (0.378, -0.2614) SAME | IMU leading identical samples 10 | SUV-band returns suv 1160, nosuv 0 | ORACLE-B masked 1160
+         live vs RAW replay (suv drive): RMS 0.117263 / 0.117263, /pose 124 / 124 | nosuv drive: RMS 0.026099 / 0.026099, /pose 126 / 126 | scans rx 499, 499, 497
+seed  3: drawn suv (4.082, -1.2778) nosuv (4.082, -1.2778) SAME | IMU leading identical samples 2 | SUV-band returns suv 1165, nosuv 0 | ORACLE-B masked 1165
+         live vs RAW replay (suv drive): RMS 0.131853 / 0.131853, /pose 172 / 172 | nosuv drive: RMS 0.187972 / 0.187972, /pose 172 / 172 | scans rx 496, 496, 497
+seed  4: drawn suv (-1.304, -0.0874) nosuv (-1.304, -0.0874) SAME | IMU leading identical samples 21 | SUV-band returns suv 1150, nosuv 0 | ORACLE-B masked 1149
+         live vs RAW replay (suv drive): RMS 0.104723 / 0.104723, /pose 98 / 98 | nosuv drive: RMS 0.055523 / 0.055523, /pose 99 / 99 | scans rx 499, 499, 498
+seed  5: drawn suv (-1.604, -0.6622) nosuv (-1.604, -0.6622) SAME | IMU leading identical samples 12 | SUV-band returns suv 1153, nosuv 0 | ORACLE-B masked 1152
+         live vs RAW replay (suv drive): RMS 0.115695 / 0.115695, /pose 98 / 98 | nosuv drive: RMS 0.015514 / 0.015514, /pose 97 / 97 | scans rx 507, 507, 497
+seed  6: drawn suv (2.106, 0.8882) nosuv (2.106, 0.8882) SAME | IMU leading identical samples 0 | SUV-band returns suv 1158, nosuv 0 | ORACLE-B masked 1158
+         live vs RAW replay (suv drive): RMS 0.091691 / 0.091691, /pose 167 / 167 | nosuv drive: RMS 0.063520 / 0.063520, /pose 164 / 164 | scans rx 497, 497, 494
+seed  7: drawn suv (0.002, 0.1494) nosuv (0.002, 0.1494) SAME | IMU leading identical samples 21 | SUV-band returns suv 1145, nosuv 0 | ORACLE-B masked 1145
+         live vs RAW replay (suv drive): RMS 0.118310 / 0.118310, /pose 119 / 119 | nosuv drive: RMS 0.096748 / 0.096748, /pose 121 / 121 | scans rx 503, 503, 500
+seed  8: drawn suv (-3.477, -0.6683) nosuv (-3.477, -0.6683) SAME | IMU leading identical samples 115 | SUV-band returns suv 1148, nosuv 0 | ORACLE-B masked 1146
+         live vs RAW replay (suv drive): RMS 0.085502 / 0.085502, /pose 95 / 95 | nosuv drive: RMS 0.026347 / 0.026347, /pose 94 / 94 | scans rx 504, 504, 512
+seed  9: drawn suv (-1.606, 0.1214) nosuv (-1.606, 0.1214) SAME | IMU leading identical samples 21 | SUV-band returns suv 1158, nosuv 0 | ORACLE-B masked 1157
+         live vs RAW replay (suv drive): RMS 0.113405 / 0.113405, /pose 99 / 99 | nosuv drive: RMS 0.043519 / 0.043519, /pose 98 / 98 | scans rx 503, 503, 503
+seed 10: drawn suv (-2.207, -0.3625) nosuv (-2.207, -0.3625) SAME | IMU leading identical samples 114 | SUV-band returns suv 1151, nosuv 0 | ORACLE-B masked 1151
+         live vs RAW replay (suv drive): RMS 0.092802 / 0.092802, /pose 94 / 94 | nosuv drive: RMS 0.037265 / 0.037265, /pose 94 / 94 | scans rx 505, 505, 502
+seed 11: drawn suv (0.068, 0.6799) nosuv (0.068, 0.6799) SAME | IMU leading identical samples 90 | SUV-band returns suv 1145, nosuv 0 | ORACLE-B masked 1144
+         live vs RAW replay (suv drive): RMS 0.078085 / 0.078085, /pose 117 / 117 | nosuv drive: RMS 0.017518 / 0.017518, /pose 115 / 115 | scans rx 502, 502, 500
+seed 12: drawn suv (-0.014, 0.5231) nosuv (-0.014, 0.5231) SAME | IMU leading identical samples 107 | SUV-band returns suv 1154, nosuv 0 | ORACLE-B masked 1153
+         live vs RAW replay (suv drive): RMS 0.081381 / 0.081381, /pose 115 / 115 | nosuv drive: RMS 0.021574 / 0.021574, /pose 116 / 116 | scans rx 504, 504, 501
+seed 13: drawn suv (3.654, -1.5392) nosuv (3.654, -1.5392) SAME | IMU leading identical samples 21 | SUV-band returns suv 1146, nosuv 0 | ORACLE-B masked 1146
+         live vs RAW replay (suv drive): RMS 0.130742 / 0.130742, /pose 171 / 171 | nosuv drive: RMS 0.203116 / 0.203116, /pose 171 / 171 | scans rx 504, 504, 497
+seed 14: drawn suv (1.391, -0.4897) nosuv (1.391, -0.4897) SAME | IMU leading identical samples 147 | SUV-band returns suv 1150, nosuv 0 | ORACLE-B masked 1149
+         live vs RAW replay (suv drive): RMS 0.060210 / 0.060210, /pose 156 / 156 | nosuv drive: RMS 0.064282 / 0.064282, /pose 158 / 158 | scans rx 499, 499, 499
+seed 15: drawn suv (-2.862, -0.4683) nosuv (-2.862, -0.4683) SAME | IMU leading identical samples 119 | SUV-band returns suv 1154, nosuv 0 | ORACLE-B masked 1153
+         live vs RAW replay (suv drive): RMS 0.086050 / 0.086050, /pose 94 / 94 | nosuv drive: RMS 0.036875 / 0.036875, /pose 94 / 94 | scans rx 498, 498, 499
+seed 16: drawn suv (-1.189, 0.3154) nosuv (-1.189, 0.3154) SAME | IMU leading identical samples 124 | SUV-band returns suv 1157, nosuv 0 | ORACLE-B masked 1157
+         live vs RAW replay (suv drive): RMS 0.117316 / 0.117316, /pose 100 / 100 | nosuv drive: RMS 0.052150 / 0.052150, /pose 101 / 101 | scans rx 502, 502, 499
+seed 17: drawn suv (2.203, 0.1692) nosuv (2.203, 0.1692) SAME | IMU leading identical samples 123 | SUV-band returns suv 1161, nosuv 0 | ORACLE-B masked 1160
+         live vs RAW replay (suv drive): RMS 0.114163 / 0.114163, /pose 165 / 165 | nosuv drive: RMS 0.148925 / 0.148925, /pose 164 / 164 | scans rx 501, 501, 499
+seed 18: drawn suv (-0.865, -0.565) nosuv (-0.865, -0.565) SAME | IMU leading identical samples 96 | SUV-band returns suv 1159, nosuv 0 | ORACLE-B masked 1159
+         live vs RAW replay (suv drive): RMS 0.096739 / 0.096739, /pose 101 / 101 | nosuv drive: RMS 0.031865 / 0.027088, /pose 101 / 101 | scans rx 502, 502, 501
+seed 19: drawn suv (-0.74, 0.497) nosuv (-0.74, 0.497) SAME | IMU leading identical samples 21 | SUV-band returns suv 1159, nosuv 0 | ORACLE-B masked 1158
+         live vs RAW replay (suv drive): RMS 0.088226 / 0.088226, /pose 105 / 105 | nosuv drive: RMS 0.057154 / 0.057154, /pose 105 / 105 | scans rx 501, 501, 499
+seed 20: drawn suv (-0.719, 0.6018) nosuv (-0.719, 0.6018) SAME | IMU leading identical samples 96 | SUV-band returns suv 1155, nosuv 0 | ORACLE-B masked 1153
+         live vs RAW replay (suv drive): RMS 0.142733 / 0.142733, /pose 106 / 106 | nosuv drive: RMS 0.072320 / 0.077161, /pose 106 / 106 | scans rx 502, 502, 500
+
+========================================================================================================================
+PER SEED AND CONDITION
+seed      cond |     RMS   final     max  hdg fin hdg max | EKF RMS EKF fin | /pose | peak   gh-s  first  clear | maps
+   1       RAW |  0.0737  0.1037  0.1303   +0.231   0.360 |  0.1062  0.1776 |   134 |   33  126.0  12.08  21.08 |   61
+   1  ORACLE-B |  0.0309  0.0338  0.0551   +0.231   0.307 |  0.1062  0.1776 |   134 |    0    0.0    nan    nan |   62
+   1    NO-SUV |  0.0653  0.0898  0.0935   +0.599   0.645 |  0.1060  0.1763 |   140 |    0    0.0    nan    nan |   62
+   1    1x90 F |  0.0506  0.0761  0.0923   +0.231   0.307 |  0.1062  0.1776 |   134 |    0    0.0    nan    nan |   62
+   1  2x90 F+R |  0.0399  0.0581  0.0738   +0.231   0.307 |  0.1062  0.1776 |   134 |    0    0.0    nan    nan |   62
+   1 4x90 at F |  0.0309  0.0338  0.0551   +0.231   0.307 |  0.1062  0.1776 |   134 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.1:6 13.1:10 14.1:20 15.1:26 16.1:33 17.1:19 18.1:8 19.1:2 20.1:2
+   2       RAW |  0.1173  0.1783  0.1811   +0.081   0.293 |  0.0531  0.0952 |   124 |   32  129.0  11.45  22.45 |   62
+   2  ORACLE-B |  0.0445  0.0724  0.0803   +0.081   0.255 |  0.0531  0.0952 |   124 |    0    0.0    nan    nan |   62
+   2    NO-SUV |  0.0261  0.0379  0.0475   +0.207   0.304 |  0.0540  0.0963 |   126 |    0    0.0    nan    nan |   61
+   2    1x90 F |  0.0794  0.1252  0.1270   +0.081   0.261 |  0.0531  0.0952 |   124 |    1    1.0  19.46  20.46 |   62
+   2  2x90 F+R |  0.0645  0.0940  0.1062   +0.281   0.281 |  0.0531  0.0952 |   124 |    1    2.0  20.13  22.13 |   61
+   2 4x90 at F |  0.0445  0.0724  0.0803   +0.081   0.255 |  0.0531  0.0952 |   124 |    0    0.0    nan    nan |   61
+     RAW ghost series: 11.4:3 12.4:7 13.4:14 14.4:22 15.4:32 16.4:26 17.4:12 18.4:8 19.4:2 20.4:2 21.4:1
+   3       RAW |  0.1319  0.2287  0.2288   -1.813   1.813 |  0.5590  0.8874 |   172 |   33  120.0  10.45  21.46 |   62
+   3  ORACLE-B |  0.2388  0.3874  0.3884   -2.613   2.613 |  0.5590  0.8874 |   172 |    0    0.0    nan    nan |   62
+   3    NO-SUV |  0.1880  0.3076  0.3095   -2.205   2.205 |  0.5587  0.8879 |   172 |    0    0.0    nan    nan |   62
+   3    1x90 F |  0.1642  0.2700  0.2701   -2.013   2.013 |  0.5590  0.8874 |   172 |    3   11.0  12.12  18.12 |   61
+   3  2x90 F+R |  0.1831  0.3016  0.3021   -2.213   2.213 |  0.5590  0.8874 |   172 |    3   12.0  11.44  17.44 |   62
+   3 4x90 at F |  0.2388  0.3874  0.3884   -2.613   2.613 |  0.5590  0.8874 |   172 |    3   12.0  11.45  17.45 |   62
+     RAW ghost series: 10.4:1 11.4:4 12.4:13 13.4:23 14.4:33 15.4:27 16.4:12 17.4:4 18.4:2 20.5:1
+   4       RAW |  0.1047  0.1588  0.1618   +0.096   0.324 |  0.2449  0.4041 |    98 |   33  162.2  11.78  21.79 |   62
+   4  ORACLE-B |  0.0451  0.0799  0.0818   +0.096   0.483 |  0.2449  0.4041 |    98 |    0    0.0    nan    nan |   62
+   4    NO-SUV |  0.0555  0.0889  0.0983   -0.005   0.502 |  0.2278  0.3719 |    99 |    0    0.0    nan    nan |   62
+   4    1x90 F |  0.0820  0.1400  0.1425   -0.104   0.524 |  0.2449  0.4041 |    98 |    2   15.0  11.45  21.45 |   62
+   4  2x90 F+R |  0.0706  0.1183  0.1208   +0.096   0.483 |  0.2449  0.4041 |    98 |    2   15.0  11.45  21.45 |   62
+   4 4x90 at F |  0.0451  0.0799  0.0818   +0.096   0.483 |  0.2449  0.4041 |    98 |    2   13.0  11.41  19.41 |   62
+     RAW ghost series: 11.8:6 12.8:9 13.8:17 14.8:27 15.8:33 16.8:30 17.8:19 18.8:10 19.8:7 20.8:4
+   5       RAW |  0.1157  0.1560  0.1787   +0.359   0.362 |  0.2009  0.3201 |    98 |   29  142.0  11.79  23.79 |   63
+   5  ORACLE-B |  0.0314  0.0490  0.0635   +0.359   0.362 |  0.2009  0.3201 |    98 |    0    0.0    nan    nan |   63
+   5    NO-SUV |  0.0155  0.0204  0.0324   +0.110   0.289 |  0.2017  0.3195 |    97 |    0    0.0    nan    nan |   62
+   5    1x90 F |  0.0805  0.1163  0.1289   +0.359   0.362 |  0.2009  0.3201 |    98 |    1    1.0  21.12  22.12 |   62
+   5  2x90 F+R |  0.0682  0.1057  0.1117   +0.359   0.362 |  0.2009  0.3201 |    98 |    1    1.0  21.45  22.45 |   63
+   5 4x90 at F |  0.0314  0.0490  0.0635   +0.359   0.362 |  0.2009  0.3201 |    98 |    0    0.0    nan    nan |   63
+     RAW ghost series: 11.8:2 12.8:6 13.8:12 14.8:22 15.8:29 16.8:29 17.8:21 18.8:11 19.8:5 20.8:3 21.8:1 22.8:1
+   6       RAW |  0.0917  0.1381  0.1474   +0.091   0.118 |  0.2521  0.3889 |   167 |   35  123.0  11.45  19.45 |   62
+   6  ORACLE-B |  0.0349  0.0246  0.0797   +0.091   0.118 |  0.2521  0.3889 |   167 |    0    0.0    nan    nan |   61
+   6    NO-SUV |  0.0635  0.0725  0.1091   +0.103   0.135 |  0.2518  0.3894 |   164 |    0    0.0    nan    nan |   61
+   6    1x90 F |  0.0553  0.0884  0.0935   +0.091   0.118 |  0.2521  0.3889 |   167 |    2    6.0  14.12  17.12 |   61
+   6  2x90 F+R |  0.0341  0.0488  0.0644   +0.091   0.145 |  0.2521  0.3889 |   167 |    2    6.0  14.42  17.42 |   62
+   6 4x90 at F |  0.0349  0.0246  0.0797   +0.091   0.118 |  0.2521  0.3889 |   167 |    2    7.0  13.49  17.49 |   62
+     RAW ghost series: 11.4:5 12.4:15 13.4:26 14.4:35 15.4:27 16.4:12 17.4:2 18.4:1
+   7       RAW |  0.1183  0.1982  0.1986   -1.262   1.274 |  0.1611  0.2825 |   119 |   31  131.3  12.45  22.46 |   62
+   7  ORACLE-B |  0.1000  0.1696  0.1698   -1.062   1.062 |  0.1611  0.2825 |   119 |    0    0.0    nan    nan |   62
+   7    NO-SUV |  0.0967  0.1734  0.1734   -1.245   1.245 |  0.1588  0.2787 |   121 |    0    0.0    nan    nan |   62
+   7    1x90 F |  0.0957  0.1645  0.1647   -1.062   1.062 |  0.1611  0.2825 |   119 |    3    4.0  20.46  22.46 |   62
+   7  2x90 F+R |  0.0952  0.1630  0.1631   -0.862   1.000 |  0.1611  0.2825 |   119 |    3    4.0  20.46  22.46 |   62
+   7 4x90 at F |  0.1000  0.1696  0.1698   -1.062   1.062 |  0.1611  0.2825 |   119 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.4:4 13.4:11 14.4:22 15.4:31 16.5:29 17.5:18 18.5:7 19.5:5 20.5:3 21.5:1
+   8       RAW |  0.0855  0.1388  0.1421   +0.381   0.411 |  0.4184  0.6368 |    95 |   27  126.0  11.41  22.41 |   63
+   8  ORACLE-B |  0.0452  0.0804  0.0828   +0.381   0.411 |  0.4184  0.6368 |    95 |    0    0.0    nan    nan |   62
+   8    NO-SUV |  0.0263  0.0459  0.0560   +0.204   0.210 |  0.4147  0.6373 |    94 |    0    0.0    nan    nan |   63
+   8    1x90 F |  0.0565  0.0954  0.0982   +0.381   0.411 |  0.4184  0.6368 |    95 |    2    4.0  20.46  22.46 |   62
+   8  2x90 F+R |  0.0618  0.1032  0.1061   +0.381   0.411 |  0.4184  0.6368 |    95 |    2    4.0  20.46  22.46 |   62
+   8 4x90 at F |  0.0452  0.0804  0.0828   +0.381   0.411 |  0.4184  0.6368 |    95 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.4:1 12.4:4 13.4:6 14.4:10 15.4:20 16.4:27 17.4:22 18.4:17 19.4:9 20.4:7 21.4:3
+   9       RAW |  0.1134  0.1670  0.1690   -0.916   0.916 |  0.3688  0.6288 |    99 |   31  147.3  12.11  22.12 |   62
+   9  ORACLE-B |  0.0558  0.0877  0.0933   -1.116   1.116 |  0.3688  0.6288 |    99 |    0    0.0    nan    nan |   62
+   9    NO-SUV |  0.0435  0.0764  0.0767   -0.914   0.914 |  0.3718  0.6344 |    98 |    0    0.0    nan    nan |   62
+   9    1x90 F |  0.0907  0.1357  0.1401   -0.916   0.916 |  0.3688  0.6288 |    99 |    1    2.0  20.46  22.46 |   62
+   9  2x90 F+R |  0.0838  0.1282  0.1298   -0.916   0.916 |  0.3688  0.6288 |    99 |    2    3.0  20.42  22.43 |   62
+   9 4x90 at F |  0.0558  0.0877  0.0933   -1.116   1.116 |  0.3688  0.6288 |    99 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.1:2 13.1:7 14.1:11 15.1:27 16.1:31 17.1:29 18.1:24 19.1:9 20.1:5 21.1:2
+  10       RAW |  0.0928  0.1351  0.1467   +0.593   0.593 |  0.4027  0.6662 |    94 |   30  146.0  11.45  22.45 |   63
+  10  ORACLE-B |  0.0269  0.0274  0.0711   +0.393   0.393 |  0.4027  0.6662 |    94 |    0    0.0    nan    nan |   62
+  10    NO-SUV |  0.0373  0.0498  0.0645   +0.361   0.376 |  0.4001  0.6608 |    94 |    0    0.0    nan    nan |   62
+  10    1x90 F |  0.0452  0.0650  0.0760   +0.393   0.393 |  0.4027  0.6662 |    94 |    2   15.0  15.10  24.11 |   62
+  10  2x90 F+R |  0.0365  0.0455  0.0711   +0.393   0.393 |  0.4027  0.6662 |    94 |    2   12.0  14.41  23.41 |   63
+  10 4x90 at F |  0.0269  0.0274  0.0711   +0.393   0.393 |  0.4027  0.6662 |    94 |    2    9.0  14.45  19.45 |   63
+     RAW ghost series: 11.4:1 12.4:2 13.4:9 14.4:15 15.4:25 16.4:30 17.4:25 18.4:21 19.4:9 20.4:5 21.4:4
+  11       RAW |  0.0781  0.1144  0.1313   -0.200   0.204 |  0.0149  0.0211 |   117 |   28  109.0  11.44  19.44 |   62
+  11  ORACLE-B |  0.0248  0.0237  0.0517   -0.200   0.204 |  0.0149  0.0211 |   117 |    0    0.0    nan    nan |   62
+  11    NO-SUV |  0.0175  0.0186  0.0498   -0.208   0.213 |  0.0155  0.0225 |   115 |    0    0.0    nan    nan |   62
+  11    1x90 F |  0.0350  0.0558  0.0643   -0.200   0.204 |  0.0149  0.0211 |   117 |    0    0.0    nan    nan |   62
+  11  2x90 F+R |  0.0365  0.0558  0.0721   -0.200   0.204 |  0.0149  0.0211 |   117 |    0    0.0    nan    nan |   62
+  11 4x90 at F |  0.0249  0.0237  0.0517   -0.200   0.204 |  0.0149  0.0211 |   117 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.4:1 12.4:6 13.4:10 14.4:21 15.4:28 16.4:24 17.4:14 18.4:5
+  12       RAW |  0.0814  0.1268  0.1377   -1.091   1.091 |  0.3163  0.5546 |   115 |   31  130.0  11.45  22.45 |   62
+  12  ORACLE-B |  0.0484  0.0791  0.0791   -0.891   0.891 |  0.3163  0.5546 |   115 |    0    0.0    nan    nan |   62
+  12    NO-SUV |  0.0216  0.0399  0.0414   -0.910   0.910 |  0.3167  0.5530 |   116 |    0    0.0    nan    nan |   62
+  12    1x90 F |  0.0709  0.1188  0.1234   -1.091   1.091 |  0.3163  0.5546 |   115 |    1    3.0  20.45  23.46 |   62
+  12  2x90 F+R |  0.0654  0.1132  0.1147   -1.290   1.290 |  0.3163  0.5546 |   115 |    1    3.0  20.45  23.45 |   62
+  12 4x90 at F |  0.0484  0.0791  0.0791   -0.891   0.891 |  0.3163  0.5546 |   115 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.4:1 12.4:4 13.4:9 14.4:17 15.4:27 16.4:31 17.4:19 18.4:10 19.4:9 20.4:2 21.4:1
+  13       RAW |  0.1307  0.2350  0.2353   -1.912   1.912 |  0.5220  0.8372 |   171 |   31  127.0  12.12  22.12 |   62
+  13  ORACLE-B |  0.1664  0.2678  0.2737   -1.912   1.912 |  0.5220  0.8372 |   171 |    0    0.0    nan    nan |   63
+  13    NO-SUV |  0.2031  0.3438  0.3440   -2.255   2.255 |  0.5232  0.8356 |   171 |    0    0.0    nan    nan |   62
+  13    1x90 F |  0.1315  0.2269  0.2270   -1.912   1.912 |  0.5220  0.8372 |   171 |    2    7.0  13.12  22.13 |   62
+  13  2x90 F+R |  0.1530  0.2594  0.2602   -2.112   2.112 |  0.5220  0.8372 |   171 |    2    6.0  13.42  17.42 |   63
+  13 4x90 at F |  0.1664  0.2678  0.2737   -1.912   1.912 |  0.5220  0.8372 |   171 |    2    6.0  13.42  17.42 |   63
+     RAW ghost series: 12.1:7 13.1:16 14.1:25 15.1:31 16.1:25 17.1:15 18.1:3 19.1:3 20.1:1 21.1:1
+  14       RAW |  0.0602  0.0857  0.1030   -0.389   0.400 |  0.1751  0.2846 |   156 |   32  131.0  11.12  19.12 |   61
+  14  ORACLE-B |  0.0743  0.1022  0.1162   -0.389   0.400 |  0.1751  0.2846 |   156 |    0    0.0    nan    nan |   62
+  14    NO-SUV |  0.0643  0.0941  0.1023   -0.519   0.527 |  0.1759  0.2870 |   158 |    0    0.0    nan    nan |   62
+  14    1x90 F |  0.0401  0.0490  0.0855   -0.389   0.400 |  0.1751  0.2846 |   156 |    3   10.0  13.45  18.45 |   62
+  14  2x90 F+R |  0.0580  0.0852  0.0885   -0.389   0.400 |  0.1751  0.2846 |   156 |    3   10.0  13.42  18.42 |   62
+  14 4x90 at F |  0.0743  0.1022  0.1162   -0.389   0.400 |  0.1751  0.2846 |   156 |    3   10.0  13.42  18.42 |   62
+     RAW ghost series: 11.1:1 12.1:7 13.1:13 14.1:24 15.1:32 16.1:30 17.1:20 18.1:4
+  15       RAW |  0.0861  0.1164  0.1415   +0.144   0.148 |  0.3229  0.5055 |    94 |   25  119.0  12.45  23.45 |   62
+  15  ORACLE-B |  0.0183  0.0173  0.0547   +0.144   0.148 |  0.3229  0.5055 |    94 |    1    4.0  16.45  20.45 |   62
+  15    NO-SUV |  0.0369  0.0628  0.0686   +0.358   0.363 |  0.3227  0.5053 |    94 |    0    0.0    nan    nan |   62
+  15    1x90 F |  0.0583  0.0765  0.1019   +0.144   0.148 |  0.3229  0.5055 |    94 |    1    1.0  20.45  21.45 |   62
+  15  2x90 F+R |  0.0498  0.0665  0.1019   +0.144   0.148 |  0.3229  0.5055 |    94 |    1    1.0  20.79  21.79 |   62
+  15 4x90 at F |  0.0211  0.0269  0.0547   +0.144   0.148 |  0.3229  0.5055 |    94 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.4:2 13.4:4 14.4:8 15.4:13 16.4:22 17.4:25 18.4:20 19.4:9 20.4:8 21.4:6 22.4:2
+  16       RAW |  0.1173  0.1819  0.1930   -1.011   1.011 |  0.2501  0.4240 |   100 |   31  147.0  11.44  25.44 |   62
+  16  ORACLE-B |  0.0464  0.0792  0.0841   -0.811   0.811 |  0.2501  0.4240 |   100 |    0    0.0    nan    nan |   62
+  16    NO-SUV |  0.0521  0.0902  0.0902   -0.808   0.808 |  0.2501  0.4239 |   101 |    0    0.0    nan    nan |   62
+  16    1x90 F |  0.0858  0.1369  0.1524   -0.611   0.611 |  0.2501  0.4240 |   100 |    6   18.0  20.45  26.46 |   62
+  16  2x90 F+R |  0.0609  0.0995  0.1078   -0.611   0.611 |  0.2501  0.4240 |   100 |    6   17.0  20.42  25.42 |   62
+  16 4x90 at F |  0.0464  0.0792  0.0841   -0.811   0.811 |  0.2501  0.4240 |   100 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.4:1 12.4:4 13.4:8 14.4:15 15.4:27 16.4:31 17.4:26 18.4:14 19.4:4 20.4:3 21.4:8 22.4:4 23.4:1 24.4:1
+  17       RAW |  0.1142  0.1970  0.1970   -1.587   1.589 |  0.3181  0.5254 |   165 |   34  116.0  11.45  21.46 |   62
+  17  ORACLE-B |  0.1590  0.2474  0.2509   -1.587   1.589 |  0.3181  0.5254 |   165 |    0    0.0    nan    nan |   62
+  17    NO-SUV |  0.1489  0.2346  0.2425   -1.545   1.545 |  0.3202  0.5304 |   164 |    0    0.0    nan    nan |   62
+  17    1x90 F |  0.1184  0.2013  0.2022   -1.587   1.589 |  0.3181  0.5254 |   165 |    0    0.0    nan    nan |   62
+  17  2x90 F+R |  0.1367  0.2313  0.2338   -1.787   1.789 |  0.3181  0.5254 |   165 |    0    0.0    nan    nan |   62
+  17 4x90 at F |  0.1590  0.2474  0.2509   -1.587   1.589 |  0.3181  0.5254 |   165 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.4:2 12.4:9 13.4:16 14.4:25 15.4:34 16.4:20 17.4:7 18.4:1 19.4:1 20.4:1
+  18       RAW |  0.0967  0.1425  0.1545   +0.212   0.239 |  0.1202  0.1901 |   101 |   29  139.0  12.12  23.12 |   62
+  18  ORACLE-B |  0.0274  0.0458  0.0568   +0.212   0.239 |  0.1202  0.1901 |   101 |    0    0.0    nan    nan |   62
+  18    NO-SUV |  0.0271  0.0468  0.0501   +0.288   0.293 |  0.1202  0.1900 |   101 |    0    0.0    nan    nan |   63
+  18    1x90 F |  0.0719  0.1128  0.1165   +0.212   0.239 |  0.1202  0.1901 |   101 |    2    3.0  20.41  22.41 |   62
+  18  2x90 F+R |  0.0623  0.0933  0.1003   +0.212   0.239 |  0.1202  0.1901 |   101 |    3    4.0  20.09  22.09 |   62
+  18 4x90 at F |  0.0274  0.0458  0.0568   +0.212   0.239 |  0.1202  0.1901 |   101 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.1:3 13.1:6 14.1:14 15.1:22 16.1:29 17.1:25 18.1:18 19.1:11 20.1:6 21.1:4 22.1:1
+  19       RAW |  0.0882  0.1422  0.1459   -1.112   1.112 |  0.1855  0.3138 |   105 |   31  145.0  12.79  23.79 |   62
+  19  ORACLE-B |  0.0799  0.1331  0.1333   -0.912   0.912 |  0.1855  0.3138 |   105 |    1    4.0  15.45  19.45 |   62
+  19    NO-SUV |  0.0572  0.1033  0.1033   -0.901   0.903 |  0.1839  0.3099 |   105 |    0    0.0    nan    nan |   62
+  19    1x90 F |  0.0785  0.1364  0.1375   -1.112   1.112 |  0.1855  0.3138 |   105 |    1    4.0  16.12  20.12 |   62
+  19  2x90 F+R |  0.0739  0.1277  0.1277   -0.912   0.912 |  0.1855  0.3138 |   105 |    1    4.0  15.79  19.79 |   62
+  19 4x90 at F |  0.0799  0.1331  0.1333   -0.912   0.912 |  0.1855  0.3138 |   105 |    1    4.0  15.45  19.45 |   62
+     RAW ghost series: 12.8:5 13.8:14 14.8:23 15.8:31 16.8:29 17.8:24 18.8:10 19.8:5 20.8:2 21.8:1 22.8:1
+  20       RAW |  0.1427  0.2065  0.2207   -1.231   1.231 |  0.1973  0.3350 |   106 |   33  152.0  11.45  25.45 |   62
+  20  ORACLE-B |  0.0679  0.1120  0.1136   -1.031   1.031 |  0.1973  0.3350 |   106 |    0    0.0    nan    nan |   62
+  20    NO-SUV |  0.0772  0.1387  0.1392   -1.236   1.236 |  0.1978  0.3358 |   106 |    0    0.0    nan    nan |   62
+  20    1x90 F |  0.1206  0.1848  0.1902   -1.031   1.031 |  0.1973  0.3350 |   106 |    2   18.0  15.12  25.12 |   62
+  20  2x90 F+R |  0.0905  0.1339  0.1510   -1.031   1.031 |  0.1973  0.3350 |   106 |    5   21.0  14.45  25.46 |   62
+  20 4x90 at F |  0.0679  0.1120  0.1136   -1.031   1.031 |  0.1973  0.3350 |   106 |    2   11.0  14.45  21.45 |   62
+     RAW ghost series: 11.4:1 12.4:4 13.4:10 14.4:20 15.4:31 16.4:33 17.4:26 18.4:11 19.4:3 20.4:6 21.4:3 22.4:2 23.4:1 24.4:1
+
+========================================================================================================================
+PER CONDITION (n = 20): mean +- sd (ddof 1) [min .. max], median
+SLAM RMS error m (MAIN):
+         RAW: 0.1020 +- 0.0218 [0.0602 .. 0.1427] median 0.1007   values 0.0737, 0.1173, 0.1319, 0.1047, 0.1157, 0.0917, 0.1183, 0.0855, 0.1134, 0.0928, 0.0781, 0.0814, 0.1307, 0.0602, 0.0861, 0.1173, 0.1142, 0.0967, 0.0882, 0.1427
+    ORACLE-B: 0.0683 +- 0.0573 [0.0183 .. 0.2388] median 0.0458   values 0.0309, 0.0445, 0.2388, 0.0451, 0.0314, 0.0349, 0.1000, 0.0452, 0.0558, 0.0269, 0.0248, 0.0484, 0.1664, 0.0743, 0.0183, 0.0464, 0.1590, 0.0274, 0.0799, 0.0679
+      NO-SUV: 0.0662 +- 0.0542 [0.0155 .. 0.2031] median 0.0538   values 0.0653, 0.0261, 0.1880, 0.0555, 0.0155, 0.0635, 0.0967, 0.0263, 0.0435, 0.0373, 0.0175, 0.0216, 0.2031, 0.0643, 0.0369, 0.0522, 0.1489, 0.0271, 0.0572, 0.0772
+      1x90 F: 0.0806 +- 0.0330 [0.0350 .. 0.1642] median 0.0789   values 0.0506, 0.0794, 0.1642, 0.0820, 0.0805, 0.0553, 0.0957, 0.0565, 0.0907, 0.0452, 0.0350, 0.0709, 0.1315, 0.0401, 0.0583, 0.0858, 0.1184, 0.0719, 0.0785, 0.1206
+    2x90 F+R: 0.0762 +- 0.0396 [0.0341 .. 0.1831] median 0.0650   values 0.0399, 0.0645, 0.1831, 0.0706, 0.0682, 0.0341, 0.0952, 0.0618, 0.0838, 0.0365, 0.0365, 0.0654, 0.1530, 0.0580, 0.0498, 0.0609, 0.1367, 0.0623, 0.0739, 0.0905
+   4x90 at F: 0.0685 +- 0.0572 [0.0211 .. 0.2388] median 0.0458   values 0.0309, 0.0445, 0.2388, 0.0451, 0.0314, 0.0349, 0.1000, 0.0452, 0.0558, 0.0269, 0.0249, 0.0484, 0.1664, 0.0743, 0.0211, 0.0464, 0.1590, 0.0274, 0.0799, 0.0679
+SLAM final error m:
+         RAW: 0.1576 +- 0.0411 [0.0857 .. 0.2350] median 0.1493   values 0.1037, 0.1783, 0.2287, 0.1588, 0.1560, 0.1381, 0.1982, 0.1388, 0.1670, 0.1351, 0.1144, 0.1268, 0.2350, 0.0857, 0.1164, 0.1819, 0.1970, 0.1425, 0.1422, 0.2065
+    ORACLE-B: 0.1060 +- 0.0957 [0.0173 .. 0.3874] median 0.0796   values 0.0338, 0.0724, 0.3874, 0.0799, 0.0490, 0.0246, 0.1696, 0.0804, 0.0877, 0.0274, 0.0237, 0.0791, 0.2678, 0.1022, 0.0173, 0.0792, 0.2474, 0.0458, 0.1331, 0.1120
+      NO-SUV: 0.1068 +- 0.0913 [0.0186 .. 0.3438] median 0.0827   values 0.0898, 0.0379, 0.3076, 0.0889, 0.0204, 0.0725, 0.1734, 0.0459, 0.0764, 0.0498, 0.0186, 0.0399, 0.3438, 0.0941, 0.0628, 0.0902, 0.2346, 0.0468, 0.1033, 0.1387
+      1x90 F: 0.1288 +- 0.0581 [0.0490 .. 0.2700] median 0.1220   values 0.0761, 0.1252, 0.2700, 0.1400, 0.1163, 0.0884, 0.1645, 0.0954, 0.1357, 0.0650, 0.0558, 0.1188, 0.2269, 0.0490, 0.0765, 0.1369, 0.2013, 0.1128, 0.1364, 0.1848
+    2x90 F+R: 0.1216 +- 0.0695 [0.0455 .. 0.3016] median 0.1045   values 0.0581, 0.0940, 0.3016, 0.1183, 0.1057, 0.0488, 0.1630, 0.1032, 0.1282, 0.0455, 0.0558, 0.1132, 0.2594, 0.0852, 0.0665, 0.0995, 0.2313, 0.0933, 0.1277, 0.1339
+   4x90 at F: 0.1065 +- 0.0952 [0.0237 .. 0.3874] median 0.0796   values 0.0338, 0.0724, 0.3874, 0.0799, 0.0490, 0.0246, 0.1696, 0.0804, 0.0877, 0.0274, 0.0237, 0.0791, 0.2678, 0.1022, 0.0269, 0.0792, 0.2474, 0.0458, 0.1331, 0.1120
+SLAM max error m:
+         RAW: 0.1672 +- 0.0359 [0.1030 .. 0.2353] median 0.1581   values 0.1303, 0.1811, 0.2288, 0.1618, 0.1787, 0.1474, 0.1986, 0.1421, 0.1690, 0.1467, 0.1313, 0.1377, 0.2353, 0.1030, 0.1415, 0.1930, 0.1970, 0.1545, 0.1459, 0.2207
+    ORACLE-B: 0.1190 +- 0.0883 [0.0517 .. 0.3884] median 0.0823   values 0.0551, 0.0803, 0.3884, 0.0818, 0.0635, 0.0798, 0.1698, 0.0828, 0.0933, 0.0711, 0.0517, 0.0791, 0.2737, 0.1162, 0.0547, 0.0841, 0.2509, 0.0568, 0.1333, 0.1136
+      NO-SUV: 0.1146 +- 0.0880 [0.0324 .. 0.3440] median 0.0919   values 0.0935, 0.0475, 0.3095, 0.0983, 0.0324, 0.1091, 0.1734, 0.0560, 0.0767, 0.0645, 0.0498, 0.0414, 0.3440, 0.1023, 0.0686, 0.0902, 0.2425, 0.0501, 0.1033, 0.1392
+      1x90 F: 0.1367 +- 0.0528 [0.0643 .. 0.2701] median 0.1280   values 0.0923, 0.1270, 0.2701, 0.1425, 0.1289, 0.0935, 0.1647, 0.0982, 0.1401, 0.0760, 0.0643, 0.1234, 0.2270, 0.0855, 0.1019, 0.1524, 0.2022, 0.1165, 0.1375, 0.1902
+    2x90 F+R: 0.1303 +- 0.0644 [0.0644 .. 0.3021] median 0.1098   values 0.0738, 0.1062, 0.3021, 0.1208, 0.1117, 0.0644, 0.1631, 0.1061, 0.1298, 0.0711, 0.0721, 0.1147, 0.2602, 0.0885, 0.1019, 0.1078, 0.2338, 0.1003, 0.1277, 0.1510
+   4x90 at F: 0.1190 +- 0.0883 [0.0517 .. 0.3884] median 0.0823   values 0.0551, 0.0803, 0.3884, 0.0818, 0.0635, 0.0798, 0.1698, 0.0828, 0.0933, 0.0711, 0.0517, 0.0791, 0.2737, 0.1162, 0.0547, 0.0841, 0.2509, 0.0568, 0.1333, 0.1136
+SLAM |final heading err| deg:
+         RAW: 0.735 +- 0.607 [0.081 .. 1.912] median 0.491   values 0.231, 0.081, 1.813, 0.096, 0.359, 0.091, 1.262, 0.381, 0.916, 0.593, 0.200, 1.091, 1.912, 0.389, 0.144, 1.011, 1.587, 0.212, 1.112, 1.231
+    ORACLE-B: 0.725 +- 0.686 [0.081 .. 2.613] median 0.391   values 0.231, 0.081, 2.613, 0.096, 0.359, 0.091, 1.062, 0.381, 1.116, 0.393, 0.200, 0.891, 1.912, 0.389, 0.144, 0.811, 1.587, 0.212, 0.912, 1.031
+      NO-SUV: 0.749 +- 0.666 [0.005 .. 2.255] median 0.559   values 0.599, 0.207, 2.205, 0.005, 0.110, 0.103, 1.245, 0.204, 0.914, 0.361, 0.208, 0.910, 2.255, 0.519, 0.358, 0.808, 1.545, 0.288, 0.901, 1.236
+      1x90 F: 0.696 +- 0.613 [0.081 .. 2.013] median 0.391   values 0.231, 0.081, 2.013, 0.104, 0.359, 0.091, 1.062, 0.381, 0.916, 0.393, 0.200, 1.091, 1.912, 0.389, 0.144, 0.611, 1.587, 0.212, 1.112, 1.031
+    2x90 F+R: 0.725 +- 0.664 [0.091 .. 2.213] median 0.391   values 0.231, 0.281, 2.213, 0.096, 0.359, 0.091, 0.862, 0.381, 0.916, 0.393, 0.200, 1.290, 2.112, 0.389, 0.144, 0.611, 1.787, 0.212, 0.912, 1.031
+   4x90 at F: 0.725 +- 0.686 [0.081 .. 2.613] median 0.391   values 0.231, 0.081, 2.613, 0.096, 0.359, 0.091, 1.062, 0.381, 1.116, 0.393, 0.200, 0.891, 1.912, 0.389, 0.144, 0.811, 1.587, 0.212, 0.912, 1.031
+SLAM max |heading err| deg:
+         RAW: 0.770 +- 0.576 [0.118 .. 1.912] median 0.502   values 0.360, 0.293, 1.813, 0.324, 0.362, 0.118, 1.274, 0.411, 0.916, 0.593, 0.204, 1.091, 1.912, 0.400, 0.148, 1.011, 1.589, 0.239, 1.112, 1.231
+    ORACLE-B: 0.763 +- 0.658 [0.118 .. 2.613] median 0.447   values 0.307, 0.255, 2.613, 0.483, 0.362, 0.118, 1.062, 0.411, 1.116, 0.393, 0.204, 0.891, 1.912, 0.400, 0.148, 0.811, 1.589, 0.239, 0.912, 1.031
+      NO-SUV: 0.794 +- 0.629 [0.135 .. 2.255] median 0.586   values 0.645, 0.304, 2.205, 0.502, 0.289, 0.135, 1.245, 0.210, 0.914, 0.376, 0.213, 0.910, 2.255, 0.527, 0.363, 0.808, 1.545, 0.293, 0.903, 1.236
+      1x90 F: 0.735 +- 0.582 [0.118 .. 2.013] median 0.467   values 0.307, 0.261, 2.013, 0.524, 0.362, 0.118, 1.062, 0.411, 0.916, 0.393, 0.204, 1.091, 1.912, 0.400, 0.148, 0.611, 1.589, 0.239, 1.112, 1.031
+    2x90 F+R: 0.762 +- 0.644 [0.145 .. 2.213] median 0.447   values 0.307, 0.281, 2.213, 0.483, 0.362, 0.145, 1.000, 0.411, 0.916, 0.393, 0.204, 1.290, 2.112, 0.400, 0.148, 0.611, 1.789, 0.239, 0.912, 1.031
+   4x90 at F: 0.763 +- 0.658 [0.118 .. 2.613] median 0.447   values 0.307, 0.255, 2.613, 0.483, 0.362, 0.118, 1.062, 0.411, 1.116, 0.393, 0.204, 0.891, 1.912, 0.400, 0.148, 0.811, 1.589, 0.239, 0.912, 1.031
+EKF RMS error m:
+         RAW: 0.2595 +- 0.1455 [0.0149 .. 0.5590] median 0.2475   values 0.1062, 0.0531, 0.5590, 0.2449, 0.2009, 0.2521, 0.1611, 0.4184, 0.3688, 0.4027, 0.0149, 0.3163, 0.5220, 0.1751, 0.3229, 0.2501, 0.3181, 0.1202, 0.1855, 0.1973
+    ORACLE-B: 0.2595 +- 0.1455 [0.0149 .. 0.5590] median 0.2475   values 0.1062, 0.0531, 0.5590, 0.2449, 0.2009, 0.2521, 0.1611, 0.4184, 0.3688, 0.4027, 0.0149, 0.3163, 0.5220, 0.1751, 0.3229, 0.2501, 0.3181, 0.1202, 0.1855, 0.1973
+      NO-SUV: 0.2586 +- 0.1455 [0.0155 .. 0.5587] median 0.2389   values 0.1060, 0.0540, 0.5587, 0.2278, 0.2017, 0.2518, 0.1588, 0.4147, 0.3718, 0.4001, 0.0155, 0.3167, 0.5232, 0.1759, 0.3227, 0.2501, 0.3202, 0.1202, 0.1839, 0.1978
+      1x90 F: 0.2595 +- 0.1455 [0.0149 .. 0.5590] median 0.2475   values 0.1062, 0.0531, 0.5590, 0.2449, 0.2009, 0.2521, 0.1611, 0.4184, 0.3688, 0.4027, 0.0149, 0.3163, 0.5220, 0.1751, 0.3229, 0.2501, 0.3181, 0.1202, 0.1855, 0.1973
+    2x90 F+R: 0.2595 +- 0.1455 [0.0149 .. 0.5590] median 0.2475   values 0.1062, 0.0531, 0.5590, 0.2449, 0.2009, 0.2521, 0.1611, 0.4184, 0.3688, 0.4027, 0.0149, 0.3163, 0.5220, 0.1751, 0.3229, 0.2501, 0.3181, 0.1202, 0.1855, 0.1973
+   4x90 at F: 0.2595 +- 0.1455 [0.0149 .. 0.5590] median 0.2475   values 0.1062, 0.0531, 0.5590, 0.2449, 0.2009, 0.2521, 0.1611, 0.4184, 0.3688, 0.4027, 0.0149, 0.3163, 0.5220, 0.1751, 0.3229, 0.2501, 0.3181, 0.1202, 0.1855, 0.1973
+EKF final error m:
+         RAW: 0.4239 +- 0.2321 [0.0211 .. 0.8874] median 0.3965   values 0.1776, 0.0952, 0.8874, 0.4041, 0.3201, 0.3889, 0.2825, 0.6368, 0.6288, 0.6662, 0.0211, 0.5546, 0.8372, 0.2846, 0.5055, 0.4240, 0.5254, 0.1901, 0.3138, 0.3350
+    ORACLE-B: 0.4239 +- 0.2321 [0.0211 .. 0.8874] median 0.3965   values 0.1776, 0.0952, 0.8874, 0.4041, 0.3201, 0.3889, 0.2825, 0.6368, 0.6288, 0.6662, 0.0211, 0.5546, 0.8372, 0.2846, 0.5055, 0.4240, 0.5254, 0.1901, 0.3138, 0.3350
+      NO-SUV: 0.4223 +- 0.2323 [0.0225 .. 0.8879] median 0.3806   values 0.1763, 0.0963, 0.8879, 0.3719, 0.3195, 0.3894, 0.2787, 0.6373, 0.6344, 0.6608, 0.0225, 0.5530, 0.8356, 0.2870, 0.5053, 0.4239, 0.5304, 0.1900, 0.3099, 0.3358
+      1x90 F: 0.4239 +- 0.2321 [0.0211 .. 0.8874] median 0.3965   values 0.1776, 0.0952, 0.8874, 0.4041, 0.3201, 0.3889, 0.2825, 0.6368, 0.6288, 0.6662, 0.0211, 0.5546, 0.8372, 0.2846, 0.5055, 0.4240, 0.5254, 0.1901, 0.3138, 0.3350
+    2x90 F+R: 0.4239 +- 0.2321 [0.0211 .. 0.8874] median 0.3965   values 0.1776, 0.0952, 0.8874, 0.4041, 0.3201, 0.3889, 0.2825, 0.6368, 0.6288, 0.6662, 0.0211, 0.5546, 0.8372, 0.2846, 0.5055, 0.4240, 0.5254, 0.1901, 0.3138, 0.3350
+   4x90 at F: 0.4239 +- 0.2321 [0.0211 .. 0.8874] median 0.3965   values 0.1776, 0.0952, 0.8874, 0.4041, 0.3201, 0.3889, 0.2825, 0.6368, 0.6288, 0.6662, 0.0211, 0.5546, 0.8372, 0.2846, 0.5055, 0.4240, 0.5254, 0.1901, 0.3138, 0.3350
+scans processed (/pose):
+         RAW: 122 +- 29 [94 .. 172] median 110   values 134, 124, 172, 98, 98, 167, 119, 95, 99, 94, 117, 115, 171, 156, 94, 100, 165, 101, 105, 106
+    ORACLE-B: 122 +- 29 [94 .. 172] median 110   values 134, 124, 172, 98, 98, 167, 119, 95, 99, 94, 117, 115, 171, 156, 94, 100, 165, 101, 105, 106
+      NO-SUV: 122 +- 29 [94 .. 172] median 110   values 140, 126, 172, 99, 97, 164, 121, 94, 98, 94, 115, 116, 171, 158, 94, 101, 164, 101, 105, 106
+      1x90 F: 122 +- 29 [94 .. 172] median 110   values 134, 124, 172, 98, 98, 167, 119, 95, 99, 94, 117, 115, 171, 156, 94, 100, 165, 101, 105, 106
+    2x90 F+R: 122 +- 29 [94 .. 172] median 110   values 134, 124, 172, 98, 98, 167, 119, 95, 99, 94, 117, 115, 171, 156, 94, 100, 165, 101, 105, 106
+   4x90 at F: 122 +- 29 [94 .. 172] median 110   values 134, 124, 172, 98, 98, 167, 119, 95, 99, 94, 117, 115, 171, 156, 94, 100, 165, 101, 105, 106
+ghost cells peak:
+         RAW: 31 +- 2 [25 .. 35] median 31   values 33, 32, 33, 33, 29, 35, 31, 27, 31, 30, 28, 31, 31, 32, 25, 31, 34, 29, 31, 33
+    ORACLE-B: 0 +- 0 [0 .. 1] median 0   values 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0
+      NO-SUV: 0 +- 0 [0 .. 0] median 0   values 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+      1x90 F: 2 +- 1 [0 .. 6] median 2   values 0, 1, 3, 2, 1, 2, 3, 2, 1, 2, 0, 1, 2, 3, 1, 6, 0, 2, 1, 2
+    2x90 F+R: 2 +- 2 [0 .. 6] median 2   values 0, 1, 3, 2, 1, 2, 3, 2, 2, 2, 0, 1, 2, 3, 1, 6, 0, 3, 1, 5
+   4x90 at F: 1 +- 1 [0 .. 3] median 0   values 0, 0, 3, 2, 0, 2, 0, 0, 0, 2, 0, 0, 2, 3, 0, 0, 0, 0, 1, 2
+ghost-seconds:
+         RAW: 133.4 +- 13.6 [109.0 .. 162.2] median 130.5   values 126.0, 129.0, 120.0, 162.2, 142.0, 123.0, 131.3, 126.0, 147.3, 146.0, 109.0, 130.0, 127.0, 131.0, 119.0, 147.0, 116.0, 139.0, 145.0, 152.0
+    ORACLE-B: 0.4 +- 1.2 [0.0 .. 4.0] median 0.0   values 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 4.0, 0.0
+      NO-SUV: 0.0 +- 0.0 [0.0 .. 0.0] median 0.0   values 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+      1x90 F: 6.2 +- 6.2 [0.0 .. 18.0] median 4.0   values 0.0, 1.0, 11.0, 15.0, 1.0, 6.0, 4.0, 4.0, 2.0, 15.0, 0.0, 3.0, 7.0, 10.0, 1.0, 18.0, 0.0, 3.0, 4.0, 18.0
+    2x90 F+R: 6.3 +- 6.2 [0.0 .. 21.0] median 4.0   values 0.0, 2.0, 12.0, 15.0, 1.0, 6.0, 4.0, 4.0, 3.0, 12.0, 0.0, 3.0, 6.0, 10.0, 1.0, 17.0, 0.0, 4.0, 4.0, 21.0
+   4x90 at F: 3.6 +- 4.9 [0.0 .. 13.0] median 0.0   values 0.0, 0.0, 12.0, 13.0, 0.0, 7.0, 0.0, 0.0, 0.0, 9.0, 0.0, 0.0, 6.0, 10.0, 0.0, 0.0, 0.0, 0.0, 4.0, 11.0
+ghost lane-clear duration s:
+         RAW: 10.55 +- 1.64 [8.00 .. 14.00] median 11.00   values 9.00, 11.00, 11.01, 10.01, 12.00, 8.00, 10.01, 11.00, 10.01, 11.00, 8.00, 11.00, 10.00, 8.00, 11.00, 14.00, 10.01, 11.00, 11.00, 14.00
+    ORACLE-B: 0.40 +- 1.23 [0.00 .. 4.00] median 0.00   values 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 4.00, 0.00, 0.00, 0.00, 4.00, 0.00
+      NO-SUV: 0.00 +- 0.00 [0.00 .. 0.00] median 0.00   values 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00
+      1x90 F: 3.80 +- 3.43 [0.00 .. 10.00] median 2.50   values 0.00, 1.00, 6.00, 10.00, 1.00, 3.00, 2.00, 2.00, 2.00, 9.01, 0.00, 3.01, 9.01, 5.00, 1.00, 6.01, 0.00, 2.00, 4.00, 10.00
+    2x90 F+R: 3.60 +- 3.25 [0.00 .. 11.01] median 2.50   values 0.00, 2.00, 6.00, 10.00, 1.00, 3.00, 2.00, 2.00, 2.01, 9.00, 0.00, 3.00, 4.00, 5.00, 1.00, 5.00, 0.00, 2.00, 4.00, 11.01
+   4x90 at F: 2.15 +- 2.85 [0.00 .. 8.00] median 0.00   values 0.00, 0.00, 6.00, 8.00, 0.00, 4.00, 0.00, 0.00, 0.00, 5.00, 0.00, 0.00, 4.00, 5.00, 0.00, 0.00, 0.00, 0.00, 4.00, 7.00
+
+========================================================================================================================
+PAIRED COMPARISONS (n = 20 seeds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
+
+--- RAW vs NO-SUV (paired by seed; differences RAW - NO-SUV) ---
+       SLAM RMS error m (MAIN): diffs +0.0085, +0.0912, -0.0561, +0.0492, +0.1002, +0.0282, +0.0216, +0.0592, +0.0699, +0.0555, +0.0606, +0.0598, -0.0724, -0.0041, +0.0492, +0.0652, -0.0348, +0.0697, +0.0311, +0.0656 | mean +0.0358 sd 0.0467 | RAW lower in 4/20, higher in 16/20 | ranges OVERLAP | paired t p=0.0028, Wilcoxon exact p=0.0073 (m=20, min p 1.91e-06)
+            SLAM final error m: diffs +0.0139, +0.1404, -0.0788, +0.0699, +0.1357, +0.0657, +0.0248, +0.0929, +0.0906, +0.0853, +0.0959, +0.0868, -0.1088, -0.0083, +0.0536, +0.0917, -0.0377, +0.0957, +0.0389, +0.0678 | mean +0.0508 sd 0.0663 | RAW lower in 4/20, higher in 16/20 | ranges OVERLAP | paired t p=0.0028, Wilcoxon exact p=0.0056 (m=20, min p 1.91e-06)
+              SLAM max error m: diffs +0.0368, +0.1336, -0.0807, +0.0635, +0.1463, +0.0383, +0.0252, +0.0862, +0.0922, +0.0822, +0.0815, +0.0963, -0.1087, +0.0007, +0.0728, +0.1028, -0.0455, +0.1045, +0.0425, +0.0816 | mean +0.0526 sd 0.0671 | RAW lower in 3/20, higher in 17/20 | ranges OVERLAP | paired t p=0.0024, Wilcoxon exact p=0.0056 (m=20, min p 1.91e-06)
+  SLAM |final heading err| deg: diffs -0.369, -0.126, -0.392, +0.091, +0.249, -0.012, +0.017, +0.177, +0.002, +0.232, -0.007, +0.180, -0.343, -0.130, -0.214, +0.203, +0.041, -0.076, +0.211, -0.005 | mean -0.014 sd 0.200 | RAW lower in 10/20, higher in 10/20 | ranges OVERLAP | paired t p=0.7660, Wilcoxon exact p=0.9563 (m=20, min p 1.91e-06)
+    SLAM max |heading err| deg: diffs -0.284, -0.011, -0.392, -0.178, +0.073, -0.017, +0.029, +0.201, +0.002, +0.217, -0.009, +0.180, -0.343, -0.127, -0.215, +0.203, +0.044, -0.054, +0.209, -0.005 | mean -0.024 sd 0.185 | RAW lower in 11/20, higher in 9/20 | ranges OVERLAP | paired t p=0.5699, Wilcoxon exact p=0.7012 (m=20, min p 1.91e-06)
+               EKF RMS error m: diffs +0.0002, -0.0009, +0.0003, +0.0171, -0.0008, +0.0003, +0.0023, +0.0037, -0.0030, +0.0026, -0.0006, -0.0004, -0.0012, -0.0007, +0.0002, +0.0000, -0.0021, +0.0000, +0.0016, -0.0005 | mean +0.0009 sd 0.0041 | RAW lower in 9/20, higher in 11/20 | ranges OVERLAP | paired t p=0.3363, Wilcoxon exact p=0.9563 (m=20, min p 1.91e-06)
+             EKF final error m: diffs +0.0013, -0.0011, -0.0005, +0.0322, +0.0007, -0.0004, +0.0038, -0.0005, -0.0057, +0.0054, -0.0015, +0.0016, +0.0016, -0.0024, +0.0002, +0.0001, -0.0050, +0.0001, +0.0039, -0.0007 | mean +0.0017 sd 0.0077 | RAW lower in 9/20, higher in 11/20 | ranges OVERLAP | paired t p=0.3473, Wilcoxon exact p=0.6742 (m=20, min p 1.91e-06)
+       scans processed (/pose): diffs -6, -2, +0, -1, +1, +3, -2, +1, +1, +0, +2, -1, +0, -2, +0, -1, +1, +0, +0, +0 | mean -0 sd 2 | RAW lower in 7/20, higher in 6/20 | ranges OVERLAP | paired t p=0.4810, Wilcoxon exact p=0.5879 (m=13, min p 0.000244)
+              ghost cells peak: diffs +33, +32, +33, +33, +29, +35, +31, +27, +31, +30, +28, +31, +31, +32, +25, +31, +34, +29, +31, +33 | mean +31 sd 2 | RAW lower in 0/20, higher in 20/20 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+                 ghost-seconds: diffs +126.0, +129.0, +120.0, +162.2, +142.0, +123.0, +131.3, +126.0, +147.3, +146.0, +109.0, +130.0, +127.0, +131.0, +119.0, +147.0, +116.0, +139.0, +145.0, +152.0 | mean +133.4 sd 13.6 | RAW lower in 0/20, higher in 20/20 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+   ghost lane-clear duration s: diffs +9.00, +11.00, +11.01, +10.01, +12.00, +8.00, +10.01, +11.00, +10.01, +11.00, +8.00, +11.00, +10.00, +8.00, +11.00, +14.00, +10.01, +11.00, +11.00, +14.00 | mean +10.55 sd 1.64 | RAW lower in 0/20, higher in 20/20 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+
+--- ORACLE-B vs RAW (paired by seed; differences ORACLE-B - RAW) ---
+       SLAM RMS error m (MAIN): diffs -0.0428, -0.0728, +0.1070, -0.0596, -0.0843, -0.0568, -0.0183, -0.0403, -0.0576, -0.0659, -0.0533, -0.0330, +0.0357, +0.0141, -0.0677, -0.0710, +0.0449, -0.0694, -0.0083, -0.0748 | mean -0.0337 sd 0.0497 | ORACLE-B lower in 16/20, higher in 4/20 | ranges OVERLAP | paired t p=0.0068, Wilcoxon exact p=0.0073 (m=20, min p 1.91e-06)
+            SLAM final error m: diffs -0.0699, -0.1059, +0.1586, -0.0789, -0.1071, -0.1135, -0.0286, -0.0584, -0.0794, -0.1078, -0.0908, -0.0477, +0.0328, +0.0165, -0.0991, -0.1027, +0.0504, -0.0967, -0.0091, -0.0945 | mean -0.0516 sd 0.0703 | ORACLE-B lower in 16/20, higher in 4/20 | ranges OVERLAP | paired t p=0.0039, Wilcoxon exact p=0.0049 (m=20, min p 1.91e-06)
+              SLAM max error m: diffs -0.0753, -0.1008, +0.1596, -0.0800, -0.1152, -0.0677, -0.0288, -0.0594, -0.0756, -0.0756, -0.0797, -0.0586, +0.0385, +0.0132, -0.0868, -0.1089, +0.0539, -0.0977, -0.0125, -0.1071 | mean -0.0482 sd 0.0687 | ORACLE-B lower in 16/20, higher in 4/20 | ranges OVERLAP | paired t p=0.0054, Wilcoxon exact p=0.0042 (m=20, min p 1.91e-06)
+  SLAM |final heading err| deg: diffs +0.000, +0.000, +0.800, +0.000, +0.000, +0.000, -0.200, +0.000, +0.200, -0.200, +0.000, -0.200, +0.000, +0.000, +0.000, -0.200, +0.000, +0.000, -0.200, -0.200 | mean -0.010 sd 0.220 | ORACLE-B lower in 6/20, higher in 2/20 | ranges OVERLAP | paired t p=0.8409, Wilcoxon exact p=0.4609 (m=8, min p 0.00781)
+    SLAM max |heading err| deg: diffs -0.054, -0.038, +0.800, +0.159, +0.000, +0.000, -0.212, +0.000, +0.200, -0.200, +0.000, -0.200, +0.000, +0.000, +0.000, -0.200, +0.000, +0.000, -0.200, -0.200 | mean -0.007 sd 0.224 | ORACLE-B lower in 8/20, higher in 3/20 | ranges OVERLAP | paired t p=0.8865, Wilcoxon exact p=0.2783 (m=11, min p 0.000977)
+               EKF RMS error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | ORACLE-B lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+             EKF final error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | ORACLE-B lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+       scans processed (/pose): diffs +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0 | mean +0 sd 0 | ORACLE-B lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+              ghost cells peak: diffs -33, -32, -33, -33, -29, -35, -31, -27, -31, -30, -28, -31, -31, -32, -24, -31, -34, -29, -30, -33 | mean -31 sd 3 | ORACLE-B lower in 20/20, higher in 0/20 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+                 ghost-seconds: diffs -126.0, -129.0, -120.0, -162.2, -142.0, -123.0, -131.3, -126.0, -147.3, -146.0, -109.0, -130.0, -127.0, -131.0, -115.0, -147.0, -116.0, -139.0, -141.0, -152.0 | mean -133.0 sd 13.7 | ORACLE-B lower in 20/20, higher in 0/20 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+   ghost lane-clear duration s: diffs -9.00, -11.00, -11.01, -10.01, -12.00, -8.00, -10.01, -11.00, -10.01, -11.00, -8.00, -11.00, -10.00, -8.00, -7.00, -14.00, -10.01, -11.00, -7.00, -14.00 | mean -10.15 sd 1.95 | ORACLE-B lower in 20/20, higher in 0/20 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+
+--- ORACLE-B vs NO-SUV (paired by seed; differences ORACLE-B - NO-SUV) ---
+       SLAM RMS error m (MAIN): diffs -0.0344, +0.0184, +0.0509, -0.0104, +0.0159, -0.0286, +0.0033, +0.0189, +0.0123, -0.0104, +0.0073, +0.0268, -0.0367, +0.0100, -0.0186, -0.0058, +0.0101, +0.0003, +0.0228, -0.0092 | mean +0.0021 sd 0.0219 | ORACLE-B lower in 8/20, higher in 12/20 | ranges OVERLAP | paired t p=0.6670, Wilcoxon exact p=0.6477 (m=20, min p 1.91e-06)
+            SLAM final error m: diffs -0.0560, +0.0346, +0.0798, -0.0090, +0.0286, -0.0479, -0.0038, +0.0345, +0.0113, -0.0224, +0.0051, +0.0391, -0.0760, +0.0081, -0.0455, -0.0109, +0.0127, -0.0010, +0.0298, -0.0266 | mean -0.0008 sd 0.0377 | ORACLE-B lower in 10/20, higher in 10/20 | ranges OVERLAP | paired t p=0.9279, Wilcoxon exact p=0.9563 (m=20, min p 1.91e-06)
+              SLAM max error m: diffs -0.0385, +0.0328, +0.0789, -0.0165, +0.0311, -0.0293, -0.0036, +0.0268, +0.0166, +0.0066, +0.0018, +0.0377, -0.0702, +0.0139, -0.0139, -0.0061, +0.0084, +0.0067, +0.0300, -0.0255 | mean +0.0044 sd 0.0324 | ORACLE-B lower in 8/20, higher in 12/20 | ranges OVERLAP | paired t p=0.5526, Wilcoxon exact p=0.4091 (m=20, min p 1.91e-06)
+  SLAM |final heading err| deg: diffs -0.369, -0.126, +0.408, +0.091, +0.249, -0.012, -0.183, +0.177, +0.202, +0.032, -0.007, -0.020, -0.343, -0.130, -0.214, +0.003, +0.041, -0.076, +0.011, -0.205 | mean -0.024 sd 0.194 | ORACLE-B lower in 11/20, higher in 9/20 | ranges OVERLAP | paired t p=0.5936, Wilcoxon exact p=0.5706 (m=20, min p 1.91e-06)
+    SLAM max |heading err| deg: diffs -0.338, -0.049, +0.408, -0.020, +0.073, -0.017, -0.183, +0.201, +0.202, +0.017, -0.009, -0.020, -0.343, -0.127, -0.215, +0.003, +0.044, -0.054, +0.009, -0.205 | mean -0.031 sd 0.179 | ORACLE-B lower in 12/20, higher in 8/20 | ranges OVERLAP | paired t p=0.4466, Wilcoxon exact p=0.2943 (m=20, min p 1.91e-06)
+               EKF RMS error m: diffs +0.0002, -0.0009, +0.0003, +0.0171, -0.0008, +0.0003, +0.0023, +0.0037, -0.0030, +0.0026, -0.0006, -0.0004, -0.0012, -0.0007, +0.0002, +0.0000, -0.0021, +0.0000, +0.0016, -0.0005 | mean +0.0009 sd 0.0041 | ORACLE-B lower in 9/20, higher in 11/20 | ranges OVERLAP | paired t p=0.3363, Wilcoxon exact p=0.9563 (m=20, min p 1.91e-06)
+             EKF final error m: diffs +0.0013, -0.0011, -0.0005, +0.0322, +0.0007, -0.0004, +0.0038, -0.0005, -0.0057, +0.0054, -0.0015, +0.0016, +0.0016, -0.0024, +0.0002, +0.0001, -0.0050, +0.0001, +0.0039, -0.0007 | mean +0.0017 sd 0.0077 | ORACLE-B lower in 9/20, higher in 11/20 | ranges OVERLAP | paired t p=0.3473, Wilcoxon exact p=0.6742 (m=20, min p 1.91e-06)
+       scans processed (/pose): diffs -6, -2, +0, -1, +1, +3, -2, +1, +1, +0, +2, -1, +0, -2, +0, -1, +1, +0, +0, +0 | mean -0 sd 2 | ORACLE-B lower in 7/20, higher in 6/20 | ranges OVERLAP | paired t p=0.4810, Wilcoxon exact p=0.5879 (m=13, min p 0.000244)
+              ghost cells peak: diffs +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +1, +0, +0, +0, +1, +0 | mean +0 sd 0 | ORACLE-B lower in 0/20, higher in 2/20 | ranges OVERLAP | paired t p=0.1625, Wilcoxon exact p=0.5000 (m=2, min p 0.5)
+                 ghost-seconds: diffs +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +4.0, +0.0, +0.0, +0.0, +4.0, +0.0 | mean +0.4 sd 1.2 | ORACLE-B lower in 0/20, higher in 2/20 | ranges OVERLAP | paired t p=0.1625, Wilcoxon exact p=0.5000 (m=2, min p 0.5)
+   ghost lane-clear duration s: diffs +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +4.00, +0.00, +0.00, +0.00, +4.00, +0.00 | mean +0.40 sd 1.23 | ORACLE-B lower in 0/20, higher in 2/20 | ranges OVERLAP | paired t p=0.1625, Wilcoxon exact p=0.5000 (m=2, min p 0.5)
+
+--- 1x90 F vs RAW (paired by seed; differences 1x90 F - RAW) ---
+       SLAM RMS error m (MAIN): diffs -0.0231, -0.0379, +0.0323, -0.0228, -0.0352, -0.0364, -0.0227, -0.0290, -0.0227, -0.0476, -0.0431, -0.0104, +0.0008, -0.0201, -0.0278, -0.0315, +0.0042, -0.0249, -0.0098, -0.0221 | mean -0.0215 sd 0.0183 | 1x90 F lower in 17/20, higher in 3/20 | ranges OVERLAP | paired t p=0.0000, Wilcoxon exact p=0.0005 (m=20, min p 1.91e-06)
+            SLAM final error m: diffs -0.0277, -0.0531, +0.0413, -0.0188, -0.0397, -0.0498, -0.0337, -0.0434, -0.0313, -0.0702, -0.0587, -0.0080, -0.0081, -0.0367, -0.0399, -0.0450, +0.0044, -0.0297, -0.0058, -0.0217 | mean -0.0288 sd 0.0251 | 1x90 F lower in 18/20, higher in 2/20 | ranges OVERLAP | paired t p=0.0001, Wilcoxon exact p=0.0003 (m=20, min p 1.91e-06)
+              SLAM max error m: diffs -0.0380, -0.0541, +0.0413, -0.0193, -0.0498, -0.0539, -0.0339, -0.0440, -0.0289, -0.0706, -0.0671, -0.0143, -0.0082, -0.0175, -0.0396, -0.0405, +0.0052, -0.0380, -0.0084, -0.0305 | mean -0.0305 sd 0.0260 | 1x90 F lower in 18/20, higher in 2/20 | ranges OVERLAP | paired t p=0.0000, Wilcoxon exact p=0.0003 (m=20, min p 1.91e-06)
+  SLAM |final heading err| deg: diffs +0.000, +0.000, +0.200, +0.008, +0.000, +0.000, -0.200, +0.000, +0.000, -0.200, +0.000, +0.000, +0.000, +0.000, +0.000, -0.400, +0.000, +0.000, +0.000, -0.200 | mean -0.040 sd 0.123 | 1x90 F lower in 4/20, higher in 2/20 | ranges OVERLAP | paired t p=0.1668, Wilcoxon exact p=0.4375 (m=6, min p 0.0312)
+    SLAM max |heading err| deg: diffs -0.054, -0.032, +0.200, +0.200, +0.000, +0.000, -0.212, +0.000, +0.000, -0.200, +0.000, +0.000, +0.000, +0.000, +0.000, -0.400, +0.000, +0.000, +0.000, -0.200 | mean -0.035 sd 0.135 | 1x90 F lower in 6/20, higher in 2/20 | ranges OVERLAP | paired t p=0.2612, Wilcoxon exact p=0.3125 (m=8, min p 0.00781)
+               EKF RMS error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | 1x90 F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+             EKF final error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | 1x90 F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+       scans processed (/pose): diffs +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0 | mean +0 sd 0 | 1x90 F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+              ghost cells peak: diffs -33, -31, -30, -31, -28, -33, -28, -25, -30, -28, -28, -30, -29, -29, -24, -25, -34, -27, -30, -31 | mean -29 sd 3 | 1x90 F lower in 20/20, higher in 0/20 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+                 ghost-seconds: diffs -126.0, -128.0, -109.0, -147.2, -141.0, -117.0, -127.3, -122.0, -145.3, -131.0, -109.0, -127.0, -120.0, -121.0, -118.0, -129.0, -116.0, -136.0, -141.0, -134.0 | mean -127.2 sd 11.1 | 1x90 F lower in 20/20, higher in 0/20 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+   ghost lane-clear duration s: diffs -9.00, -10.00, -5.01, -0.01, -11.00, -5.00, -8.01, -9.00, -8.01, -1.99, -8.00, -7.99, -0.99, -3.00, -10.00, -7.99, -10.01, -9.00, -7.00, -4.00 | mean -6.75 sd 3.26 | 1x90 F lower in 20/20, higher in 0/20 | ranges OVERLAP | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+
+--- 1x90 F vs ORACLE-B (paired by seed; differences 1x90 F - ORACLE-B) ---
+       SLAM RMS error m (MAIN): diffs +0.0197, +0.0349, -0.0747, +0.0368, +0.0491, +0.0204, -0.0044, +0.0113, +0.0349, +0.0184, +0.0102, +0.0225, -0.0349, -0.0342, +0.0400, +0.0395, -0.0407, +0.0445, -0.0015, +0.0527 | mean +0.0122 sd 0.0345 | 1x90 F lower in 6/20, higher in 14/20 | ranges OVERLAP | paired t p=0.1296, Wilcoxon exact p=0.0826 (m=20, min p 1.91e-06)
+            SLAM final error m: diffs +0.0422, +0.0528, -0.1173, +0.0601, +0.0673, +0.0638, -0.0050, +0.0150, +0.0481, +0.0376, +0.0321, +0.0397, -0.0409, -0.0532, +0.0592, +0.0576, -0.0461, +0.0670, +0.0032, +0.0728 | mean +0.0228 sd 0.0513 | 1x90 F lower in 5/20, higher in 15/20 | ranges OVERLAP | paired t p=0.0614, Wilcoxon exact p=0.0400 (m=20, min p 1.91e-06)
+              SLAM max error m: diffs +0.0373, +0.0467, -0.1184, +0.0607, +0.0654, +0.0137, -0.0051, +0.0154, +0.0468, +0.0049, +0.0126, +0.0444, -0.0467, -0.0307, +0.0472, +0.0683, -0.0487, +0.0597, +0.0041, +0.0766 | mean +0.0177 sd 0.0492 | 1x90 F lower in 5/20, higher in 15/20 | ranges OVERLAP | paired t p=0.1236, Wilcoxon exact p=0.0637 (m=20, min p 1.91e-06)
+  SLAM |final heading err| deg: diffs +0.000, +0.000, -0.600, +0.008, +0.000, +0.000, +0.000, +0.000, -0.200, +0.000, +0.000, +0.200, +0.000, +0.000, +0.000, -0.200, +0.000, +0.000, +0.200, +0.000 | mean -0.030 sd 0.163 | 1x90 F lower in 3/20, higher in 3/20 | ranges OVERLAP | paired t p=0.4254, Wilcoxon exact p=0.6875 (m=6, min p 0.0312)
+    SLAM max |heading err| deg: diffs +0.000, +0.006, -0.600, +0.041, +0.000, +0.000, +0.000, +0.000, -0.200, +0.000, +0.000, +0.200, +0.000, +0.000, +0.000, -0.200, +0.000, +0.000, +0.200, +0.000 | mean -0.028 sd 0.163 | 1x90 F lower in 3/20, higher in 4/20 | ranges OVERLAP | paired t p=0.4585, Wilcoxon exact p=0.8125 (m=7, min p 0.0156)
+               EKF RMS error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | 1x90 F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+             EKF final error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | 1x90 F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+       scans processed (/pose): diffs +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0 | mean +0 sd 0 | 1x90 F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+              ghost cells peak: diffs +0, +1, +3, +2, +1, +2, +3, +2, +1, +2, +0, +1, +2, +3, +0, +6, +0, +2, +0, +2 | mean +2 sd 1 | 1x90 F lower in 0/20, higher in 15/20 | ranges OVERLAP | paired t p=0.0001, Wilcoxon exact p=0.0001 (m=15, min p 6.1e-05)
+                 ghost-seconds: diffs +0.0, +1.0, +11.0, +15.0, +1.0, +6.0, +4.0, +4.0, +2.0, +15.0, +0.0, +3.0, +7.0, +10.0, -3.0, +18.0, +0.0, +3.0, -0.0, +18.0 | mean +5.8 sd 6.5 | 1x90 F lower in 2/20, higher in 15/20 | ranges OVERLAP | paired t p=0.0009, Wilcoxon exact p=0.0003 (m=17, min p 1.53e-05)
+   ghost lane-clear duration s: diffs +0.00, +1.00, +6.00, +10.00, +1.00, +3.00, +2.00, +2.00, +2.00, +9.01, +0.00, +3.01, +9.01, +5.00, -3.00, +6.01, +0.00, +2.00, -0.00, +10.00 | mean +3.40 sd 3.79 | 1x90 F lower in 2/20, higher in 15/20 | ranges OVERLAP | paired t p=0.0007, Wilcoxon exact p=0.0007 (m=17, min p 1.53e-05)
+
+--- 2x90 F+R vs RAW (paired by seed; differences 2x90 F+R - RAW) ---
+       SLAM RMS error m (MAIN): diffs -0.0338, -0.0528, +0.0512, -0.0341, -0.0475, -0.0576, -0.0232, -0.0237, -0.0296, -0.0563, -0.0415, -0.0159, +0.0222, -0.0022, -0.0363, -0.0564, +0.0225, -0.0345, -0.0143, -0.0522 | mean -0.0258 sd 0.0297 | 2x90 F+R lower in 17/20, higher in 3/20 | ranges OVERLAP | paired t p=0.0010, Wilcoxon exact p=0.0014 (m=20, min p 1.91e-06)
+            SLAM final error m: diffs -0.0457, -0.0843, +0.0729, -0.0405, -0.0503, -0.0893, -0.0352, -0.0356, -0.0388, -0.0896, -0.0587, -0.0136, +0.0244, -0.0005, -0.0499, -0.0824, +0.0344, -0.0492, -0.0145, -0.0726 | mean -0.0360 sd 0.0432 | 2x90 F+R lower in 17/20, higher in 3/20 | ranges OVERLAP | paired t p=0.0014, Wilcoxon exact p=0.0017 (m=20, min p 1.91e-06)
+              SLAM max error m: diffs -0.0565, -0.0749, +0.0733, -0.0410, -0.0670, -0.0831, -0.0356, -0.0360, -0.0391, -0.0756, -0.0592, -0.0230, +0.0250, -0.0145, -0.0396, -0.0851, +0.0368, -0.0542, -0.0182, -0.0697 | mean -0.0369 sd 0.0417 | 2x90 F+R lower in 17/20, higher in 3/20 | ranges OVERLAP | paired t p=0.0009, Wilcoxon exact p=0.0023 (m=20, min p 1.91e-06)
+  SLAM |final heading err| deg: diffs +0.000, +0.200, +0.400, +0.000, +0.000, +0.000, -0.400, +0.000, +0.000, -0.200, +0.000, +0.200, +0.200, +0.000, +0.000, -0.400, +0.200, +0.000, -0.200, -0.200 | mean -0.010 sd 0.200 | 2x90 F+R lower in 5/20, higher in 5/20 | ranges OVERLAP | paired t p=0.8252, Wilcoxon exact p=1.0000 (m=10, min p 0.00195)
+    SLAM max |heading err| deg: diffs -0.054, -0.011, +0.400, +0.159, +0.000, +0.028, -0.274, +0.000, +0.000, -0.200, +0.000, +0.200, +0.200, +0.000, +0.000, -0.400, +0.200, +0.000, -0.200, -0.200 | mean -0.008 sd 0.187 | 2x90 F+R lower in 7/20, higher in 6/20 | ranges OVERLAP | paired t p=0.8570, Wilcoxon exact p=0.7869 (m=13, min p 0.000244)
+               EKF RMS error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | 2x90 F+R lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+             EKF final error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | 2x90 F+R lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+       scans processed (/pose): diffs +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0 | mean +0 sd 0 | 2x90 F+R lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+              ghost cells peak: diffs -33, -31, -30, -31, -28, -33, -28, -25, -29, -28, -28, -30, -29, -29, -24, -25, -34, -26, -30, -28 | mean -29 sd 3 | 2x90 F+R lower in 20/20, higher in 0/20 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+                 ghost-seconds: diffs -126.0, -127.0, -108.0, -147.2, -141.0, -117.0, -127.3, -122.0, -144.3, -134.0, -109.0, -127.0, -121.0, -121.0, -118.0, -130.0, -116.0, -135.0, -141.0, -131.0 | mean -127.1 sd 11.1 | 2x90 F+R lower in 20/20, higher in 0/20 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+   ghost lane-clear duration s: diffs -9.00, -9.00, -5.01, -0.01, -11.00, -5.00, -8.01, -9.00, -8.00, -2.00, -8.00, -8.00, -6.00, -3.00, -10.00, -9.00, -10.01, -9.00, -7.00, -2.99 | mean -6.95 sd 3.02 | 2x90 F+R lower in 20/20, higher in 0/20 | ranges OVERLAP | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+
+--- 2x90 F+R vs ORACLE-B (paired by seed; differences 2x90 F+R - ORACLE-B) ---
+       SLAM RMS error m (MAIN): diffs +0.0091, +0.0200, -0.0557, +0.0254, +0.0368, -0.0008, -0.0049, +0.0166, +0.0280, +0.0097, +0.0117, +0.0170, -0.0134, -0.0163, +0.0315, +0.0145, -0.0224, +0.0349, -0.0060, +0.0226 | mean +0.0079 sd 0.0228 | 2x90 F+R lower in 7/20, higher in 13/20 | ranges OVERLAP | paired t p=0.1369, Wilcoxon exact p=0.0637 (m=20, min p 1.91e-06)
+            SLAM final error m: diffs +0.0242, +0.0216, -0.0858, +0.0385, +0.0568, +0.0242, -0.0066, +0.0227, +0.0406, +0.0182, +0.0321, +0.0342, -0.0084, -0.0170, +0.0492, +0.0203, -0.0161, +0.0475, -0.0055, +0.0219 | mean +0.0156 sd 0.0323 | 2x90 F+R lower in 6/20, higher in 14/20 | ranges OVERLAP | paired t p=0.0432, Wilcoxon exact p=0.0073 (m=20, min p 1.91e-06)
+              SLAM max error m: diffs +0.0188, +0.0259, -0.0864, +0.0390, +0.0482, -0.0154, -0.0067, +0.0234, +0.0365, +0.0000, +0.0204, +0.0356, -0.0135, -0.0277, +0.0472, +0.0237, -0.0171, +0.0436, -0.0057, +0.0374 | mean +0.0114 sd 0.0332 | 2x90 F+R lower in 7/20, higher in 12/20 | ranges OVERLAP | paired t p=0.1427, Wilcoxon exact p=0.0446 (m=19, min p 3.81e-06)
+  SLAM |final heading err| deg: diffs +0.000, +0.200, -0.400, +0.000, +0.000, +0.000, -0.200, +0.000, -0.200, +0.000, +0.000, +0.400, +0.200, +0.000, +0.000, -0.200, +0.200, +0.000, +0.000, +0.000 | mean +0.000 sd 0.172 | 2x90 F+R lower in 4/20, higher in 4/20 | ranges OVERLAP | paired t p=1.0000, Wilcoxon exact p=0.9453 (m=8, min p 0.00781)
+    SLAM max |heading err| deg: diffs +0.000, +0.026, -0.400, +0.000, +0.000, +0.028, -0.062, +0.000, -0.200, +0.000, +0.000, +0.400, +0.200, +0.000, +0.000, -0.200, +0.200, +0.000, +0.000, +0.000 | mean -0.000 sd 0.160 | 2x90 F+R lower in 4/20, higher in 5/20 | ranges OVERLAP | paired t p=0.9916, Wilcoxon exact p=1.0000 (m=9, min p 0.00391)
+               EKF RMS error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | 2x90 F+R lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+             EKF final error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | 2x90 F+R lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+       scans processed (/pose): diffs +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0 | mean +0 sd 0 | 2x90 F+R lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+              ghost cells peak: diffs +0, +1, +3, +2, +1, +2, +3, +2, +2, +2, +0, +1, +2, +3, +0, +6, +0, +3, +0, +5 | mean +2 sd 2 | 2x90 F+R lower in 0/20, higher in 15/20 | ranges OVERLAP | paired t p=0.0001, Wilcoxon exact p=0.0001 (m=15, min p 6.1e-05)
+                 ghost-seconds: diffs +0.0, +2.0, +12.0, +15.0, +1.0, +6.0, +4.0, +4.0, +3.0, +12.0, +0.0, +3.0, +6.0, +10.0, -3.0, +17.0, +0.0, +4.0, -0.0, +21.0 | mean +5.9 sd 6.5 | 2x90 F+R lower in 2/20, higher in 15/20 | ranges OVERLAP | paired t p=0.0008, Wilcoxon exact p=0.0002 (m=17, min p 1.53e-05)
+   ghost lane-clear duration s: diffs +0.00, +2.00, +6.00, +10.00, +1.00, +3.00, +2.00, +2.00, +2.01, +9.00, +0.00, +3.00, +4.00, +5.00, -3.00, +5.00, +0.00, +2.00, -0.00, +11.01 | mean +3.20 sd 3.61 | 2x90 F+R lower in 2/20, higher in 15/20 | ranges OVERLAP | paired t p=0.0008, Wilcoxon exact p=0.0007 (m=17, min p 1.53e-05)
+
+--- 4x90 at F vs RAW (paired by seed; differences 4x90 at F - RAW) ---
+       SLAM RMS error m (MAIN): diffs -0.0428, -0.0728, +0.1070, -0.0596, -0.0843, -0.0568, -0.0183, -0.0403, -0.0576, -0.0659, -0.0532, -0.0330, +0.0357, +0.0141, -0.0650, -0.0710, +0.0449, -0.0694, -0.0083, -0.0748 | mean -0.0336 sd 0.0496 | 4x90 at F lower in 16/20, higher in 4/20 | ranges OVERLAP | paired t p=0.0069, Wilcoxon exact p=0.0073 (m=20, min p 1.91e-06)
+            SLAM final error m: diffs -0.0699, -0.1059, +0.1586, -0.0789, -0.1071, -0.1135, -0.0286, -0.0584, -0.0794, -0.1078, -0.0908, -0.0477, +0.0328, +0.0165, -0.0895, -0.1027, +0.0504, -0.0967, -0.0091, -0.0945 | mean -0.0511 sd 0.0700 | 4x90 at F lower in 16/20, higher in 4/20 | ranges OVERLAP | paired t p=0.0041, Wilcoxon exact p=0.0049 (m=20, min p 1.91e-06)
+              SLAM max error m: diffs -0.0753, -0.1008, +0.1596, -0.0800, -0.1152, -0.0677, -0.0288, -0.0594, -0.0756, -0.0756, -0.0797, -0.0586, +0.0385, +0.0132, -0.0868, -0.1089, +0.0539, -0.0977, -0.0125, -0.1071 | mean -0.0482 sd 0.0687 | 4x90 at F lower in 16/20, higher in 4/20 | ranges OVERLAP | paired t p=0.0054, Wilcoxon exact p=0.0042 (m=20, min p 1.91e-06)
+  SLAM |final heading err| deg: diffs +0.000, +0.000, +0.800, +0.000, +0.000, +0.000, -0.200, +0.000, +0.200, -0.200, +0.000, -0.200, +0.000, +0.000, +0.000, -0.200, +0.000, +0.000, -0.200, -0.200 | mean -0.010 sd 0.220 | 4x90 at F lower in 6/20, higher in 2/20 | ranges OVERLAP | paired t p=0.8409, Wilcoxon exact p=0.4609 (m=8, min p 0.00781)
+    SLAM max |heading err| deg: diffs -0.054, -0.038, +0.800, +0.159, +0.000, +0.000, -0.212, +0.000, +0.200, -0.200, +0.000, -0.200, +0.000, +0.000, +0.000, -0.200, +0.000, +0.000, -0.200, -0.200 | mean -0.007 sd 0.224 | 4x90 at F lower in 8/20, higher in 3/20 | ranges OVERLAP | paired t p=0.8865, Wilcoxon exact p=0.2783 (m=11, min p 0.000977)
+               EKF RMS error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | 4x90 at F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+             EKF final error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | 4x90 at F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+       scans processed (/pose): diffs +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0 | mean +0 sd 0 | 4x90 at F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+              ghost cells peak: diffs -33, -32, -30, -31, -29, -33, -31, -27, -31, -28, -28, -31, -29, -29, -25, -31, -34, -29, -30, -31 | mean -30 sd 2 | 4x90 at F lower in 20/20, higher in 0/20 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+                 ghost-seconds: diffs -126.0, -129.0, -108.0, -149.2, -142.0, -116.0, -131.3, -126.0, -147.3, -137.0, -109.0, -130.0, -121.0, -121.0, -119.0, -147.0, -116.0, -139.0, -141.0, -141.0 | mean -129.8 sd 12.8 | 4x90 at F lower in 20/20, higher in 0/20 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+   ghost lane-clear duration s: diffs -9.00, -11.00, -5.01, -2.01, -12.00, -4.00, -10.01, -11.00, -10.01, -6.00, -8.00, -11.00, -6.00, -3.00, -11.00, -14.00, -10.01, -11.00, -7.00, -7.00 | mean -8.40 sd 3.27 | 4x90 at F lower in 20/20, higher in 0/20 | ranges OVERLAP | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=20, min p 1.91e-06)
+
+--- 4x90 at F vs ORACLE-B (paired by seed; differences 4x90 at F - ORACLE-B) ---
+       SLAM RMS error m (MAIN): diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0028, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0001 sd 0.0006 | 4x90 at F lower in 0/20, higher in 2/20 | ranges OVERLAP | paired t p=0.3254, Wilcoxon exact p=0.5000 (m=2, min p 0.5)
+            SLAM final error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0096, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0005 sd 0.0022 | 4x90 at F lower in 0/20, higher in 1/20 | ranges OVERLAP | 1 nonzero differences: no test
+              SLAM max error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | 4x90 at F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+  SLAM |final heading err| deg: diffs +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000 | mean +0.000 sd 0.000 | 4x90 at F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+    SLAM max |heading err| deg: diffs +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000, +0.000 | mean +0.000 sd 0.000 | 4x90 at F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+               EKF RMS error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | 4x90 at F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+             EKF final error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | 4x90 at F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+       scans processed (/pose): diffs +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0 | mean +0 sd 0 | 4x90 at F lower in 0/20, higher in 0/20 | ranges OVERLAP | 0 nonzero differences: no test
+              ghost cells peak: diffs +0, +0, +3, +2, +0, +2, +0, +0, +0, +2, +0, +0, +2, +3, -1, +0, +0, +0, +0, +2 | mean +1 sd 1 | 4x90 at F lower in 1/20, higher in 7/20 | ranges OVERLAP | paired t p=0.0121, Wilcoxon exact p=0.0156 (m=8, min p 0.00781)
+                 ghost-seconds: diffs +0.0, +0.0, +12.0, +13.0, +0.0, +7.0, +0.0, +0.0, +0.0, +9.0, +0.0, +0.0, +6.0, +10.0, -4.0, +0.0, +0.0, +0.0, +0.0, +11.0 | mean +3.2 sd 5.2 | 4x90 at F lower in 1/20, higher in 8/20 | ranges OVERLAP | paired t p=0.0125, Wilcoxon exact p=0.0117 (m=9, min p 0.00391)
+   ghost lane-clear duration s: diffs +0.00, +0.00, +6.00, +8.00, +0.00, +4.00, +0.00, +0.00, +0.00, +5.00, +0.00, +0.00, +4.00, +5.00, -4.00, +0.00, +0.00, +0.00, +0.00, +7.00 | mean +1.75 sd 3.13 | 4x90 at F lower in 1/20, higher in 8/20 | ranges OVERLAP | paired t p=0.0216, Wilcoxon exact p=0.0195 (m=9, min p 0.00391)
+
+========================================================================================================================
+SHARE OF ORACLE-B'S RECOVERY KEPT: (RAW - layout) / (RAW - ORACLE-B); 1 = all of it, 0 = none, per seed and from the means
+   SLAM RMS error m (MAIN)     1x90 F: from means +0.637 | per seed +0.54, +0.52, +0.30, +0.38, +0.42, +0.64, +1.24, +0.72, +0.39, +0.72, +0.81, +0.32, +0.02, -1.43, +0.41, +0.44, +0.09, +0.36, +1.18, +0.30
+   SLAM RMS error m (MAIN)   2x90 F+R: from means +0.765 | per seed +0.79, +0.72, +0.48, +0.57, +0.56, +1.01, +1.27, +0.59, +0.51, +0.85, +0.78, +0.48, +0.62, -0.16, +0.54, +0.80, +0.50, +0.50, +1.73, +0.70
+   SLAM RMS error m (MAIN)  4x90 at F: from means +0.996 | per seed +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +0.96, +1.00, +1.00, +1.00, +1.00, +1.00
+        SLAM final error m     1x90 F: from means +0.558 | per seed +0.40, +0.50, +0.26, +0.24, +0.37, +0.44, +1.18, +0.74, +0.39, +0.65, +0.65, +0.17, -0.25, -2.23, +0.40, +0.44, +0.09, +0.31, +0.64, +0.23
+        SLAM final error m   2x90 F+R: from means +0.697 | per seed +0.65, +0.80, +0.46, +0.51, +0.47, +0.79, +1.23, +0.61, +0.49, +0.83, +0.65, +0.28, +0.74, -0.03, +0.50, +0.80, +0.68, +0.51, +1.60, +0.77
+        SLAM final error m  4x90 at F: from means +0.991 | per seed +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +0.90, +1.00, +1.00, +1.00, +1.00, +1.00
+          SLAM max error m     1x90 F: from means +0.633 | per seed +0.50, +0.54, +0.26, +0.24, +0.43, +0.80, +1.18, +0.74, +0.38, +0.93, +0.84, +0.24, -0.21, -1.32, +0.46, +0.37, +0.10, +0.39, +0.67, +0.28
+          SLAM max error m   2x90 F+R: from means +0.765 | per seed +0.75, +0.74, +0.46, +0.51, +0.58, +1.23, +1.23, +0.61, +0.52, +1.00, +0.74, +0.39, +0.65, -1.09, +0.46, +0.78, +0.68, +0.55, +1.45, +0.65
+          SLAM max error m  4x90 at F: from means +1.000 | per seed +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00, +1.00
+             ghost-seconds     1x90 F: from means +0.957 | per seed +1.00, +0.99, +0.91, +0.91, +0.99, +0.95, +0.97, +0.97, +0.99, +0.90, +1.00, +0.98, +0.94, +0.92, +1.03, +0.88, +1.00, +0.98, +1.00, +0.88
+             ghost-seconds   2x90 F+R: from means +0.956 | per seed +1.00, +0.98, +0.90, +0.91, +0.99, +0.95, +0.97, +0.97, +0.98, +0.92, +1.00, +0.98, +0.95, +0.92, +1.03, +0.88, +1.00, +0.97, +1.00, +0.86
+             ghost-seconds  4x90 at F: from means +0.976 | per seed +1.00, +1.00, +0.90, +0.92, +1.00, +0.94, +1.00, +1.00, +1.00, +0.94, +1.00, +1.00, +0.95, +0.92, +1.03, +1.00, +1.00, +1.00, +1.00, +0.93
+
+SHARE OF SUV RETURNS MASKED (correct / ORACLE-B truth), per seed, and wrongly masked returns
+       1x90 F: 29.46 % +- 0.18 [29.14 .. 29.96] | wrong per seed 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, 1
+     2x90 F+R: 59.13 % +- 0.21 [58.66 .. 59.56] | wrong per seed 1, 2, 1, 3, 2, 1, 3, 5, 2, 3, 3, 3, 3, 3, 3, 2, 2, 1, 1, 2
+    4x90 at F: 97.52 % +- 0.15 [97.32 .. 97.90] | wrong per seed 4, 6, 4, 6, 6, 5, 6, 8, 6, 6, 10, 7, 6, 11, 7, 6, 7, 4, 5, 6
+
+========================================================================================================================
+PAIRING CHECK: EKF RMS of the SUV drive vs the NO-SUV drive of the same seed (same biases, different sims)
+   suv   0.1062, 0.0531, 0.5590, 0.2449, 0.2009, 0.2521, 0.1611, 0.4184, 0.3688, 0.4027, 0.0149, 0.3163, 0.5220, 0.1751, 0.3229, 0.2501, 0.3181, 0.1202, 0.1855, 0.1973
+   nosuv 0.1060, 0.0540, 0.5587, 0.2278, 0.2017, 0.2518, 0.1588, 0.4147, 0.3718, 0.4001, 0.0155, 0.3167, 0.5232, 0.1759, 0.3227, 0.2501, 0.3202, 0.1202, 0.1839, 0.1978
+   |diff| mean 0.0019 m, max 0.0171 m; spread across seeds (sd of suv) 0.1455 m; Pearson r 0.9996
+
+
+APPENDIX B - scripts/paired_analyze.py, seeds 1, 2, 4..20 (seed 3 left out; verbatim, run/analysis_n19_no3.txt)
+----------------------------------------------------------------------------------------------------
+========================================================================================================================
+PER-SEED CHECKS
+seed  1: drawn suv (0.691, 0.4108) nosuv (0.691, 0.4108) SAME | IMU leading identical samples 22 | SUV-band returns suv 1162, nosuv 0 | ORACLE-B masked 1162
+         live vs RAW replay (suv drive): RMS 0.073712 / 0.073712, /pose 134 / 134 | nosuv drive: RMS 0.065257 / 0.065257, /pose 140 / 140 | scans rx 499, 499, 496
+seed  2: drawn suv (0.378, -0.2614) nosuv (0.378, -0.2614) SAME | IMU leading identical samples 10 | SUV-band returns suv 1160, nosuv 0 | ORACLE-B masked 1160
+         live vs RAW replay (suv drive): RMS 0.117263 / 0.117263, /pose 124 / 124 | nosuv drive: RMS 0.026099 / 0.026099, /pose 126 / 126 | scans rx 499, 499, 497
+seed  4: drawn suv (-1.304, -0.0874) nosuv (-1.304, -0.0874) SAME | IMU leading identical samples 21 | SUV-band returns suv 1150, nosuv 0 | ORACLE-B masked 1149
+         live vs RAW replay (suv drive): RMS 0.104723 / 0.104723, /pose 98 / 98 | nosuv drive: RMS 0.055523 / 0.055523, /pose 99 / 99 | scans rx 499, 499, 498
+seed  5: drawn suv (-1.604, -0.6622) nosuv (-1.604, -0.6622) SAME | IMU leading identical samples 12 | SUV-band returns suv 1153, nosuv 0 | ORACLE-B masked 1152
+         live vs RAW replay (suv drive): RMS 0.115695 / 0.115695, /pose 98 / 98 | nosuv drive: RMS 0.015514 / 0.015514, /pose 97 / 97 | scans rx 507, 507, 497
+seed  6: drawn suv (2.106, 0.8882) nosuv (2.106, 0.8882) SAME | IMU leading identical samples 0 | SUV-band returns suv 1158, nosuv 0 | ORACLE-B masked 1158
+         live vs RAW replay (suv drive): RMS 0.091691 / 0.091691, /pose 167 / 167 | nosuv drive: RMS 0.063520 / 0.063520, /pose 164 / 164 | scans rx 497, 497, 494
+seed  7: drawn suv (0.002, 0.1494) nosuv (0.002, 0.1494) SAME | IMU leading identical samples 21 | SUV-band returns suv 1145, nosuv 0 | ORACLE-B masked 1145
+         live vs RAW replay (suv drive): RMS 0.118310 / 0.118310, /pose 119 / 119 | nosuv drive: RMS 0.096748 / 0.096748, /pose 121 / 121 | scans rx 503, 503, 500
+seed  8: drawn suv (-3.477, -0.6683) nosuv (-3.477, -0.6683) SAME | IMU leading identical samples 115 | SUV-band returns suv 1148, nosuv 0 | ORACLE-B masked 1146
+         live vs RAW replay (suv drive): RMS 0.085502 / 0.085502, /pose 95 / 95 | nosuv drive: RMS 0.026347 / 0.026347, /pose 94 / 94 | scans rx 504, 504, 512
+seed  9: drawn suv (-1.606, 0.1214) nosuv (-1.606, 0.1214) SAME | IMU leading identical samples 21 | SUV-band returns suv 1158, nosuv 0 | ORACLE-B masked 1157
+         live vs RAW replay (suv drive): RMS 0.113405 / 0.113405, /pose 99 / 99 | nosuv drive: RMS 0.043519 / 0.043519, /pose 98 / 98 | scans rx 503, 503, 503
+seed 10: drawn suv (-2.207, -0.3625) nosuv (-2.207, -0.3625) SAME | IMU leading identical samples 114 | SUV-band returns suv 1151, nosuv 0 | ORACLE-B masked 1151
+         live vs RAW replay (suv drive): RMS 0.092802 / 0.092802, /pose 94 / 94 | nosuv drive: RMS 0.037265 / 0.037265, /pose 94 / 94 | scans rx 505, 505, 502
+seed 11: drawn suv (0.068, 0.6799) nosuv (0.068, 0.6799) SAME | IMU leading identical samples 90 | SUV-band returns suv 1145, nosuv 0 | ORACLE-B masked 1144
+         live vs RAW replay (suv drive): RMS 0.078085 / 0.078085, /pose 117 / 117 | nosuv drive: RMS 0.017518 / 0.017518, /pose 115 / 115 | scans rx 502, 502, 500
+seed 12: drawn suv (-0.014, 0.5231) nosuv (-0.014, 0.5231) SAME | IMU leading identical samples 107 | SUV-band returns suv 1154, nosuv 0 | ORACLE-B masked 1153
+         live vs RAW replay (suv drive): RMS 0.081381 / 0.081381, /pose 115 / 115 | nosuv drive: RMS 0.021574 / 0.021574, /pose 116 / 116 | scans rx 504, 504, 501
+seed 13: drawn suv (3.654, -1.5392) nosuv (3.654, -1.5392) SAME | IMU leading identical samples 21 | SUV-band returns suv 1146, nosuv 0 | ORACLE-B masked 1146
+         live vs RAW replay (suv drive): RMS 0.130742 / 0.130742, /pose 171 / 171 | nosuv drive: RMS 0.203116 / 0.203116, /pose 171 / 171 | scans rx 504, 504, 497
+seed 14: drawn suv (1.391, -0.4897) nosuv (1.391, -0.4897) SAME | IMU leading identical samples 147 | SUV-band returns suv 1150, nosuv 0 | ORACLE-B masked 1149
+         live vs RAW replay (suv drive): RMS 0.060210 / 0.060210, /pose 156 / 156 | nosuv drive: RMS 0.064282 / 0.064282, /pose 158 / 158 | scans rx 499, 499, 499
+seed 15: drawn suv (-2.862, -0.4683) nosuv (-2.862, -0.4683) SAME | IMU leading identical samples 119 | SUV-band returns suv 1154, nosuv 0 | ORACLE-B masked 1153
+         live vs RAW replay (suv drive): RMS 0.086050 / 0.086050, /pose 94 / 94 | nosuv drive: RMS 0.036875 / 0.036875, /pose 94 / 94 | scans rx 498, 498, 499
+seed 16: drawn suv (-1.189, 0.3154) nosuv (-1.189, 0.3154) SAME | IMU leading identical samples 124 | SUV-band returns suv 1157, nosuv 0 | ORACLE-B masked 1157
+         live vs RAW replay (suv drive): RMS 0.117316 / 0.117316, /pose 100 / 100 | nosuv drive: RMS 0.052150 / 0.052150, /pose 101 / 101 | scans rx 502, 502, 499
+seed 17: drawn suv (2.203, 0.1692) nosuv (2.203, 0.1692) SAME | IMU leading identical samples 123 | SUV-band returns suv 1161, nosuv 0 | ORACLE-B masked 1160
+         live vs RAW replay (suv drive): RMS 0.114163 / 0.114163, /pose 165 / 165 | nosuv drive: RMS 0.148925 / 0.148925, /pose 164 / 164 | scans rx 501, 501, 499
+seed 18: drawn suv (-0.865, -0.565) nosuv (-0.865, -0.565) SAME | IMU leading identical samples 96 | SUV-band returns suv 1159, nosuv 0 | ORACLE-B masked 1159
+         live vs RAW replay (suv drive): RMS 0.096739 / 0.096739, /pose 101 / 101 | nosuv drive: RMS 0.031865 / 0.027088, /pose 101 / 101 | scans rx 502, 502, 501
+seed 19: drawn suv (-0.74, 0.497) nosuv (-0.74, 0.497) SAME | IMU leading identical samples 21 | SUV-band returns suv 1159, nosuv 0 | ORACLE-B masked 1158
+         live vs RAW replay (suv drive): RMS 0.088226 / 0.088226, /pose 105 / 105 | nosuv drive: RMS 0.057154 / 0.057154, /pose 105 / 105 | scans rx 501, 501, 499
+seed 20: drawn suv (-0.719, 0.6018) nosuv (-0.719, 0.6018) SAME | IMU leading identical samples 96 | SUV-band returns suv 1155, nosuv 0 | ORACLE-B masked 1153
+         live vs RAW replay (suv drive): RMS 0.142733 / 0.142733, /pose 106 / 106 | nosuv drive: RMS 0.072320 / 0.077161, /pose 106 / 106 | scans rx 502, 502, 500
+
+========================================================================================================================
+PER SEED AND CONDITION
+seed      cond |     RMS   final     max  hdg fin hdg max | EKF RMS EKF fin | /pose | peak   gh-s  first  clear | maps
+   1       RAW |  0.0737  0.1037  0.1303   +0.231   0.360 |  0.1062  0.1776 |   134 |   33  126.0  12.08  21.08 |   61
+   1  ORACLE-B |  0.0309  0.0338  0.0551   +0.231   0.307 |  0.1062  0.1776 |   134 |    0    0.0    nan    nan |   62
+   1    NO-SUV |  0.0653  0.0898  0.0935   +0.599   0.645 |  0.1060  0.1763 |   140 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.1:6 13.1:10 14.1:20 15.1:26 16.1:33 17.1:19 18.1:8 19.1:2 20.1:2
+   2       RAW |  0.1173  0.1783  0.1811   +0.081   0.293 |  0.0531  0.0952 |   124 |   32  129.0  11.45  22.45 |   62
+   2  ORACLE-B |  0.0445  0.0724  0.0803   +0.081   0.255 |  0.0531  0.0952 |   124 |    0    0.0    nan    nan |   62
+   2    NO-SUV |  0.0261  0.0379  0.0475   +0.207   0.304 |  0.0540  0.0963 |   126 |    0    0.0    nan    nan |   61
+     RAW ghost series: 11.4:3 12.4:7 13.4:14 14.4:22 15.4:32 16.4:26 17.4:12 18.4:8 19.4:2 20.4:2 21.4:1
+   4       RAW |  0.1047  0.1588  0.1618   +0.096   0.324 |  0.2449  0.4041 |    98 |   33  162.2  11.78  21.79 |   62
+   4  ORACLE-B |  0.0451  0.0799  0.0818   +0.096   0.483 |  0.2449  0.4041 |    98 |    0    0.0    nan    nan |   62
+   4    NO-SUV |  0.0555  0.0889  0.0983   -0.005   0.502 |  0.2278  0.3719 |    99 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.8:6 12.8:9 13.8:17 14.8:27 15.8:33 16.8:30 17.8:19 18.8:10 19.8:7 20.8:4
+   5       RAW |  0.1157  0.1560  0.1787   +0.359   0.362 |  0.2009  0.3201 |    98 |   29  142.0  11.79  23.79 |   63
+   5  ORACLE-B |  0.0314  0.0490  0.0635   +0.359   0.362 |  0.2009  0.3201 |    98 |    0    0.0    nan    nan |   63
+   5    NO-SUV |  0.0155  0.0204  0.0324   +0.110   0.289 |  0.2017  0.3195 |    97 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.8:2 12.8:6 13.8:12 14.8:22 15.8:29 16.8:29 17.8:21 18.8:11 19.8:5 20.8:3 21.8:1 22.8:1
+   6       RAW |  0.0917  0.1381  0.1474   +0.091   0.118 |  0.2521  0.3889 |   167 |   35  123.0  11.45  19.45 |   62
+   6  ORACLE-B |  0.0349  0.0246  0.0797   +0.091   0.118 |  0.2521  0.3889 |   167 |    0    0.0    nan    nan |   61
+   6    NO-SUV |  0.0635  0.0725  0.1091   +0.103   0.135 |  0.2518  0.3894 |   164 |    0    0.0    nan    nan |   61
+     RAW ghost series: 11.4:5 12.4:15 13.4:26 14.4:35 15.4:27 16.4:12 17.4:2 18.4:1
+   7       RAW |  0.1183  0.1982  0.1986   -1.262   1.274 |  0.1611  0.2825 |   119 |   31  131.3  12.45  22.46 |   62
+   7  ORACLE-B |  0.1000  0.1696  0.1698   -1.062   1.062 |  0.1611  0.2825 |   119 |    0    0.0    nan    nan |   62
+   7    NO-SUV |  0.0967  0.1734  0.1734   -1.245   1.245 |  0.1588  0.2787 |   121 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.4:4 13.4:11 14.4:22 15.4:31 16.5:29 17.5:18 18.5:7 19.5:5 20.5:3 21.5:1
+   8       RAW |  0.0855  0.1388  0.1421   +0.381   0.411 |  0.4184  0.6368 |    95 |   27  126.0  11.41  22.41 |   63
+   8  ORACLE-B |  0.0452  0.0804  0.0828   +0.381   0.411 |  0.4184  0.6368 |    95 |    0    0.0    nan    nan |   62
+   8    NO-SUV |  0.0263  0.0459  0.0560   +0.204   0.210 |  0.4147  0.6373 |    94 |    0    0.0    nan    nan |   63
+     RAW ghost series: 11.4:1 12.4:4 13.4:6 14.4:10 15.4:20 16.4:27 17.4:22 18.4:17 19.4:9 20.4:7 21.4:3
+   9       RAW |  0.1134  0.1670  0.1690   -0.916   0.916 |  0.3688  0.6288 |    99 |   31  147.3  12.11  22.12 |   62
+   9  ORACLE-B |  0.0558  0.0877  0.0933   -1.116   1.116 |  0.3688  0.6288 |    99 |    0    0.0    nan    nan |   62
+   9    NO-SUV |  0.0435  0.0764  0.0767   -0.914   0.914 |  0.3718  0.6344 |    98 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.1:2 13.1:7 14.1:11 15.1:27 16.1:31 17.1:29 18.1:24 19.1:9 20.1:5 21.1:2
+  10       RAW |  0.0928  0.1351  0.1467   +0.593   0.593 |  0.4027  0.6662 |    94 |   30  146.0  11.45  22.45 |   63
+  10  ORACLE-B |  0.0269  0.0274  0.0711   +0.393   0.393 |  0.4027  0.6662 |    94 |    0    0.0    nan    nan |   62
+  10    NO-SUV |  0.0373  0.0498  0.0645   +0.361   0.376 |  0.4001  0.6608 |    94 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.4:1 12.4:2 13.4:9 14.4:15 15.4:25 16.4:30 17.4:25 18.4:21 19.4:9 20.4:5 21.4:4
+  11       RAW |  0.0781  0.1144  0.1313   -0.200   0.204 |  0.0149  0.0211 |   117 |   28  109.0  11.44  19.44 |   62
+  11  ORACLE-B |  0.0248  0.0237  0.0517   -0.200   0.204 |  0.0149  0.0211 |   117 |    0    0.0    nan    nan |   62
+  11    NO-SUV |  0.0175  0.0186  0.0498   -0.208   0.213 |  0.0155  0.0225 |   115 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.4:1 12.4:6 13.4:10 14.4:21 15.4:28 16.4:24 17.4:14 18.4:5
+  12       RAW |  0.0814  0.1268  0.1377   -1.091   1.091 |  0.3163  0.5546 |   115 |   31  130.0  11.45  22.45 |   62
+  12  ORACLE-B |  0.0484  0.0791  0.0791   -0.891   0.891 |  0.3163  0.5546 |   115 |    0    0.0    nan    nan |   62
+  12    NO-SUV |  0.0216  0.0399  0.0414   -0.910   0.910 |  0.3167  0.5530 |   116 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.4:1 12.4:4 13.4:9 14.4:17 15.4:27 16.4:31 17.4:19 18.4:10 19.4:9 20.4:2 21.4:1
+  13       RAW |  0.1307  0.2350  0.2353   -1.912   1.912 |  0.5220  0.8372 |   171 |   31  127.0  12.12  22.12 |   62
+  13  ORACLE-B |  0.1664  0.2678  0.2737   -1.912   1.912 |  0.5220  0.8372 |   171 |    0    0.0    nan    nan |   63
+  13    NO-SUV |  0.2031  0.3438  0.3440   -2.255   2.255 |  0.5232  0.8356 |   171 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.1:7 13.1:16 14.1:25 15.1:31 16.1:25 17.1:15 18.1:3 19.1:3 20.1:1 21.1:1
+  14       RAW |  0.0602  0.0857  0.1030   -0.389   0.400 |  0.1751  0.2846 |   156 |   32  131.0  11.12  19.12 |   61
+  14  ORACLE-B |  0.0743  0.1022  0.1162   -0.389   0.400 |  0.1751  0.2846 |   156 |    0    0.0    nan    nan |   62
+  14    NO-SUV |  0.0643  0.0941  0.1023   -0.519   0.527 |  0.1759  0.2870 |   158 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.1:1 12.1:7 13.1:13 14.1:24 15.1:32 16.1:30 17.1:20 18.1:4
+  15       RAW |  0.0861  0.1164  0.1415   +0.144   0.148 |  0.3229  0.5055 |    94 |   25  119.0  12.45  23.45 |   62
+  15  ORACLE-B |  0.0183  0.0173  0.0547   +0.144   0.148 |  0.3229  0.5055 |    94 |    1    4.0  16.45  20.45 |   62
+  15    NO-SUV |  0.0369  0.0628  0.0686   +0.358   0.363 |  0.3227  0.5053 |    94 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.4:2 13.4:4 14.4:8 15.4:13 16.4:22 17.4:25 18.4:20 19.4:9 20.4:8 21.4:6 22.4:2
+  16       RAW |  0.1173  0.1819  0.1930   -1.011   1.011 |  0.2501  0.4240 |   100 |   31  147.0  11.44  25.44 |   62
+  16  ORACLE-B |  0.0464  0.0792  0.0841   -0.811   0.811 |  0.2501  0.4240 |   100 |    0    0.0    nan    nan |   62
+  16    NO-SUV |  0.0521  0.0902  0.0902   -0.808   0.808 |  0.2501  0.4239 |   101 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.4:1 12.4:4 13.4:8 14.4:15 15.4:27 16.4:31 17.4:26 18.4:14 19.4:4 20.4:3 21.4:8 22.4:4 23.4:1 24.4:1
+  17       RAW |  0.1142  0.1970  0.1970   -1.587   1.589 |  0.3181  0.5254 |   165 |   34  116.0  11.45  21.46 |   62
+  17  ORACLE-B |  0.1590  0.2474  0.2509   -1.587   1.589 |  0.3181  0.5254 |   165 |    0    0.0    nan    nan |   62
+  17    NO-SUV |  0.1489  0.2346  0.2425   -1.545   1.545 |  0.3202  0.5304 |   164 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.4:2 12.4:9 13.4:16 14.4:25 15.4:34 16.4:20 17.4:7 18.4:1 19.4:1 20.4:1
+  18       RAW |  0.0967  0.1425  0.1545   +0.212   0.239 |  0.1202  0.1901 |   101 |   29  139.0  12.12  23.12 |   62
+  18  ORACLE-B |  0.0274  0.0458  0.0568   +0.212   0.239 |  0.1202  0.1901 |   101 |    0    0.0    nan    nan |   62
+  18    NO-SUV |  0.0271  0.0468  0.0501   +0.288   0.293 |  0.1202  0.1900 |   101 |    0    0.0    nan    nan |   63
+     RAW ghost series: 12.1:3 13.1:6 14.1:14 15.1:22 16.1:29 17.1:25 18.1:18 19.1:11 20.1:6 21.1:4 22.1:1
+  19       RAW |  0.0882  0.1422  0.1459   -1.112   1.112 |  0.1855  0.3138 |   105 |   31  145.0  12.79  23.79 |   62
+  19  ORACLE-B |  0.0799  0.1331  0.1333   -0.912   0.912 |  0.1855  0.3138 |   105 |    1    4.0  15.45  19.45 |   62
+  19    NO-SUV |  0.0572  0.1033  0.1033   -0.901   0.903 |  0.1839  0.3099 |   105 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.8:5 13.8:14 14.8:23 15.8:31 16.8:29 17.8:24 18.8:10 19.8:5 20.8:2 21.8:1 22.8:1
+  20       RAW |  0.1427  0.2065  0.2207   -1.231   1.231 |  0.1973  0.3350 |   106 |   33  152.0  11.45  25.45 |   62
+  20  ORACLE-B |  0.0679  0.1120  0.1136   -1.031   1.031 |  0.1973  0.3350 |   106 |    0    0.0    nan    nan |   62
+  20    NO-SUV |  0.0772  0.1387  0.1392   -1.236   1.236 |  0.1978  0.3358 |   106 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.4:1 12.4:4 13.4:10 14.4:20 15.4:31 16.4:33 17.4:26 18.4:11 19.4:3 20.4:6 21.4:3 22.4:2 23.4:1 24.4:1
+
+========================================================================================================================
+PER CONDITION (n = 19): mean +- sd (ddof 1) [min .. max], median
+SLAM RMS error m (MAIN):
+         RAW: 0.1005 +- 0.0212 [0.0602 .. 0.1427] median 0.0967   values 0.0737, 0.1173, 0.1047, 0.1157, 0.0917, 0.1183, 0.0855, 0.1134, 0.0928, 0.0781, 0.0814, 0.1307, 0.0602, 0.0861, 0.1173, 0.1142, 0.0967, 0.0882, 0.1427
+    ORACLE-B: 0.0593 +- 0.0421 [0.0183 .. 0.1664] median 0.0452   values 0.0309, 0.0445, 0.0451, 0.0314, 0.0349, 0.1000, 0.0452, 0.0558, 0.0269, 0.0248, 0.0484, 0.1664, 0.0743, 0.0183, 0.0464, 0.1590, 0.0274, 0.0799, 0.0679
+      NO-SUV: 0.0598 +- 0.0472 [0.0155 .. 0.2031] median 0.0522   values 0.0653, 0.0261, 0.0555, 0.0155, 0.0635, 0.0967, 0.0263, 0.0435, 0.0373, 0.0175, 0.0216, 0.2031, 0.0643, 0.0369, 0.0522, 0.1489, 0.0271, 0.0572, 0.0772
+SLAM final error m:
+         RAW: 0.1538 +- 0.0385 [0.0857 .. 0.2350] median 0.1425   values 0.1037, 0.1783, 0.1588, 0.1560, 0.1381, 0.1982, 0.1388, 0.1670, 0.1351, 0.1144, 0.1268, 0.2350, 0.0857, 0.1164, 0.1819, 0.1970, 0.1425, 0.1422, 0.2065
+    ORACLE-B: 0.0912 +- 0.0709 [0.0173 .. 0.2678] median 0.0792   values 0.0338, 0.0724, 0.0799, 0.0490, 0.0246, 0.1696, 0.0804, 0.0877, 0.0274, 0.0237, 0.0791, 0.2678, 0.1022, 0.0173, 0.0792, 0.2474, 0.0458, 0.1331, 0.1120
+      NO-SUV: 0.0962 +- 0.0803 [0.0186 .. 0.3438] median 0.0764   values 0.0898, 0.0379, 0.0889, 0.0204, 0.0725, 0.1734, 0.0459, 0.0764, 0.0498, 0.0186, 0.0399, 0.3438, 0.0941, 0.0628, 0.0902, 0.2346, 0.0468, 0.1033, 0.1387
+SLAM max error m:
+         RAW: 0.1640 +- 0.0338 [0.1030 .. 0.2353] median 0.1545   values 0.1303, 0.1811, 0.1618, 0.1787, 0.1474, 0.1986, 0.1421, 0.1690, 0.1467, 0.1313, 0.1377, 0.2353, 0.1030, 0.1415, 0.1930, 0.1970, 0.1545, 0.1459, 0.2207
+    ORACLE-B: 0.1048 +- 0.0630 [0.0517 .. 0.2737] median 0.0818   values 0.0551, 0.0803, 0.0818, 0.0635, 0.0798, 0.1698, 0.0828, 0.0933, 0.0711, 0.0517, 0.0791, 0.2737, 0.1162, 0.0547, 0.0841, 0.2509, 0.0568, 0.1333, 0.1136
+      NO-SUV: 0.1044 +- 0.0771 [0.0324 .. 0.3440] median 0.0902   values 0.0935, 0.0475, 0.0983, 0.0324, 0.1091, 0.1734, 0.0560, 0.0767, 0.0645, 0.0498, 0.0414, 0.3440, 0.1023, 0.0686, 0.0902, 0.2425, 0.0501, 0.1033, 0.1392
+SLAM |final heading err| deg:
+         RAW: 0.679 +- 0.566 [0.081 .. 1.912] median 0.389   values 0.231, 0.081, 0.096, 0.359, 0.091, 1.262, 0.381, 0.916, 0.593, 0.200, 1.091, 1.912, 0.389, 0.144, 1.011, 1.587, 0.212, 1.112, 1.231
+    ORACLE-B: 0.626 +- 0.538 [0.081 .. 1.912] median 0.389   values 0.231, 0.081, 0.096, 0.359, 0.091, 1.062, 0.381, 1.116, 0.393, 0.200, 0.891, 1.912, 0.389, 0.144, 0.811, 1.587, 0.212, 0.912, 1.031
+      NO-SUV: 0.672 +- 0.587 [0.005 .. 2.255] median 0.519   values 0.599, 0.207, 0.005, 0.110, 0.103, 1.245, 0.204, 0.914, 0.361, 0.208, 0.910, 2.255, 0.519, 0.358, 0.808, 1.545, 0.288, 0.901, 1.236
+SLAM max |heading err| deg:
+         RAW: 0.715 +- 0.535 [0.118 .. 1.912] median 0.411   values 0.360, 0.293, 0.324, 0.362, 0.118, 1.274, 0.411, 0.916, 0.593, 0.204, 1.091, 1.912, 0.400, 0.148, 1.011, 1.589, 0.239, 1.112, 1.231
+    ORACLE-B: 0.665 +- 0.507 [0.118 .. 1.912] median 0.411   values 0.307, 0.255, 0.483, 0.362, 0.118, 1.062, 0.411, 1.116, 0.393, 0.204, 0.891, 1.912, 0.400, 0.148, 0.811, 1.589, 0.239, 0.912, 1.031
+      NO-SUV: 0.720 +- 0.549 [0.135 .. 2.255] median 0.527   values 0.645, 0.304, 0.502, 0.289, 0.135, 1.245, 0.210, 0.914, 0.376, 0.213, 0.910, 2.255, 0.527, 0.363, 0.808, 1.545, 0.293, 0.903, 1.236
+EKF RMS error m:
+         RAW: 0.2437 +- 0.1308 [0.0149 .. 0.5220] median 0.2449   values 0.1062, 0.0531, 0.2449, 0.2009, 0.2521, 0.1611, 0.4184, 0.3688, 0.4027, 0.0149, 0.3163, 0.5220, 0.1751, 0.3229, 0.2501, 0.3181, 0.1202, 0.1855, 0.1973
+    ORACLE-B: 0.2437 +- 0.1308 [0.0149 .. 0.5220] median 0.2449   values 0.1062, 0.0531, 0.2449, 0.2009, 0.2521, 0.1611, 0.4184, 0.3688, 0.4027, 0.0149, 0.3163, 0.5220, 0.1751, 0.3229, 0.2501, 0.3181, 0.1202, 0.1855, 0.1973
+      NO-SUV: 0.2428 +- 0.1307 [0.0155 .. 0.5232] median 0.2278   values 0.1060, 0.0540, 0.2278, 0.2017, 0.2518, 0.1588, 0.4147, 0.3718, 0.4001, 0.0155, 0.3167, 0.5232, 0.1759, 0.3227, 0.2501, 0.3202, 0.1202, 0.1839, 0.1978
+EKF final error m:
+         RAW: 0.3996 +- 0.2104 [0.0211 .. 0.8372] median 0.3889   values 0.1776, 0.0952, 0.4041, 0.3201, 0.3889, 0.2825, 0.6368, 0.6288, 0.6662, 0.0211, 0.5546, 0.8372, 0.2846, 0.5055, 0.4240, 0.5254, 0.1901, 0.3138, 0.3350
+    ORACLE-B: 0.3996 +- 0.2104 [0.0211 .. 0.8372] median 0.3889   values 0.1776, 0.0952, 0.4041, 0.3201, 0.3889, 0.2825, 0.6368, 0.6288, 0.6662, 0.0211, 0.5546, 0.8372, 0.2846, 0.5055, 0.4240, 0.5254, 0.1901, 0.3138, 0.3350
+      NO-SUV: 0.3978 +- 0.2104 [0.0225 .. 0.8356] median 0.3719   values 0.1763, 0.0963, 0.3719, 0.3195, 0.3894, 0.2787, 0.6373, 0.6344, 0.6608, 0.0225, 0.5530, 0.8356, 0.2870, 0.5053, 0.4239, 0.5304, 0.1900, 0.3099, 0.3358
+scans processed (/pose):
+         RAW: 119 +- 27 [94 .. 171] median 106   values 134, 124, 98, 98, 167, 119, 95, 99, 94, 117, 115, 171, 156, 94, 100, 165, 101, 105, 106
+    ORACLE-B: 119 +- 27 [94 .. 171] median 106   values 134, 124, 98, 98, 167, 119, 95, 99, 94, 117, 115, 171, 156, 94, 100, 165, 101, 105, 106
+      NO-SUV: 119 +- 27 [94 .. 171] median 106   values 140, 126, 99, 97, 164, 121, 94, 98, 94, 115, 116, 171, 158, 94, 101, 164, 101, 105, 106
+ghost cells peak:
+         RAW: 31 +- 2 [25 .. 35] median 31   values 33, 32, 33, 29, 35, 31, 27, 31, 30, 28, 31, 31, 32, 25, 31, 34, 29, 31, 33
+    ORACLE-B: 0 +- 0 [0 .. 1] median 0   values 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0
+      NO-SUV: 0 +- 0 [0 .. 0] median 0   values 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+ghost-seconds:
+         RAW: 134.1 +- 13.6 [109.0 .. 162.2] median 131.0   values 126.0, 129.0, 162.2, 142.0, 123.0, 131.3, 126.0, 147.3, 146.0, 109.0, 130.0, 127.0, 131.0, 119.0, 147.0, 116.0, 139.0, 145.0, 152.0
+    ORACLE-B: 0.4 +- 1.3 [0.0 .. 4.0] median 0.0   values 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 4.0, 0.0
+      NO-SUV: 0.0 +- 0.0 [0.0 .. 0.0] median 0.0   values 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+ghost lane-clear duration s:
+         RAW: 10.53 +- 1.68 [8.00 .. 14.00] median 11.00   values 9.00, 11.00, 10.01, 12.00, 8.00, 10.01, 11.00, 10.01, 11.00, 8.00, 11.00, 10.00, 8.00, 11.00, 14.00, 10.01, 11.00, 11.00, 14.00
+    ORACLE-B: 0.42 +- 1.26 [0.00 .. 4.00] median 0.00   values 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 4.00, 0.00, 0.00, 0.00, 4.00, 0.00
+      NO-SUV: 0.00 +- 0.00 [0.00 .. 0.00] median 0.00   values 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00
+
+========================================================================================================================
+PAIRED COMPARISONS (n = 19 seeds: [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])
+
+--- RAW vs NO-SUV (paired by seed; differences RAW - NO-SUV) ---
+       SLAM RMS error m (MAIN): diffs +0.0085, +0.0912, +0.0492, +0.1002, +0.0282, +0.0216, +0.0592, +0.0699, +0.0555, +0.0606, +0.0598, -0.0724, -0.0041, +0.0492, +0.0652, -0.0348, +0.0697, +0.0311, +0.0656 | mean +0.0407 sd 0.0426 | RAW lower in 3/19, higher in 16/19 | ranges OVERLAP | paired t p=0.0006, Wilcoxon exact p=0.0028 (m=19, min p 3.81e-06)
+            SLAM final error m: diffs +0.0139, +0.1404, +0.0699, +0.1357, +0.0657, +0.0248, +0.0929, +0.0906, +0.0853, +0.0959, +0.0868, -0.1088, -0.0083, +0.0536, +0.0917, -0.0377, +0.0957, +0.0389, +0.0678 | mean +0.0576 sd 0.0604 | RAW lower in 3/19, higher in 16/19 | ranges OVERLAP | paired t p=0.0006, Wilcoxon exact p=0.0020 (m=19, min p 3.81e-06)
+              SLAM max error m: diffs +0.0368, +0.1336, +0.0635, +0.1463, +0.0383, +0.0252, +0.0862, +0.0922, +0.0822, +0.0815, +0.0963, -0.1087, +0.0007, +0.0728, +0.1028, -0.0455, +0.1045, +0.0425, +0.0816 | mean +0.0596 sd 0.0610 | RAW lower in 2/19, higher in 17/19 | ranges OVERLAP | paired t p=0.0005, Wilcoxon exact p=0.0024 (m=19, min p 3.81e-06)
+  SLAM |final heading err| deg: diffs -0.369, -0.126, +0.091, +0.249, -0.012, +0.017, +0.177, +0.002, +0.232, -0.007, +0.180, -0.343, -0.130, -0.214, +0.203, +0.041, -0.076, +0.211, -0.005 | mean +0.006 sd 0.184 | RAW lower in 9/19, higher in 10/19 | ranges OVERLAP | paired t p=0.8815, Wilcoxon exact p=0.7680 (m=19, min p 3.81e-06)
+    SLAM max |heading err| deg: diffs -0.284, -0.011, -0.178, +0.073, -0.017, +0.029, +0.201, +0.002, +0.217, -0.009, +0.180, -0.343, -0.127, -0.215, +0.203, +0.044, -0.054, +0.209, -0.005 | mean -0.005 sd 0.168 | RAW lower in 10/19, higher in 9/19 | ranges OVERLAP | paired t p=0.9073, Wilcoxon exact p=0.9843 (m=19, min p 3.81e-06)
+               EKF RMS error m: diffs +0.0002, -0.0009, +0.0171, -0.0008, +0.0003, +0.0023, +0.0037, -0.0030, +0.0026, -0.0006, -0.0004, -0.0012, -0.0007, +0.0002, +0.0000, -0.0021, +0.0000, +0.0016, -0.0005 | mean +0.0009 sd 0.0042 | RAW lower in 9/19, higher in 10/19 | ranges OVERLAP | paired t p=0.3448, Wilcoxon exact p=0.9843 (m=19, min p 3.81e-06)
+             EKF final error m: diffs +0.0013, -0.0011, +0.0322, +0.0007, -0.0004, +0.0038, -0.0005, -0.0057, +0.0054, -0.0015, +0.0016, +0.0016, -0.0024, +0.0002, +0.0001, -0.0050, +0.0001, +0.0039, -0.0007 | mean +0.0018 sd 0.0079 | RAW lower in 8/19, higher in 11/19 | ranges OVERLAP | paired t p=0.3407, Wilcoxon exact p=0.5949 (m=19, min p 3.81e-06)
+       scans processed (/pose): diffs -6, -2, -1, +1, +3, -2, +1, +1, +0, +2, -1, +0, -2, +0, -1, +1, +0, +0, +0 | mean -0 sd 2 | RAW lower in 7/19, higher in 6/19 | ranges OVERLAP | paired t p=0.4818, Wilcoxon exact p=0.5879 (m=13, min p 0.000244)
+              ghost cells peak: diffs +33, +32, +33, +29, +35, +31, +27, +31, +30, +28, +31, +31, +32, +25, +31, +34, +29, +31, +33 | mean +31 sd 2 | RAW lower in 0/19, higher in 19/19 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=19, min p 3.81e-06)
+                 ghost-seconds: diffs +126.0, +129.0, +162.2, +142.0, +123.0, +131.3, +126.0, +147.3, +146.0, +109.0, +130.0, +127.0, +131.0, +119.0, +147.0, +116.0, +139.0, +145.0, +152.0 | mean +134.1 sd 13.6 | RAW lower in 0/19, higher in 19/19 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=19, min p 3.81e-06)
+   ghost lane-clear duration s: diffs +9.00, +11.00, +10.01, +12.00, +8.00, +10.01, +11.00, +10.01, +11.00, +8.00, +11.00, +10.00, +8.00, +11.00, +14.00, +10.01, +11.00, +11.00, +14.00 | mean +10.53 sd 1.68 | RAW lower in 0/19, higher in 19/19 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=19, min p 3.81e-06)
+
+--- ORACLE-B vs RAW (paired by seed; differences ORACLE-B - RAW) ---
+       SLAM RMS error m (MAIN): diffs -0.0428, -0.0728, -0.0596, -0.0843, -0.0568, -0.0183, -0.0403, -0.0576, -0.0659, -0.0533, -0.0330, +0.0357, +0.0141, -0.0677, -0.0710, +0.0449, -0.0694, -0.0083, -0.0748 | mean -0.0411 sd 0.0380 | ORACLE-B lower in 16/19, higher in 3/19 | ranges OVERLAP | paired t p=0.0002, Wilcoxon exact p=0.0005 (m=19, min p 3.81e-06)
+            SLAM final error m: diffs -0.0699, -0.1059, -0.0789, -0.1071, -0.1135, -0.0286, -0.0584, -0.0794, -0.1078, -0.0908, -0.0477, +0.0328, +0.0165, -0.0991, -0.1027, +0.0504, -0.0967, -0.0091, -0.0945 | mean -0.0626 sd 0.0513 | ORACLE-B lower in 16/19, higher in 3/19 | ranges OVERLAP | paired t p=0.0000, Wilcoxon exact p=0.0003 (m=19, min p 3.81e-06)
+              SLAM max error m: diffs -0.0753, -0.1008, -0.0800, -0.1152, -0.0677, -0.0288, -0.0594, -0.0756, -0.0756, -0.0797, -0.0586, +0.0385, +0.0132, -0.0868, -0.1089, +0.0539, -0.0977, -0.0125, -0.1071 | mean -0.0592 sd 0.0496 | ORACLE-B lower in 16/19, higher in 3/19 | ranges OVERLAP | paired t p=0.0001, Wilcoxon exact p=0.0002 (m=19, min p 3.81e-06)
+  SLAM |final heading err| deg: diffs +0.000, +0.000, +0.000, +0.000, +0.000, -0.200, +0.000, +0.200, -0.200, +0.000, -0.200, +0.000, +0.000, +0.000, -0.200, +0.000, +0.000, -0.200, -0.200 | mean -0.053 sd 0.112 | ORACLE-B lower in 6/19, higher in 1/19 | ranges OVERLAP | paired t p=0.0562, Wilcoxon exact p=0.1094 (m=7, min p 0.0156)
+    SLAM max |heading err| deg: diffs -0.054, -0.038, +0.159, +0.000, +0.000, -0.212, +0.000, +0.200, -0.200, +0.000, -0.200, +0.000, +0.000, +0.000, -0.200, +0.000, +0.000, -0.200, -0.200 | mean -0.050 sd 0.122 | ORACLE-B lower in 8/19, higher in 2/19 | ranges OVERLAP | paired t p=0.0923, Wilcoxon exact p=0.0645 (m=10, min p 0.00195)
+               EKF RMS error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | ORACLE-B lower in 0/19, higher in 0/19 | ranges OVERLAP | 0 nonzero differences: no test
+             EKF final error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | ORACLE-B lower in 0/19, higher in 0/19 | ranges OVERLAP | 0 nonzero differences: no test
+       scans processed (/pose): diffs +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0 | mean +0 sd 0 | ORACLE-B lower in 0/19, higher in 0/19 | ranges OVERLAP | 0 nonzero differences: no test
+              ghost cells peak: diffs -33, -32, -33, -29, -35, -31, -27, -31, -30, -28, -31, -31, -32, -24, -31, -34, -29, -30, -33 | mean -31 sd 3 | ORACLE-B lower in 19/19, higher in 0/19 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=19, min p 3.81e-06)
+                 ghost-seconds: diffs -126.0, -129.0, -162.2, -142.0, -123.0, -131.3, -126.0, -147.3, -146.0, -109.0, -130.0, -127.0, -131.0, -115.0, -147.0, -116.0, -139.0, -141.0, -152.0 | mean -133.7 sd 13.8 | ORACLE-B lower in 19/19, higher in 0/19 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=19, min p 3.81e-06)
+   ghost lane-clear duration s: diffs -9.00, -11.00, -10.01, -12.00, -8.00, -10.01, -11.00, -10.01, -11.00, -8.00, -11.00, -10.00, -8.00, -7.00, -14.00, -10.01, -11.00, -7.00, -14.00 | mean -10.11 sd 2.00 | ORACLE-B lower in 19/19, higher in 0/19 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0000 (m=19, min p 3.81e-06)
+
+--- ORACLE-B vs NO-SUV (paired by seed; differences ORACLE-B - NO-SUV) ---
+       SLAM RMS error m (MAIN): diffs -0.0344, +0.0184, -0.0104, +0.0159, -0.0286, +0.0033, +0.0189, +0.0123, -0.0104, +0.0073, +0.0268, -0.0367, +0.0100, -0.0186, -0.0058, +0.0101, +0.0003, +0.0228, -0.0092 | mean -0.0004 sd 0.0192 | ORACLE-B lower in 8/19, higher in 11/19 | ranges OVERLAP | paired t p=0.9246, Wilcoxon exact p=0.9217 (m=19, min p 3.81e-06)
+            SLAM final error m: diffs -0.0560, +0.0346, -0.0090, +0.0286, -0.0479, -0.0038, +0.0345, +0.0113, -0.0224, +0.0051, +0.0391, -0.0760, +0.0081, -0.0455, -0.0109, +0.0127, -0.0010, +0.0298, -0.0266 | mean -0.0050 sd 0.0335 | ORACLE-B lower in 10/19, higher in 9/19 | ranges OVERLAP | paired t p=0.5226, Wilcoxon exact p=0.7680 (m=19, min p 3.81e-06)
+              SLAM max error m: diffs -0.0385, +0.0328, -0.0165, +0.0311, -0.0293, -0.0036, +0.0268, +0.0166, +0.0066, +0.0018, +0.0377, -0.0702, +0.0139, -0.0139, -0.0061, +0.0084, +0.0067, +0.0300, -0.0255 | mean +0.0005 sd 0.0280 | ORACLE-B lower in 8/19, higher in 11/19 | ranges OVERLAP | paired t p=0.9436, Wilcoxon exact p=0.6226 (m=19, min p 3.81e-06)
+  SLAM |final heading err| deg: diffs -0.369, -0.126, +0.091, +0.249, -0.012, -0.183, +0.177, +0.202, +0.032, -0.007, -0.020, -0.343, -0.130, -0.214, +0.003, +0.041, -0.076, +0.011, -0.205 | mean -0.046 sd 0.170 | ORACLE-B lower in 11/19, higher in 8/19 | ranges OVERLAP | paired t p=0.2507, Wilcoxon exact p=0.3124 (m=19, min p 3.81e-06)
+    SLAM max |heading err| deg: diffs -0.338, -0.049, -0.020, +0.073, -0.017, -0.183, +0.201, +0.202, +0.017, -0.009, -0.020, -0.343, -0.127, -0.215, +0.003, +0.044, -0.054, +0.009, -0.205 | mean -0.054 sd 0.151 | ORACLE-B lower in 12/19, higher in 7/19 | ranges OVERLAP | paired t p=0.1341, Wilcoxon exact p=0.1232 (m=19, min p 3.81e-06)
+               EKF RMS error m: diffs +0.0002, -0.0009, +0.0171, -0.0008, +0.0003, +0.0023, +0.0037, -0.0030, +0.0026, -0.0006, -0.0004, -0.0012, -0.0007, +0.0002, +0.0000, -0.0021, +0.0000, +0.0016, -0.0005 | mean +0.0009 sd 0.0042 | ORACLE-B lower in 9/19, higher in 10/19 | ranges OVERLAP | paired t p=0.3448, Wilcoxon exact p=0.9843 (m=19, min p 3.81e-06)
+             EKF final error m: diffs +0.0013, -0.0011, +0.0322, +0.0007, -0.0004, +0.0038, -0.0005, -0.0057, +0.0054, -0.0015, +0.0016, +0.0016, -0.0024, +0.0002, +0.0001, -0.0050, +0.0001, +0.0039, -0.0007 | mean +0.0018 sd 0.0079 | ORACLE-B lower in 8/19, higher in 11/19 | ranges OVERLAP | paired t p=0.3407, Wilcoxon exact p=0.5949 (m=19, min p 3.81e-06)
+       scans processed (/pose): diffs -6, -2, -1, +1, +3, -2, +1, +1, +0, +2, -1, +0, -2, +0, -1, +1, +0, +0, +0 | mean -0 sd 2 | ORACLE-B lower in 7/19, higher in 6/19 | ranges OVERLAP | paired t p=0.4818, Wilcoxon exact p=0.5879 (m=13, min p 0.000244)
+              ghost cells peak: diffs +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +0, +1, +0, +0, +0, +1, +0 | mean +0 sd 0 | ORACLE-B lower in 0/19, higher in 2/19 | ranges OVERLAP | paired t p=0.1628, Wilcoxon exact p=0.5000 (m=2, min p 0.5)
+                 ghost-seconds: diffs +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +4.0, +0.0, +0.0, +0.0, +4.0, +0.0 | mean +0.4 sd 1.3 | ORACLE-B lower in 0/19, higher in 2/19 | ranges OVERLAP | paired t p=0.1628, Wilcoxon exact p=0.5000 (m=2, min p 0.5)
+   ghost lane-clear duration s: diffs +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +4.00, +0.00, +0.00, +0.00, +4.00, +0.00 | mean +0.42 sd 1.26 | ORACLE-B lower in 0/19, higher in 2/19 | ranges OVERLAP | paired t p=0.1628, Wilcoxon exact p=0.5000 (m=2, min p 0.5)
+
+========================================================================================================================
+PAIRING CHECK: EKF RMS of the SUV drive vs the NO-SUV drive of the same seed (same biases, different sims)
+   suv   0.1062, 0.0531, 0.2449, 0.2009, 0.2521, 0.1611, 0.4184, 0.3688, 0.4027, 0.0149, 0.3163, 0.5220, 0.1751, 0.3229, 0.2501, 0.3181, 0.1202, 0.1855, 0.1973
+   nosuv 0.1060, 0.0540, 0.2278, 0.2017, 0.2518, 0.1588, 0.4147, 0.3718, 0.4001, 0.0155, 0.3167, 0.5232, 0.1759, 0.3227, 0.2501, 0.3202, 0.1202, 0.1839, 0.1978
+   |diff| mean 0.0020 m, max 0.0171 m; spread across seeds (sd of suv) 0.1308 m; Pearson r 0.9995
