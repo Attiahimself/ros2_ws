@@ -1,0 +1,415 @@
+PAIRED EXPERIMENT ON THE REALISTIC STACK - raw evidence, 2026-10-14
+=====================================================================
+Request (owner, 2026-10-14): (1) generalise the offline tools to the realistic stack and verify by re-scoring one
+realistic-stack drive; (2) make the per-run odometry error model seedable; (3) paired SUV / NO-SUV experiment,
+10 seeds, RAW and ORACLE-B replays. No YOLO / ORACLE-A (they wait for the Stage 3 cameras).
+Data   : ~/thesis_data/paired/ (step1_check/, seed_check/, driver_check/, run/, slam_params_mu1.yaml)
+Driver : steps 2-3 ran on NVIDIA 595.99.02 (kernel module and userspace matched after the owner's reboot; NVIDIA and
+         kernel packages held with apt-mark). Step 1 replays need no GPU. All recordings before 2026-10-14 10:33,
+         including the Stage 1 baseline, were made on 595.91.07.
+Status : step 1 DONE, VERIFIED; step 2 DONE, VERIFIED (launch change committed 876ae37); step 3 DONE (section 3).
+
+
+1. OFFLINE TOOLS GENERALISED (VERIFIED)
+---------------------------------------
+Realistic stack: one 450-beam LiDAR, frame `laser` = base_link + (0.17, 0, 0.09), yaw 0; TF slam_map -> odom
+(SLAM) -> base_link (EKF); true pose /odom_combined (frame_id odom_combined) for scoring only.
+
+Commits (~/ros2_ws, not pushed):
+  8e9c778 drift_extract.py      laser pose in base_link from the /tf_static chain, saved as `laser`; camera optional
+  f3b9b69 drift_masks.py        returns put into base_link with `laser` before projection / ORACLE-B test;
+                                ORACLE-B alone (system Python, no torch) when no weights / no camera
+  0c83c38 drift_make_bags.py    slam_map -> * transforms removed from /tf (the live SLAM's output)
+  de1007b drift_replay_logger.py logs slam_map -> odom (child saved) and odom -> base_link (EKF)
+  59c1d4b loc_score.py (new)    SLAM estimate (slam_map -> odom) o (odom -> base_link); drift() alignment and window;
+                                RMS / final / max / heading; EKF error; /pose count; ghost cells per map with map
+                                cells moved into world coordinates by the start-pose alignment A
+Why map cells need A: SLAM's slam_map starts at the EKF origin, which is the ego's start pose (-9, -0.8, 0) in the
+world, not the world origin (old stack: odom_combined = world, A ~ 1e-16). Measured A on the realistic drives:
+(-9.0000, -0.8000, +0.015 / -0.010 / -0.002 deg).
+New params copy: ~/thesis_data/paired/slam_params_mu1.yaml = committed slam_params.yaml (odom_frame odom) +
+map_update_interval 1.0 (diff: that one line).
+
+1.1 Extraction - laser offset (geometry check, step1_check/geom_check.py on baseline_r1)
+  laser pose resolved from /tf_static: x 0.1700, y 0.0000, yaw 0.000 deg; 502 scans x 450 beams
+  laser offset APPLIED (0.17, 0.0, 0.0): 218085/218096 returns within 0.10 m of a known surface = 99.99%;
+                                         on the SUV footprint +0.10 m: 1137
+  laser offset IGNORED (laser = base_link): 189551/218096 = 86.91%; on the SUV footprint +0.10 m: 966
+  Old drift recording s1 (merged-scan rig, laser = base_link): resolved (0, 0, 0); all 13 arrays of scans.npz
+  bit-identical to the committed extract; 500 frames written as before.
+
+1.2 Masks
+  old s1, ORACLE-B only (system Python): 1186 returns, identical to the committed oracle_b mask
+  old s1, full run in ~/venvs/yolo_eval with yolov8n.pt: yolo 187 / oracle_a 200 / oracle_b 1186 masked,
+      all three bit-identical to the committed masks.npz (XOR 0)
+  baseline_r1, ORACLE-B: 1148 returns in 242 scans; vs the SUV-band returns (world y 0.5..1.1, |x| < 9.8, with
+      the laser offset): 1148 in both sets, 0 in only one set
+
+1.3 Replay bags (per-topic hash of bag time + serialized bytes, step1_check/bagcmp.py)
+  old s1 raw, oracle_b: /scan /odom_combined /tf /tf_static IDENTICAL to the committed derived bags;
+      0 slam_map transforms removed
+  baseline_r1 raw: 1020 slam_map transforms removed (1020 /tf messages dropped as empty); /scan 502,
+      /odom_combined 2510, /tf 53712, /tf_static 51. vs the earlier ad-hoc baseline_r1_offline bag: /scan,
+      /odom_combined, /tf_static IDENTICAL; /tf: 1 message differs in bytes, 0 differ in content (deserialized)
+
+1.4 Re-scoring the realistic baseline (loc_score.py)
+  LIVE bags (scored straight from the recording):
+  baseline_r1  SLAM RMS 0.0925 m, final 0.1543 m, max 0.1543 m | heading final -0.652, max 0.655 deg
+               EKF RMS 0.5465, final 0.8606, max 0.8629 | heading final -2.463 | /pose 95
+  baseline_r2  SLAM RMS 0.0893, final 0.1306, max 0.1404 | heading +0.111, max 0.238
+               EKF RMS 0.2792, final 0.4387 | /pose 96
+  baseline_r3  SLAM RMS 0.0460, final 0.0552, max 0.0846 | heading +0.201, max 0.327
+               EKF RMS 0.0707, final 0.1273 | /pose 120
+  Last report (stage1_check_ekf_slam.py): r1 0.0925 / 0.1543 / 0.1543; r2 0.0893 / 0.1306 / 0.1404;
+  r3 0.0461 / 0.0553 / 0.0847; EKF identical on all three.
+  -> r1 (the drive named for this check) MATCHES at 4 decimals. r3 differs by 0.0001 m. Cause, measured at 6 dp:
+     stage1_check composes C o O at the EKF stamps and then linearly interpolates the composite at the true-pose
+     stamps; loc_score interpolates C and O at the true-pose stamps and composes there (tf2 lookup semantics,
+     the drift() definition used by every earlier experiment):
+       r1 loc_score 0.092509 / 0.154292 / 0.154292   stage1_check-style 0.092536 / 0.154342 / 0.154342
+       r2           0.089262 / 0.130625 / 0.140385                      0.089263 / 0.130637 / 0.140392
+       r3           0.045997 / 0.055221 / 0.084621                      0.046060 / 0.055334 / 0.084716
+     largest difference 0.000113 m. Correction to the last report: realistic baseline mean SLAM RMS over r1..r3 is
+     0.0759 m with the drift() definition (reported 0.0760); no conclusion changes.
+  OFFLINE replay of baseline_r1 (extract -> drift_make_bags raw -> drift_replay.sh, committed params):
+     slam tf 1244 (child odom), odom->base_link 2510, /pose 95 (live 95), slam log 0 warnings
+     SLAM rms 0.092509, final 0.154292, max 0.154292, heading final -0.651955, max 0.655426: IDENTICAL to the
+     live drive at 6 decimals; EKF identical; final map 1779/1793 occupied cells on static surfaces (live: same)
+  Same replay with slam_params_mu1.yaml (1 s maps, all maps logged):
+     RAW      : SLAM 0.0925 / 0.1543 / 0.1543 (= default-params replay); 62 maps (median 1.00 s); ghost peak 30,
+                ghost-s 145.0, first 12.11 s, lane clear 22.11 s; series 12.1:1 13.1:6 14.1:15 15.1:20 16.1:28
+                17.1:30 18.1:20 19.1:13 20.1:7 21.1:5
+     ORACLE-B : SLAM 0.0726 / 0.1209 / 0.1209, heading -0.852; ghost peak 0, ghost-s 0.0; /pose 95;
+                final map 1919/1926 occupied cells on static surfaces
+     (one drive, n = 1: shown only as a tool check, not a result)
+  Old perfect-odometry replays through loc_score (backward compatibility): s1 raw, s3 oracle_b, n2 raw, s2 raw_mu1:
+     final / max / heading equal to drift_analyze.py drift() at 6 decimals; s2 raw_mu1 ghosts 62 maps, peak 51,
+     250.0 ghost-s = the committed ORACLE-A360 doc line 315.
+  Live-bag ghost counts (5 maps per drive at the default map timer): r1 peak 13, r2 9, r3 12 (one map each).
+
+Not generalised (not used by step 3): drift_scan_band_check.py still assumes laser = base_link for its live
+SUV-band count (diagnostic only; its stop detection is pose-based); drift_extract.py recomputes the band count with
+the offset. mu1_analyze.py / layout_analyze.py / stage4_masks.py / oracle_a360.py remain old-stack tools.
+
+
+2. SEEDABLE ODOMETRY ERRORS (VERIFIED)
+--------------------------------------
+Change (package repo 876ae37, not pushed): roboworks.launch.py gets `seed` (default -1).
+  seed >= 0: `gz sim ... --seed N` (gz server RNG, which the IMU noise model uses to draw the per-run gyro and
+             accelerometer biases when the sensor loads) and wheel_odom_noise `seed: N` (numpy default_rng: scale
+             error, steering bias). seed -1: no --seed, random as before.
+
+2.1 Wheel errors on the full stack (VERIFIED; drawn values from launch.log; these first four runs died at startup
+    from the driver mismatch of 2.3 but logged their draws; repeated after the reboot in 2.4 with the same values)
+  a_101: scale error -1.580 %, steering bias -1.0173 deg (seed 101)
+  b_101: scale error -1.580 %, steering bias -1.0173 deg (seed 101)
+  c_102: scale error +1.251 %, steering bias +1.0822 deg (seed 102)
+  d_rand: scale error -1.160 %, steering bias +0.0986 deg (seed -1)
+
+2.2 gz --seed and the IMU, headless (mechanism VERIFIED; the full-stack check is 2.4)
+  Minimal world (seed_check/headless_imu/w.sdf): Physics + Imu systems, one static link with the model's exact
+  IMU sensor block, no rendering; `gz sim -s -r --iterations 3000 [--seed N]`, 400 samples echoed per run.
+    a seed 101: mean gyro x,y,z +0.000375 -0.000419 +0.001185 rad/s (SE 0.000173) | accel +0.0233 -0.0340 +9.7732
+    b seed 101: mean gyro x,y,z +0.000375 -0.000419 +0.001185                      | accel +0.0233 -0.0340 +9.7732
+    c seed 102: mean gyro x,y,z -0.001427 -0.001169 +0.000891                      | accel +0.0137 +0.0211 +9.7917
+    d no seed : mean gyro x,y,z +0.000771 -0.000260 -0.000542                      | accel +0.0025 -0.0078 +9.7958
+    a vs b: 400/400 samples identical (max |diff| 0); a vs c: 0/400 identical; a vs d: 0/400 identical
+  Open at this point (answered in 2.4): the GPU LiDAR's noise model draws from the same RNG and is created by the Sensors
+  system (render thread); if its creation order relative to the IMU varies, the IMU bias could still vary with the
+  same seed. Planned check: parked-ego runs seed 101 x2, seed 101 with the SUV removed, seed 102; compare the
+  at-rest gyro mean per axis (and sample identity).
+
+2.3 BLOCKER: NVIDIA driver mismatch
+  The four full-stack seed runs (seed_check/a_101, b_101, c_102, d_rand; parked ego, 30 s) all ended at startup:
+  gz GUI "[QT] Failed to create OpenGL context", gz exits, launch shuts down (no leftovers). Not caused by the seed
+  change: d_rand passes no --seed and fails the same way; baseline_r1's launch.log has no such error.
+  (runs moved to seed_check/failed_driver_mismatch/)
+  Cause: /var/log/dpkg.log 2026-10-14 10:33:41-47 upgraded the NVIDIA 595 packages to 595.99.02 (unattended); the
+  loaded kernel module is still 595.91.07 (/proc/driver/nvidia/version); nvidia-smi: "Failed to initialize NVML:
+  Driver/library version mismatch". A reboot loads the matching module. Offline replays (no GPU) are unaffected.
+
+
+  Resolved by the owner's reboot (2026-10-14 11:04): nvidia-smi "NVIDIA GeForce RTX 4060, 595.99.02";
+  /proc/driver/nvidia/version "Kernel Module 595.99.02".
+
+2.4 Full-stack seed check after the reboot (VERIFIED)
+  Parked ego, SUV parked, 35 s wall (seed_check/{a_101, b_101, r_101_nosuv, c_102}); r_101_nosuv removed the SUV at
+  startup (probe: "PLACE OK (remove)"); plus driver_check/parked_s101 (seed 101, SUV moving, 60 s).
+  The first a_101 attempt died at startup: gz segfault in gz-transport Discovery::RecvMessages -> getenv (a startup
+  race, not seen in any of the 28 earlier launch logs); kept as seed_check/failed_gz_segv_a_101, re-recorded.
+  wheel draws: a_101, b_101, r_101_nosuv, parked_s101: -1.580 %, -1.0173 deg; c_102: +1.251 %, +1.0822 deg.
+  IMU (scripts/seed_imu_check.py, seed_check/imu_check.txt):
+    a_101         : 6182 samples | gyro mean x,y,z +0.000419 -0.000575 +0.000809 (SE 0.000044) | accel +0.0229 -0.0356 +9.7709
+    b_101         : 6188 samples | gyro mean x,y,z +0.000410 -0.000511 +0.000807                | accel +0.0226 -0.0354 +9.7709
+    r_101_nosuv   : 6144 samples | gyro mean x,y,z +0.000414 -0.000574 +0.000810                | accel +0.0229 -0.0356 +9.7709
+    c_102         : 6183 samples | gyro mean x,y,z -0.001331 -0.001374 +0.000980                | accel +0.0138 +0.0216 +9.7912
+    s101_suvmoving: 10850 samples| gyro mean x,y,z +0.000445 -0.000496 +0.000817 (SE 0.000033) | accel +0.0228 -0.0353 +9.7710
+    leading bit-identical samples from the first stamp (0.005 s): a-b 21, a-r 2001, a-s101moving 800, b-r 21,
+    b-s101moving 21, r-s101moving 800; every pair with c_102: 0. After the leading run: 0 identical samples.
+  Reading: a sample = truth + per-run bias + white noise; identical first samples with the ego at rest mean
+  identical load-time biases (gyro and accel). The white-noise sequence diverges once the GPU LiDAR draws from the
+  shared gz generator in its own thread (from ~0.1 s), so per-sample noise is NOT paired; the per-run errors are.
+  The fallback (bias in a seeded ROS node) was not needed.
+
+2.5 Driver regression check, NVIDIA 595.91 -> 595.99 (VERIFIED, no difference found)
+  scripts/stage2_check_lidar.py (0e095c3 adds the residual-noise line); driver_check/.
+                         driver  match share  robust sd   resid mean  self-hits  nothing-expected  gaps
+  s2_lidar_drive (drive) 595.91   97.92 %     0.02243 m   -0.00111 m     0           34            104
+  baseline_r1 (drive)    595.91   97.91 %     0.02234 m   -0.00115 m     0           28            101
+  run/s1_suv (drive)     595.99   97.91 %     0.02232 m   -0.00108 m     0           33            104
+  run/s5_nosuv (drive)   595.99   98.11 %     0.02233 m   -0.00123 m     0            4             60
+  parked_s101 (parked)   595.99   98.26 %     0.02197 m   -0.00098 m     0           24            545
+  All: 450 beams, -180..179.2 deg, 0.8 deg, 10.000 Hz, SUV visible in every in-range scan. The parked run is not
+  like-for-like (the same few beams repeat every scan: 545 gaps are mostly beam +10.4 deg at 11.91 m, near the
+  12 m limit; 667 "short" mostly beam -7.2 deg); the like-for-like moving drive matches the old driver to 0.01 %.
+  The configured noise is 0.02 m; robust sd 0.022 m on both drivers. GUI: gz sim server and gui both on the GPU
+  (nvidia-smi process list), no "OpenGL context" error in any post-reboot launch log.
+
+
+3. PAIRED EXPERIMENT, REALISTIC STACK (DONE)
+-------------------------------------------
+Design: seeds 1..10. Per seed one drive WITH the SUV and one WITHOUT (SUV removed 2 s after the launch; it first
+enters LiDAR range at ~9.5 s sim), both `rviz:=false slam:=true seed:=S`, until the ego has stood still 8 s
+(scripts/paired_record.sh). Offline (scripts/paired_offline.sh): RAW and ORACLE-B replays of the SUV drive, NO-SUV
+replay of the no-SUV drive; all three with ~/thesis_data/paired/slam_params_mu1.yaml (1 s maps, every map logged).
+Scoring scripts/loc_score.py; statistics scripts/paired_analyze.py. No YOLO, no ORACLE-A.
+Data: ~/thesis_data/paired/run/s<S>_{suv,nosuv}/; full analysis output run/analysis.txt (reproduced in Appendix A).
+
+3.1 Integrity (VERIFIED)
+  - 20 drives validated (gz crash, message counts, ego stop, removal confirmed). One failure: s7_suv attempt 1 —
+    the sim clock ran (227783 /clock msgs) but the bridge delivered 1 /scan and 0 /imu, /odom; the ego never moved
+    and the stop check timed out at 300 s. Kept as run/s7_suv_failed1, re-recorded (attempt 2 valid).
+  - Drawn wheel errors equal for every pair (Appendix A "PER-SEED CHECKS").
+  - IMU per-run biases paired (run/imu_pairing_table.txt):
+      seed | leading identical samples | gyro mean diff x,y,z (rad/s) | accel mean diff x,y,z (m/s^2)
+         1 |  22 | +0.000003 -0.000040 +0.000019 | +0.0000 +0.0003 -0.0002
+         2 |  10 | +0.000045 -0.000030 +0.000030 | +0.0000 +0.0003 -0.0002
+         3 |   2 | -0.000015 +0.000014 -0.000020 | +0.0001 +0.0001 +0.0000
+         4 |  21 | -0.000051 -0.000050 +0.000085 | +0.0001 +0.0007 -0.0004
+         5 |  12 | +0.000018 -0.000071 -0.000058 | +0.0001 -0.0002 +0.0002
+         6 |   0 | +0.000007 +0.000008 -0.000005 | +0.0001 +0.0000 +0.0000
+         7 |  21 | +0.000006 +0.000001 -0.000005 | +0.0000 +0.0000 +0.0000
+         8 | 115 | -0.000001 +0.000000 -0.000001 | +0.0000 +0.0001 -0.0001
+         9 |  21 | -0.000039 +0.000039 +0.000006 | +0.0005 +0.0002 +0.0002
+        10 | 114 | -0.000008 -0.000024 +0.000013 | +0.0000 -0.0001 -0.0005
+      reference, different seeds (101 vs 102): gyro +0.001751 +0.000799 -0.000170; accel x,y 0.009..0.057
+    9 of 10 pairs share the first sample(s) bit for bit (biases proven equal). Seed 6 shares none: there the LiDAR
+    drew before the first IMU sample. Its means agree to <= 8e-6 rad/s and 1e-4 m/s^2, ~100x below the
+    different-seed difference: biases equal statistically, not bit-proven. (Means include the driving yaw rate.)
+  - EKF error of the SUV vs the NO-SUV drive of each seed: Pearson r 0.9994, mean |diff| 0.0031 m (max 0.0171 m,
+    seed 4) vs 0.158 m spread across seeds: the pairs carry the same odometry errors.
+  - NO-SUV drives: 0 SUV-band returns in all 10 (the SUV was removed after 77..101 odometry messages, having moved 0.16..0.41 m from x 9.0; never within LiDAR range).
+    SUV drives: 1145..1165 SUV-band returns; ORACLE-B masked 1145..1165 (1-2 fewer in 4 seeds: returns in the band
+    but outside the grown footprint).
+  - Live SLAM of every drive (default map timer) = its replay (1 s maps): RMS identical to 6 decimals and /pose equal
+    in all 20 drives. RAW and ORACLE-B /pose equal per seed (the travel gate, not the scan content, decides).
+  - 30 replays: 0 SLAM warnings, /scan received = bag count, no leftover processes.
+
+3.2 Results (n = 10 seeds; mean +- sd [min .. max])
+                          RAW                       ORACLE-B                  NO-SUV
+  SLAM RMS (main) m       0.1045 +- 0.0180 [0.0737 .. 0.1319]   0.0653 +- 0.0645 [0.0269 .. 0.2388]   0.0618 +- 0.0503 [0.0155 .. 0.1880]
+     median               0.1091                    0.0448                    0.0495
+  SLAM final m            0.1603 +- 0.0354          0.1012 +- 0.1091          0.0963 +- 0.0853
+  SLAM max m              0.1684 +- 0.0297          0.1166 +- 0.1005          0.1061 +- 0.0817
+  |final heading| deg     0.582 +- 0.580            0.642 +- 0.787            0.595 +- 0.691
+  EKF RMS m               0.2767 +- 0.1577          (same drive as RAW)       0.2745 +- 0.1578
+  scans processed         120 +- 30 [94 .. 172]     identical to RAW          120 +- 30
+  ghost peak cells        31 +- 2 [27 .. 35]        0 (all seeds)             0 (all seeds)
+  ghost-seconds           135.3 +- 13.5             0                         0
+  lane clear s            10.30 +- 1.16             0                         0
+
+  Paired (differences per seed; exact two-sided Wilcoxon, minimum achievable p 2/2^10 = 0.00195 at 10 nonzero pairs):
+  RAW - NO-SUV, SLAM RMS: +0.0085 +0.0912 -0.0561 +0.0492 +0.1002 +0.0282 +0.0216 +0.0592 +0.0699 +0.0555
+      mean +0.0427 sd 0.0453; RAW worse in 9/10 (better in seed 3); ranges OVERLAP; paired t p = 0.0154,
+      Wilcoxon p = 0.0273. Final: mean +0.0640, 9/10, t p = 0.0119, W p = 0.0195. Max: +0.0624, 9/10, t 0.0133,
+      W 0.0195. Heading: no difference (final t p 0.86, max t p 0.57). EKF: mean +0.0022, t p 0.25 (same errors).
+  ORACLE-B - RAW, SLAM RMS: -0.0428 -0.0728 +0.1070 -0.0596 -0.0843 -0.0568 -0.0183 -0.0403 -0.0576 -0.0659
+      mean -0.0391 sd 0.0545; ORACLE-B better in 9/10 (worse in seed 3); ranges OVERLAP; t p = 0.0494,
+      Wilcoxon p = 0.0840. Final: -0.0591, t 0.0465, W 0.0840. Max: -0.0519, t 0.0642, W 0.0840.
+      Ghosts: peak -31, ghost-s -135.3, lane-clear -10.3 s; 10/10, NO overlap, W p = 0.0020 (= the minimum).
+      Heading differences are 0 or multiples of 0.2 deg (0.000 in 6 seeds), consistent with the scan matcher's
+      angular step; no effect (W p 0.88 / 1.00 with 4 / 7 nonzero pairs).
+  ORACLE-B - NO-SUV, SLAM RMS: -0.0344 +0.0184 +0.0509 -0.0104 +0.0159 -0.0286 +0.0033 +0.0189 +0.0123 -0.0104
+      mean +0.0036 sd 0.0253; 4 lower / 6 higher; t p = 0.666, Wilcoxon p = 0.625. Final +0.0050 (t 0.71),
+      max +0.0105 (t 0.36). Ghosts 0 = 0 in all seeds.
+
+  Seed 3 is the exception in both SUV comparisons: it has the largest odometry errors (scale +4.082 %, steering
+  bias -1.2778 deg; EKF RMS 0.559 m, final 0.887 m), and there RAW 0.1319 < NO-SUV 0.1880 < ORACLE-B 0.2388. One
+  seed; no mechanism checked.
+
+3.3 Plain answers
+  Does the SUV make localization worse on the realistic stack? YES, in 9 of 10 paired seeds: SLAM RMS error
+  +0.043 m on average (0.062 -> 0.105 m, x1.7), final error +0.064 m; paired t p = 0.015, exact Wilcoxon p = 0.027
+  (minimum achievable 0.002). The per-seed ranges overlap, and seed 3 goes the other way. Heading error, EKF error
+  and scans processed are unaffected. (Perfect-odometry experiment, 2026-09-29: no SUV effect detectable at n = 5.)
+  Does removing all its points recover it? YES on average: ORACLE-B vs NO-SUV differs by +0.004 m RMS (t p 0.67,
+  W p 0.63, 4 lower / 6 higher), and ORACLE-B is below RAW in 9 of 10 seeds (-0.039 m; t p = 0.049, W p = 0.084,
+  i.e. not significant by the rank test). Ghost cells are removed completely: RAW 31 +- 2 peak cells, 135 +- 14
+  ghost-seconds, ~10 s lane-clear in every seed; ORACLE-B and NO-SUV 0 in every seed.
+  Limits: n = 10 seeds, one scenario (head-on pass, same speeds), one SLAM configuration; ORACLE-B uses the true
+  poses (an upper bound for any camera mask, not a method); per-sample sensor noise is not paired.
+
+
+APPENDIX A - scripts/paired_analyze.py ~/thesis_data/paired/run 1..10 (verbatim, run/analysis.txt)
+----------------------------------------------------------------------------------------------------
+========================================================================================================================
+PER-SEED CHECKS
+seed  1: drawn suv (0.691, 0.4108) nosuv (0.691, 0.4108) SAME | IMU leading identical samples 22 | SUV-band returns suv 1162, nosuv 0 | ORACLE-B masked 1162
+         live vs RAW replay (suv drive): RMS 0.073712 / 0.073712, /pose 134 / 134 | nosuv drive: RMS 0.065257 / 0.065257, /pose 140 / 140 | scans rx 499, 499, 496
+seed  2: drawn suv (0.378, -0.2614) nosuv (0.378, -0.2614) SAME | IMU leading identical samples 10 | SUV-band returns suv 1160, nosuv 0 | ORACLE-B masked 1160
+         live vs RAW replay (suv drive): RMS 0.117263 / 0.117263, /pose 124 / 124 | nosuv drive: RMS 0.026099 / 0.026099, /pose 126 / 126 | scans rx 499, 499, 497
+seed  3: drawn suv (4.082, -1.2778) nosuv (4.082, -1.2778) SAME | IMU leading identical samples 2 | SUV-band returns suv 1165, nosuv 0 | ORACLE-B masked 1165
+         live vs RAW replay (suv drive): RMS 0.131853 / 0.131853, /pose 172 / 172 | nosuv drive: RMS 0.187972 / 0.187972, /pose 172 / 172 | scans rx 496, 496, 497
+seed  4: drawn suv (-1.304, -0.0874) nosuv (-1.304, -0.0874) SAME | IMU leading identical samples 21 | SUV-band returns suv 1150, nosuv 0 | ORACLE-B masked 1149
+         live vs RAW replay (suv drive): RMS 0.104723 / 0.104723, /pose 98 / 98 | nosuv drive: RMS 0.055523 / 0.055523, /pose 99 / 99 | scans rx 499, 499, 498
+seed  5: drawn suv (-1.604, -0.6622) nosuv (-1.604, -0.6622) SAME | IMU leading identical samples 12 | SUV-band returns suv 1153, nosuv 0 | ORACLE-B masked 1152
+         live vs RAW replay (suv drive): RMS 0.115695 / 0.115695, /pose 98 / 98 | nosuv drive: RMS 0.015514 / 0.015514, /pose 97 / 97 | scans rx 507, 507, 497
+seed  6: drawn suv (2.106, 0.8882) nosuv (2.106, 0.8882) SAME | IMU leading identical samples 0 | SUV-band returns suv 1158, nosuv 0 | ORACLE-B masked 1158
+         live vs RAW replay (suv drive): RMS 0.091691 / 0.091691, /pose 167 / 167 | nosuv drive: RMS 0.063520 / 0.063520, /pose 164 / 164 | scans rx 497, 497, 494
+seed  7: drawn suv (0.002, 0.1494) nosuv (0.002, 0.1494) SAME | IMU leading identical samples 21 | SUV-band returns suv 1145, nosuv 0 | ORACLE-B masked 1145
+         live vs RAW replay (suv drive): RMS 0.118310 / 0.118310, /pose 119 / 119 | nosuv drive: RMS 0.096748 / 0.096748, /pose 121 / 121 | scans rx 503, 503, 500
+seed  8: drawn suv (-3.477, -0.6683) nosuv (-3.477, -0.6683) SAME | IMU leading identical samples 115 | SUV-band returns suv 1148, nosuv 0 | ORACLE-B masked 1146
+         live vs RAW replay (suv drive): RMS 0.085502 / 0.085502, /pose 95 / 95 | nosuv drive: RMS 0.026347 / 0.026347, /pose 94 / 94 | scans rx 504, 504, 512
+seed  9: drawn suv (-1.606, 0.1214) nosuv (-1.606, 0.1214) SAME | IMU leading identical samples 21 | SUV-band returns suv 1158, nosuv 0 | ORACLE-B masked 1157
+         live vs RAW replay (suv drive): RMS 0.113405 / 0.113405, /pose 99 / 99 | nosuv drive: RMS 0.043519 / 0.043519, /pose 98 / 98 | scans rx 503, 503, 503
+seed 10: drawn suv (-2.207, -0.3625) nosuv (-2.207, -0.3625) SAME | IMU leading identical samples 114 | SUV-band returns suv 1151, nosuv 0 | ORACLE-B masked 1151
+         live vs RAW replay (suv drive): RMS 0.092802 / 0.092802, /pose 94 / 94 | nosuv drive: RMS 0.037265 / 0.037265, /pose 94 / 94 | scans rx 505, 505, 502
+
+========================================================================================================================
+PER SEED AND CONDITION
+seed      cond |     RMS   final     max  hdg fin hdg max | EKF RMS EKF fin | /pose | peak   gh-s  first  clear | maps
+   1       RAW |  0.0737  0.1037  0.1303   +0.231   0.360 |  0.1062  0.1776 |   134 |   33  126.0  12.08  21.08 |   61
+   1  ORACLE-B |  0.0309  0.0338  0.0551   +0.231   0.307 |  0.1062  0.1776 |   134 |    0    0.0    nan    nan |   62
+   1    NO-SUV |  0.0653  0.0898  0.0935   +0.599   0.645 |  0.1060  0.1763 |   140 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.1:6 13.1:10 14.1:20 15.1:26 16.1:33 17.1:19 18.1:8 19.1:2 20.1:2
+   2       RAW |  0.1173  0.1783  0.1811   +0.081   0.293 |  0.0531  0.0952 |   124 |   32  129.0  11.45  22.45 |   62
+   2  ORACLE-B |  0.0445  0.0724  0.0803   +0.081   0.255 |  0.0531  0.0952 |   124 |    0    0.0    nan    nan |   62
+   2    NO-SUV |  0.0261  0.0379  0.0475   +0.207   0.304 |  0.0540  0.0963 |   126 |    0    0.0    nan    nan |   61
+     RAW ghost series: 11.4:3 12.4:7 13.4:14 14.4:22 15.4:32 16.4:26 17.4:12 18.4:8 19.4:2 20.4:2 21.4:1
+   3       RAW |  0.1319  0.2287  0.2288   -1.813   1.813 |  0.5590  0.8874 |   172 |   33  120.0  10.45  21.46 |   62
+   3  ORACLE-B |  0.2388  0.3874  0.3884   -2.613   2.613 |  0.5590  0.8874 |   172 |    0    0.0    nan    nan |   62
+   3    NO-SUV |  0.1880  0.3076  0.3095   -2.205   2.205 |  0.5587  0.8879 |   172 |    0    0.0    nan    nan |   62
+     RAW ghost series: 10.4:1 11.4:4 12.4:13 13.4:23 14.4:33 15.4:27 16.4:12 17.4:4 18.4:2 20.5:1
+   4       RAW |  0.1047  0.1588  0.1618   +0.096   0.324 |  0.2449  0.4041 |    98 |   33  162.2  11.78  21.79 |   62
+   4  ORACLE-B |  0.0451  0.0799  0.0818   +0.096   0.483 |  0.2449  0.4041 |    98 |    0    0.0    nan    nan |   62
+   4    NO-SUV |  0.0555  0.0889  0.0983   -0.005   0.502 |  0.2278  0.3719 |    99 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.8:6 12.8:9 13.8:17 14.8:27 15.8:33 16.8:30 17.8:19 18.8:10 19.8:7 20.8:4
+   5       RAW |  0.1157  0.1560  0.1787   +0.359   0.362 |  0.2009  0.3201 |    98 |   29  142.0  11.79  23.79 |   63
+   5  ORACLE-B |  0.0314  0.0490  0.0635   +0.359   0.362 |  0.2009  0.3201 |    98 |    0    0.0    nan    nan |   63
+   5    NO-SUV |  0.0155  0.0204  0.0324   +0.110   0.289 |  0.2017  0.3195 |    97 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.8:2 12.8:6 13.8:12 14.8:22 15.8:29 16.8:29 17.8:21 18.8:11 19.8:5 20.8:3 21.8:1 22.8:1
+   6       RAW |  0.0917  0.1381  0.1474   +0.091   0.118 |  0.2521  0.3889 |   167 |   35  123.0  11.45  19.45 |   62
+   6  ORACLE-B |  0.0349  0.0246  0.0797   +0.091   0.118 |  0.2521  0.3889 |   167 |    0    0.0    nan    nan |   61
+   6    NO-SUV |  0.0635  0.0725  0.1091   +0.103   0.135 |  0.2518  0.3894 |   164 |    0    0.0    nan    nan |   61
+     RAW ghost series: 11.4:5 12.4:15 13.4:26 14.4:35 15.4:27 16.4:12 17.4:2 18.4:1
+   7       RAW |  0.1183  0.1982  0.1986   -1.262   1.274 |  0.1611  0.2825 |   119 |   31  131.3  12.45  22.46 |   62
+   7  ORACLE-B |  0.1000  0.1696  0.1698   -1.062   1.062 |  0.1611  0.2825 |   119 |    0    0.0    nan    nan |   62
+   7    NO-SUV |  0.0967  0.1734  0.1734   -1.245   1.245 |  0.1588  0.2787 |   121 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.4:4 13.4:11 14.4:22 15.4:31 16.5:29 17.5:18 18.5:7 19.5:5 20.5:3 21.5:1
+   8       RAW |  0.0855  0.1388  0.1421   +0.381   0.411 |  0.4184  0.6368 |    95 |   27  126.0  11.41  22.41 |   63
+   8  ORACLE-B |  0.0452  0.0804  0.0828   +0.381   0.411 |  0.4184  0.6368 |    95 |    0    0.0    nan    nan |   62
+   8    NO-SUV |  0.0263  0.0459  0.0560   +0.204   0.210 |  0.4147  0.6373 |    94 |    0    0.0    nan    nan |   63
+     RAW ghost series: 11.4:1 12.4:4 13.4:6 14.4:10 15.4:20 16.4:27 17.4:22 18.4:17 19.4:9 20.4:7 21.4:3
+   9       RAW |  0.1134  0.1670  0.1690   -0.916   0.916 |  0.3688  0.6288 |    99 |   31  147.3  12.11  22.12 |   62
+   9  ORACLE-B |  0.0558  0.0877  0.0933   -1.116   1.116 |  0.3688  0.6288 |    99 |    0    0.0    nan    nan |   62
+   9    NO-SUV |  0.0435  0.0764  0.0767   -0.914   0.914 |  0.3718  0.6344 |    98 |    0    0.0    nan    nan |   62
+     RAW ghost series: 12.1:2 13.1:7 14.1:11 15.1:27 16.1:31 17.1:29 18.1:24 19.1:9 20.1:5 21.1:2
+  10       RAW |  0.0928  0.1351  0.1467   +0.593   0.593 |  0.4027  0.6662 |    94 |   30  146.0  11.45  22.45 |   63
+  10  ORACLE-B |  0.0269  0.0274  0.0711   +0.393   0.393 |  0.4027  0.6662 |    94 |    0    0.0    nan    nan |   62
+  10    NO-SUV |  0.0373  0.0498  0.0645   +0.361   0.376 |  0.4001  0.6608 |    94 |    0    0.0    nan    nan |   62
+     RAW ghost series: 11.4:1 12.4:2 13.4:9 14.4:15 15.4:25 16.4:30 17.4:25 18.4:21 19.4:9 20.4:5 21.4:4
+
+========================================================================================================================
+PER CONDITION (n = 10): mean +- sd (ddof 1) [min .. max], median
+SLAM RMS error m (MAIN):
+         RAW: 0.1045 +- 0.0180 [0.0737 .. 0.1319] median 0.1091   values 0.0737, 0.1173, 0.1319, 0.1047, 0.1157, 0.0917, 0.1183, 0.0855, 0.1134, 0.0928
+    ORACLE-B: 0.0653 +- 0.0645 [0.0269 .. 0.2388] median 0.0448   values 0.0309, 0.0445, 0.2388, 0.0451, 0.0314, 0.0349, 0.1000, 0.0452, 0.0558, 0.0269
+      NO-SUV: 0.0618 +- 0.0503 [0.0155 .. 0.1880] median 0.0495   values 0.0653, 0.0261, 0.1880, 0.0555, 0.0155, 0.0635, 0.0967, 0.0263, 0.0435, 0.0373
+SLAM final error m:
+         RAW: 0.1603 +- 0.0354 [0.1037 .. 0.2287] median 0.1574   values 0.1037, 0.1783, 0.2287, 0.1588, 0.1560, 0.1381, 0.1982, 0.1388, 0.1670, 0.1351
+    ORACLE-B: 0.1012 +- 0.1091 [0.0246 .. 0.3874] median 0.0762   values 0.0338, 0.0724, 0.3874, 0.0799, 0.0490, 0.0246, 0.1696, 0.0804, 0.0877, 0.0274
+      NO-SUV: 0.0963 +- 0.0853 [0.0204 .. 0.3076] median 0.0744   values 0.0898, 0.0379, 0.3076, 0.0889, 0.0204, 0.0725, 0.1734, 0.0459, 0.0764, 0.0498
+SLAM max error m:
+         RAW: 0.1684 +- 0.0297 [0.1303 .. 0.2288] median 0.1654   values 0.1303, 0.1811, 0.2288, 0.1618, 0.1787, 0.1474, 0.1986, 0.1421, 0.1690, 0.1467
+    ORACLE-B: 0.1166 +- 0.1005 [0.0551 .. 0.3884] median 0.0810   values 0.0551, 0.0803, 0.3884, 0.0818, 0.0635, 0.0798, 0.1698, 0.0828, 0.0933, 0.0711
+      NO-SUV: 0.1061 +- 0.0817 [0.0324 .. 0.3095] median 0.0851   values 0.0935, 0.0475, 0.3095, 0.0983, 0.0324, 0.1091, 0.1734, 0.0560, 0.0767, 0.0645
+SLAM |final heading err| deg:
+         RAW: 0.582 +- 0.580 [0.081 .. 1.813] median 0.370   values 0.231, 0.081, 1.813, 0.096, 0.359, 0.091, 1.262, 0.381, 0.916, 0.593
+    ORACLE-B: 0.642 +- 0.787 [0.081 .. 2.613] median 0.370   values 0.231, 0.081, 2.613, 0.096, 0.359, 0.091, 1.062, 0.381, 1.116, 0.393
+      NO-SUV: 0.595 +- 0.691 [0.005 .. 2.205] median 0.284   values 0.599, 0.207, 2.205, 0.005, 0.110, 0.103, 1.245, 0.204, 0.914, 0.361
+SLAM max |heading err| deg:
+         RAW: 0.646 +- 0.533 [0.118 .. 1.813] median 0.386   values 0.360, 0.293, 1.813, 0.324, 0.362, 0.118, 1.274, 0.411, 0.916, 0.593
+    ORACLE-B: 0.712 +- 0.745 [0.118 .. 2.613] median 0.402   values 0.307, 0.255, 2.613, 0.483, 0.362, 0.118, 1.062, 0.411, 1.116, 0.393
+      NO-SUV: 0.682 +- 0.636 [0.135 .. 2.205] median 0.439   values 0.645, 0.304, 2.205, 0.502, 0.289, 0.135, 1.245, 0.210, 0.914, 0.376
+EKF RMS error m:
+         RAW: 0.2767 +- 0.1577 [0.0531 .. 0.5590] median 0.2485   values 0.1062, 0.0531, 0.5590, 0.2449, 0.2009, 0.2521, 0.1611, 0.4184, 0.3688, 0.4027
+    ORACLE-B: 0.2767 +- 0.1577 [0.0531 .. 0.5590] median 0.2485   values 0.1062, 0.0531, 0.5590, 0.2449, 0.2009, 0.2521, 0.1611, 0.4184, 0.3688, 0.4027
+      NO-SUV: 0.2745 +- 0.1578 [0.0540 .. 0.5587] median 0.2398   values 0.1060, 0.0540, 0.5587, 0.2278, 0.2017, 0.2518, 0.1588, 0.4147, 0.3718, 0.4001
+EKF final error m:
+         RAW: 0.4488 +- 0.2485 [0.0952 .. 0.8874] median 0.3965   values 0.1776, 0.0952, 0.8874, 0.4041, 0.3201, 0.3889, 0.2825, 0.6368, 0.6288, 0.6662
+    ORACLE-B: 0.4488 +- 0.2485 [0.0952 .. 0.8874] median 0.3965   values 0.1776, 0.0952, 0.8874, 0.4041, 0.3201, 0.3889, 0.2825, 0.6368, 0.6288, 0.6662
+      NO-SUV: 0.4453 +- 0.2497 [0.0963 .. 0.8879] median 0.3806   values 0.1763, 0.0963, 0.8879, 0.3719, 0.3195, 0.3894, 0.2787, 0.6373, 0.6344, 0.6608
+scans processed (/pose):
+         RAW: 120 +- 30 [94 .. 172] median 109   values 134, 124, 172, 98, 98, 167, 119, 95, 99, 94
+    ORACLE-B: 120 +- 30 [94 .. 172] median 109   values 134, 124, 172, 98, 98, 167, 119, 95, 99, 94
+      NO-SUV: 120 +- 30 [94 .. 172] median 110   values 140, 126, 172, 99, 97, 164, 121, 94, 98, 94
+ghost cells peak:
+         RAW: 31 +- 2 [27 .. 35] median 32   values 33, 32, 33, 33, 29, 35, 31, 27, 31, 30
+    ORACLE-B: 0 +- 0 [0 .. 0] median 0   values 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+      NO-SUV: 0 +- 0 [0 .. 0] median 0   values 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+ghost-seconds:
+         RAW: 135.3 +- 13.5 [120.0 .. 162.2] median 130.2   values 126.0, 129.0, 120.0, 162.2, 142.0, 123.0, 131.3, 126.0, 147.3, 146.0
+    ORACLE-B: 0.0 +- 0.0 [0.0 .. 0.0] median 0.0   values 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+      NO-SUV: 0.0 +- 0.0 [0.0 .. 0.0] median 0.0   values 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+ghost lane-clear duration s:
+         RAW: 10.30 +- 1.16 [8.00 .. 12.00] median 10.50   values 9.00, 11.00, 11.01, 10.01, 12.00, 8.00, 10.01, 11.00, 10.01, 11.00
+    ORACLE-B: 0.00 +- 0.00 [0.00 .. 0.00] median 0.00   values 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00
+      NO-SUV: 0.00 +- 0.00 [0.00 .. 0.00] median 0.00   values 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00
+
+========================================================================================================================
+PAIRED COMPARISONS
+
+--- RAW vs NO-SUV (paired by seed; differences RAW - NO-SUV) ---
+       SLAM RMS error m (MAIN): diffs +0.0085, +0.0912, -0.0561, +0.0492, +0.1002, +0.0282, +0.0216, +0.0592, +0.0699, +0.0555 | mean +0.0427 sd 0.0453 | RAW lower in 1/10, higher in 9/10 | ranges OVERLAP | paired t p=0.0154, Wilcoxon exact p=0.0273 (m=10, min p 0.00195)
+            SLAM final error m: diffs +0.0139, +0.1404, -0.0788, +0.0699, +0.1357, +0.0657, +0.0248, +0.0929, +0.0906, +0.0853 | mean +0.0640 sd 0.0645 | RAW lower in 1/10, higher in 9/10 | ranges OVERLAP | paired t p=0.0119, Wilcoxon exact p=0.0195 (m=10, min p 0.00195)
+              SLAM max error m: diffs +0.0368, +0.1336, -0.0807, +0.0635, +0.1463, +0.0383, +0.0252, +0.0862, +0.0922, +0.0822 | mean +0.0624 sd 0.0642 | RAW lower in 1/10, higher in 9/10 | ranges OVERLAP | paired t p=0.0133, Wilcoxon exact p=0.0195 (m=10, min p 0.00195)
+  SLAM |final heading err| deg: diffs -0.369, -0.126, -0.392, +0.091, +0.249, -0.012, +0.017, +0.177, +0.002, +0.232 | mean -0.013 sd 0.226 | RAW lower in 4/10, higher in 6/10 | ranges OVERLAP | paired t p=0.8586, Wilcoxon exact p=0.9219 (m=10, min p 0.00195)
+    SLAM max |heading err| deg: diffs -0.284, -0.011, -0.392, -0.178, +0.073, -0.017, +0.029, +0.201, +0.002, +0.217 | mean -0.036 sd 0.196 | RAW lower in 5/10, higher in 5/10 | ranges OVERLAP | paired t p=0.5747, Wilcoxon exact p=0.8457 (m=10, min p 0.00195)
+               EKF RMS error m: diffs +0.0002, -0.0009, +0.0003, +0.0171, -0.0008, +0.0003, +0.0023, +0.0037, -0.0030, +0.0026 | mean +0.0022 sd 0.0056 | RAW lower in 3/10, higher in 7/10 | ranges OVERLAP | paired t p=0.2495, Wilcoxon exact p=0.3223 (m=10, min p 0.00195)
+             EKF final error m: diffs +0.0013, -0.0011, -0.0005, +0.0322, +0.0007, -0.0004, +0.0038, -0.0005, -0.0057, +0.0054 | mean +0.0035 sd 0.0105 | RAW lower in 5/10, higher in 5/10 | ranges OVERLAP | paired t p=0.3174, Wilcoxon exact p=0.4922 (m=10, min p 0.00195)
+       scans processed (/pose): diffs -6, -2, +0, -1, +1, +3, -2, +1, +1, +0 | mean -0 sd 2 | RAW lower in 4/10, higher in 4/10 | ranges OVERLAP | paired t p=0.5366, Wilcoxon exact p=0.6406 (m=8, min p 0.00781)
+              ghost cells peak: diffs +33, +32, +33, +33, +29, +35, +31, +27, +31, +30 | mean +31 sd 2 | RAW lower in 0/10, higher in 10/10 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0020 (m=10, min p 0.00195)
+                 ghost-seconds: diffs +126.0, +129.0, +120.0, +162.2, +142.0, +123.0, +131.3, +126.0, +147.3, +146.0 | mean +135.3 sd 13.5 | RAW lower in 0/10, higher in 10/10 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0020 (m=10, min p 0.00195)
+   ghost lane-clear duration s: diffs +9.00, +11.00, +11.01, +10.01, +12.00, +8.00, +10.01, +11.00, +10.01, +11.00 | mean +10.30 sd 1.16 | RAW lower in 0/10, higher in 10/10 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0020 (m=10, min p 0.00195)
+
+--- ORACLE-B vs RAW (paired by seed; differences ORACLE-B - RAW) ---
+       SLAM RMS error m (MAIN): diffs -0.0428, -0.0728, +0.1070, -0.0596, -0.0843, -0.0568, -0.0183, -0.0403, -0.0576, -0.0659 | mean -0.0391 sd 0.0545 | ORACLE-B lower in 9/10, higher in 1/10 | ranges OVERLAP | paired t p=0.0494, Wilcoxon exact p=0.0840 (m=10, min p 0.00195)
+            SLAM final error m: diffs -0.0699, -0.1059, +0.1586, -0.0789, -0.1071, -0.1135, -0.0286, -0.0584, -0.0794, -0.1078 | mean -0.0591 sd 0.0810 | ORACLE-B lower in 9/10, higher in 1/10 | ranges OVERLAP | paired t p=0.0465, Wilcoxon exact p=0.0840 (m=10, min p 0.00195)
+              SLAM max error m: diffs -0.0753, -0.1008, +0.1596, -0.0800, -0.1152, -0.0677, -0.0288, -0.0594, -0.0756, -0.0756 | mean -0.0519 sd 0.0778 | ORACLE-B lower in 9/10, higher in 1/10 | ranges OVERLAP | paired t p=0.0642, Wilcoxon exact p=0.0840 (m=10, min p 0.00195)
+  SLAM |final heading err| deg: diffs +0.000, +0.000, +0.800, +0.000, +0.000, +0.000, -0.200, +0.000, +0.200, -0.200 | mean +0.060 sd 0.284 | ORACLE-B lower in 2/10, higher in 2/10 | ranges OVERLAP | paired t p=0.5203, Wilcoxon exact p=0.8750 (m=4, min p 0.12500)
+    SLAM max |heading err| deg: diffs -0.054, -0.038, +0.800, +0.159, +0.000, +0.000, -0.212, +0.000, +0.200, -0.200 | mean +0.065 sd 0.289 | ORACLE-B lower in 4/10, higher in 3/10 | ranges OVERLAP | paired t p=0.4917, Wilcoxon exact p=1.0000 (m=7, min p 0.01562)
+               EKF RMS error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | ORACLE-B lower in 0/10, higher in 0/10 | ranges OVERLAP | 0 nonzero differences: no test
+             EKF final error m: diffs +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000, +0.0000 | mean +0.0000 sd 0.0000 | ORACLE-B lower in 0/10, higher in 0/10 | ranges OVERLAP | 0 nonzero differences: no test
+       scans processed (/pose): diffs +0, +0, +0, +0, +0, +0, +0, +0, +0, +0 | mean +0 sd 0 | ORACLE-B lower in 0/10, higher in 0/10 | ranges OVERLAP | 0 nonzero differences: no test
+              ghost cells peak: diffs -33, -32, -33, -33, -29, -35, -31, -27, -31, -30 | mean -31 sd 2 | ORACLE-B lower in 10/10, higher in 0/10 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0020 (m=10, min p 0.00195)
+                 ghost-seconds: diffs -126.0, -129.0, -120.0, -162.2, -142.0, -123.0, -131.3, -126.0, -147.3, -146.0 | mean -135.3 sd 13.5 | ORACLE-B lower in 10/10, higher in 0/10 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0020 (m=10, min p 0.00195)
+   ghost lane-clear duration s: diffs -9.00, -11.00, -11.01, -10.01, -12.00, -8.00, -10.01, -11.00, -10.01, -11.00 | mean -10.30 sd 1.16 | ORACLE-B lower in 10/10, higher in 0/10 | ranges NO overlap | paired t p=0.0000, Wilcoxon exact p=0.0020 (m=10, min p 0.00195)
+
+--- ORACLE-B vs NO-SUV (paired by seed; differences ORACLE-B - NO-SUV) ---
+       SLAM RMS error m (MAIN): diffs -0.0344, +0.0184, +0.0509, -0.0104, +0.0159, -0.0286, +0.0033, +0.0189, +0.0123, -0.0104 | mean +0.0036 sd 0.0253 | ORACLE-B lower in 4/10, higher in 6/10 | ranges OVERLAP | paired t p=0.6663, Wilcoxon exact p=0.6250 (m=10, min p 0.00195)
+            SLAM final error m: diffs -0.0560, +0.0346, +0.0798, -0.0090, +0.0286, -0.0479, -0.0038, +0.0345, +0.0113, -0.0224 | mean +0.0050 sd 0.0415 | ORACLE-B lower in 5/10, higher in 5/10 | ranges OVERLAP | paired t p=0.7141, Wilcoxon exact p=0.7695 (m=10, min p 0.00195)
+              SLAM max error m: diffs -0.0385, +0.0328, +0.0789, -0.0165, +0.0311, -0.0293, -0.0036, +0.0268, +0.0166, +0.0066 | mean +0.0105 sd 0.0347 | ORACLE-B lower in 4/10, higher in 6/10 | ranges OVERLAP | paired t p=0.3637, Wilcoxon exact p=0.4316 (m=10, min p 0.00195)
+  SLAM |final heading err| deg: diffs -0.369, -0.126, +0.408, +0.091, +0.249, -0.012, -0.183, +0.177, +0.202, +0.032 | mean +0.047 sd 0.229 | ORACLE-B lower in 4/10, higher in 6/10 | ranges OVERLAP | paired t p=0.5340, Wilcoxon exact p=0.4922 (m=10, min p 0.00195)
+    SLAM max |heading err| deg: diffs -0.338, -0.049, +0.408, -0.020, +0.073, -0.017, -0.183, +0.201, +0.202, +0.017 | mean +0.029 sd 0.210 | ORACLE-B lower in 5/10, higher in 5/10 | ranges OVERLAP | paired t p=0.6687, Wilcoxon exact p=0.7695 (m=10, min p 0.00195)
+               EKF RMS error m: diffs +0.0002, -0.0009, +0.0003, +0.0171, -0.0008, +0.0003, +0.0023, +0.0037, -0.0030, +0.0026 | mean +0.0022 sd 0.0056 | ORACLE-B lower in 3/10, higher in 7/10 | ranges OVERLAP | paired t p=0.2495, Wilcoxon exact p=0.3223 (m=10, min p 0.00195)
+             EKF final error m: diffs +0.0013, -0.0011, -0.0005, +0.0322, +0.0007, -0.0004, +0.0038, -0.0005, -0.0057, +0.0054 | mean +0.0035 sd 0.0105 | ORACLE-B lower in 5/10, higher in 5/10 | ranges OVERLAP | paired t p=0.3174, Wilcoxon exact p=0.4922 (m=10, min p 0.00195)
+       scans processed (/pose): diffs -6, -2, +0, -1, +1, +3, -2, +1, +1, +0 | mean -0 sd 2 | ORACLE-B lower in 4/10, higher in 4/10 | ranges OVERLAP | paired t p=0.5366, Wilcoxon exact p=0.6406 (m=8, min p 0.00781)
+              ghost cells peak: diffs +0, +0, +0, +0, +0, +0, +0, +0, +0, +0 | mean +0 sd 0 | ORACLE-B lower in 0/10, higher in 0/10 | ranges OVERLAP | 0 nonzero differences: no test
+                 ghost-seconds: diffs +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0, +0.0 | mean +0.0 sd 0.0 | ORACLE-B lower in 0/10, higher in 0/10 | ranges OVERLAP | 0 nonzero differences: no test
+   ghost lane-clear duration s: diffs +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00 | mean +0.00 sd 0.00 | ORACLE-B lower in 0/10, higher in 0/10 | ranges OVERLAP | 0 nonzero differences: no test
+
+========================================================================================================================
+PAIRING CHECK: EKF RMS of the SUV drive vs the NO-SUV drive of the same seed (same biases, different sims)
+   suv   0.1062, 0.0531, 0.5590, 0.2449, 0.2009, 0.2521, 0.1611, 0.4184, 0.3688, 0.4027
+   nosuv 0.1060, 0.0540, 0.5587, 0.2278, 0.2017, 0.2518, 0.1588, 0.4147, 0.3718, 0.4001
+   |diff| mean 0.0031 m, max 0.0171 m; spread across seeds (sd of suv) 0.1577 m; Pearson r 0.9994
