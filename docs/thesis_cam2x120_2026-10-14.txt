@@ -359,8 +359,8 @@ Labels of seeds 1-20 regenerated with both rules (labels_eval/; the previous set
   rear : label 2060, not_in_view 4349, marker_only 33, sliver 45, too_small 3529, no_suv_pose 20
 
 
-A4. DETECTOR TRAINING DATA AND FINE-TUNING (in progress)
----------------------------------------------------------
+A4. DETECTOR TRAINING DATA AND FINE-TUNING (DONE)
+-------------------------------------------------
 A4.1 Recording plan (scripts/cam_train_plan.py, 56ec9fb; train_rec/plan.csv, plan.txt)
   Parameters at the Stage 2 levels: SUV speed 0.3 / 0.5 / 0.8 m/s, SUV start x0 5 / 7 / 9 m, SUV lateral y0 0.55 /
   0.80 / 1.05 m, ego speed 0.3 / 0.5 / 0.7 m/s. NOT seeds 1-20: separate recordings; the A5 evaluation scenario
@@ -445,3 +445,70 @@ test  recordings  8  positives  1434 (< 4 m 339, 4-8 m 551, >= 8 m 544; truncate
   Negatives in train / val: 12.5 % (owner: 10-15 %); half of them show a parked box within 80 px of the left /
   right image border (316 of 610 in train, 52 of 100 in val). Test keeps every kept frame (5052 negatives, incl. the
   two SUV-absent test recordings) so false positives per frame are measured on many frames.
+
+A4.5 Fine-tuning (scripts/yolo_train.py with YOLO_PROJECT, 2f3f557; settings as the 60 deg fine-tune: start yolov8n.pt
+  (COCO), imgsz 1280, single class, 100 epochs, patience 20, flipud 0, batch 8, else ultralytics defaults; train / val
+  from dataset_v1 only). Two seeds (0, 1), trained one after the other. A first start (2026-10-20 13:37) was paused
+  by the owner after 3 epochs; that partial run is kept in yolo/runs_paused/ and was NOT continued: both seeds were
+  trained from scratch from 15:34 (yolo/train.log):
+15:34:53 start c2x120_seedA
+17:34:00 done c2x120_seedA: "effective_batch": 8 "wall_s": 7141.8 "epochs_trained": 80 
+17:34:00 start c2x120_seedB
+20:01:51 done c2x120_seedB: "effective_batch": 8 "wall_s": 8868.2 "epochs_trained": 100 
+20:01:51 val select
+20:02:56 test eval
+20:07:45 all done
+
+A4.6 Checkpoint and threshold selection on VAL only (scripts/yolo_val_select.py, f5adaf9; yolo/val_select/): best.pt =
+  the epoch with the highest val fitness (0.1 mAP50 + 0.9 mAP50-95); threshold = midpoint of the val error-free range
+  (every val TP above every val FP) when one exists, else max F1. Test never read for any choice.
+  Note: the training-time val log (results.csv) peaks at mAP50-95 0.926 (seed A, epoch 60) / 0.924 (seed B, epoch 92);
+  ultralytics' standalone val of the same best.pt gives 0.984 / 0.981. The cause of the difference was not
+  investigated (NOT VERIFIED); neither figure is used for a decision.
+A4.7 Results (scripts/cam_test_eval.py, 913d322; yolo/test_eval.json)
+  c2x120_seedA: seed 0, batch 8, 80 epochs trained (best.pt = epoch 60), 7142 s
+    VAL (797 images: 697 pos, 100 neg): lowest TP conf 0.892, highest FP conf 0.025
+      -> threshold 0.458 (midpoint of the val error-free range); at it P 1.000 R 1.000, FP/neg frame 0.000
+      ultralytics val with best.pt: mAP50 0.995, mAP50-95 0.984
+    TEST (held out, 8 recordings, 6486 images: 1434 pos, 5052 neg), threshold 0.458:
+      hit (IoU >= 0.5) [1434, 1434, 1.0]; at IoU >= 0.3 [1434, 1434, 1.0]
+      by camera {'front': [642, 642, 1.0], 'rear': [792, 792, 1.0]}
+      by range (m, from the camera) {'0-2.5': [119, 119, 1.0], '2.5-4': [220, 220, 1.0], '4-6': [271, 271, 1.0], '6-8': [280, 280, 1.0], '8-10': [318, 318, 1.0], '10-99': [226, 226, 1.0]}
+      by range, front {'0-2.5': [60, 60, 1.0], '2.5-4': [109, 109, 1.0], '4-6': [131, 131, 1.0], '6-8': [126, 126, 1.0], '8-10': [125, 125, 1.0], '10-99': [91, 91, 1.0]}
+      by range, rear  {'0-2.5': [59, 59, 1.0], '2.5-4': [111, 111, 1.0], '4-6': [140, 140, 1.0], '6-8': [154, 154, 1.0], '8-10': [193, 193, 1.0], '10-99': [135, 135, 1.0]}
+      truncated labels [34, 34, 1.0], untruncated [1400, 1400, 1.0], near-edge (box within 40 px of a side border) [41, 41, 1.0]
+      FP per negative frame 0.0 (frames with a FP 0; by camera {'front': 0.0, 'rear': 0.0};
+        (FPs, frames) by kind {'suv': [0, 3400], 'nosuv': [0, 1652]}); extra FPs per positive frame 0.0
+      time for the 2 images of one scan (RTX 4060, ultralytics predict incl. pre/post-processing, 200 scans after 20 warm-up):
+        FP32 batch-2 32.58 ms (p90 32.83), FP32 sequential 26.28 ms (p90 26.47),
+        FP16 batch-2 29.14 ms (p90 29.32), FP16 sequential 24.56 ms (p90 24.72)
+  c2x120_seedB: seed 1, batch 8, 100 epochs trained (best.pt = epoch 92), 8868 s
+    VAL (797 images: 697 pos, 100 neg): lowest TP conf 0.893, highest FP conf 0.029
+      -> threshold 0.461 (midpoint of the val error-free range); at it P 1.000 R 1.000, FP/neg frame 0.000
+      ultralytics val with best.pt: mAP50 0.995, mAP50-95 0.981
+    TEST (held out, 8 recordings, 6486 images: 1434 pos, 5052 neg), threshold 0.461:
+      hit (IoU >= 0.5) [1434, 1434, 1.0]; at IoU >= 0.3 [1434, 1434, 1.0]
+      by camera {'front': [642, 642, 1.0], 'rear': [792, 792, 1.0]}
+      by range (m, from the camera) {'0-2.5': [119, 119, 1.0], '2.5-4': [220, 220, 1.0], '4-6': [271, 271, 1.0], '6-8': [280, 280, 1.0], '8-10': [318, 318, 1.0], '10-99': [226, 226, 1.0]}
+      by range, front {'0-2.5': [60, 60, 1.0], '2.5-4': [109, 109, 1.0], '4-6': [131, 131, 1.0], '6-8': [126, 126, 1.0], '8-10': [125, 125, 1.0], '10-99': [91, 91, 1.0]}
+      by range, rear  {'0-2.5': [59, 59, 1.0], '2.5-4': [111, 111, 1.0], '4-6': [140, 140, 1.0], '6-8': [154, 154, 1.0], '8-10': [193, 193, 1.0], '10-99': [135, 135, 1.0]}
+      truncated labels [34, 34, 1.0], untruncated [1400, 1400, 1.0], near-edge (box within 40 px of a side border) [41, 41, 1.0]
+      FP per negative frame 0.0 (frames with a FP 0; by camera {'front': 0.0, 'rear': 0.0};
+        (FPs, frames) by kind {'suv': [0, 3400], 'nosuv': [0, 1652]}); extra FPs per positive frame 0.0
+      time for the 2 images of one scan (RTX 4060, ultralytics predict incl. pre/post-processing, 200 scans after 20 warm-up):
+        FP32 batch-2 32.92 ms (p90 33.67), FP32 sequential 26.11 ms (p90 26.3),
+        FP16 batch-2 28.71 ms (p90 28.9), FP16 sequential 24.63 ms (p90 24.81)
+  Margins on TEST (yolo/test_margin.txt):
+held-out TEST margin at conf 0.001. Positive frame: the highest-confidence detection with IoU >= 0.5 to the label (its conf and IoU); negative frame: the highest detection confidence (0 = no detection at >= 0.001)
+c2x120_seedA: positives 1434: conf min 0.879, 1st pct 0.905; IoU min 0.735, median 0.976, < 0.7: 0; low-conf (< 0.458) extra detections on positive frames 874 | negatives 5052: highest conf 0.000, frames with any detection >= 0.001 0 | gap lowest TP conf - highest negative conf +0.879
+c2x120_seedB: positives 1434: conf min 0.902, 1st pct 0.915; IoU min 0.738, median 0.976, < 0.7: 0; low-conf (< 0.458) extra detections on positive frames 659 | negatives 5052: highest conf 0.002, frames with any detection >= 0.001 2 | gap lowest TP conf - highest negative conf +0.900
+  Reading: on the held-out test recordings both models find the SUV in every labelled frame of both cameras, at every
+  range (1.6-11.3 m) and in every truncated / near-edge case, with no false positive on 5052 negative frames (including
+  1652 frames of the two SUV-absent test recordings and 718 frames with a parked box near an image edge); the lowest
+  true-positive confidence (0.879 / 0.902) is far above the threshold and every negative frame stays below 0.003. The
+  two seeds agree. Caveats: one simulated scene with one SUV model, ideal undistorted cameras without noise, and test
+  recordings that show the same static world as training (only the SUV combinations differ); the frames excluded by the
+  labeller (too small < 6 px, i.e. beyond ~11.4 m; slivers < 25 % visible; marker-only) are not evaluated.
+  Timing: two images per scan take ~25 ms sequential (FP16 24.6, FP32 26.2) and ~29-33 ms as one batch of 2 on the
+  RTX 4060 desktop GPU (batching is slower here: ultralytics pads the pair to a common letterbox); the scan period is
+  100 ms. Jetson Orin Nano timing NOT measured.
