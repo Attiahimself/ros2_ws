@@ -263,8 +263,15 @@ NEW: left n 12 median -0.2 max |.| 12.4, top n 14 median -0.2 max |.| 0.6, right
   Remaining large NEW differences are all shadow: p7 / p14 (0.71 m, image edges) bottom +89 / +84 px and p14 right
   +39.6 px - the measured region extends into the shadow BELOW / BESIDE the label; overlay of p7, p14, p2, p8 with
   OLD (red) and NEW (green) boxes: the green box sits on the body and tires in all four.
-  Close truncated cases in the drives (~1.8-2 m, overlays 06, 07, 16, 17, 18): NEW box on the body and tires; OLD
-  bottom 25-30 px lower (overlay 17: OLD 171 x 89 px, NEW 159 x 59 px).
+  Close truncated cases in the drives (~1.8-2 m): overlay 17 inspected at full size - NEW box on the body and tires,
+  OLD bottom ~30 px lower (OLD 171 x 89 px, NEW 159 x 59 px); overlays 06, 07, 16, 18 checked on the contact sheet
+  only (downscaled): same picture.
+  Overlay 12 (front, t 19.701 s, just after the SUV left the image): OLD sliver 7 x 149 px, NEW not_in_view (kept
+  negative). The image's left 8 columns, rows 440-640: wall and ground only, no pixel darker than 107 (the SUV is
+  darker): no SUV pixel in the frame, so the NEW status is right and the OLD sliver came from the 3D box. In general
+  a mesh face can cross the image border with none of its vertices inside the image; such a frame would be labelled
+  not_in_view while showing a few SUV pixels at the border. Not counted over the dataset (NOT VERIFIED that it never
+  happens).
 
 A3-R.2 Labels on seeds 1-20 with the NEW geometry (labels_eval/, summary.txt; OLD kept in labels_eval_old3dbox/)
 suv   camera_front: label 2064, no_suv_pose 20, not_in_view 5975, sliver 48, too_small 1929 | labels 1.84..11.33 m, truncated 54
