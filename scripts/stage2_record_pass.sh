@@ -11,6 +11,9 @@
 # The SUV's wheel odometry starts at 0 wherever it is placed, so the true world poses of both
 # vehicles are logged too (stage2_gt_pose_logger.py, gz-transport, to <run_dir>/gt_pose.csv).
 # stage2_stop_watch.py exits once every moving vehicle has stopped for 5 s of sim time.
+# Optional environment (2026-10-20, camera layouts): EXTRA_LARGS (more launch arguments, e.g.
+# cameras:=front_rear_120) and SAVE_CAMS (camera topic prefixes): with SAVE_CAMS the bag no longer records
+# /image_raw /camera_info and paired_frame_saver.py saves the scan-paired frames of those cameras instead.
 set -m
 source /opt/ros/humble/setup.bash
 source /home/attiahimself/ros2_ws/install/setup.bash
@@ -30,6 +33,7 @@ fi
 mkdir -p "$D"
 ts() { date +%H:%M:%S.%N | cut -c1-12; }
 TOPICS="/scan /image_raw /camera_info /odom_combined /crossing_vehicle/odom /tf /tf_static /clock"
+[ -n "${SAVE_CAMS:-}" ] && TOPICS="/scan /odom_combined /crossing_vehicle/odom /tf /tf_static /clock"
 
 if [ "$MODE" = suv ]; then
   python3 "$HERE/stage2_stop_points.py" suv "$SV" "$SX" "$SY" "$EV" > "$D/params.json" || exit 2
@@ -44,8 +48,12 @@ echo "$(ts) package HEAD $(git -C /home/attiahimself/ros2_ws/src/robotverseny_ga
 python3 "$HERE/stage2_stop_watch.py" "$MODE" 5.0 > "$D/stop_watch.log" 2>&1 & WCH=$!
 ros2 bag record --use-sim-time -o "$D/bag" $TOPICS > "$D/bag_record.log" 2>&1 & BAG=$!
 sleep 2
-ros2 launch robotverseny_bringup roboworks.launch.py rviz:=false slam:=false ego_move:=false suv_move:=false \
+ros2 launch robotverseny_bringup roboworks.launch.py rviz:=false slam:=false ego_move:=false suv_move:=false ${EXTRA_LARGS:-} \
   > "$D/launch.log" 2>&1 & LCH=$!
+SAV=""
+if [ -n "${SAVE_CAMS:-}" ]; then
+  python3 "$HERE/paired_frame_saver.py" "$D" $SAVE_CAMS > "$D/extra.log" 2>&1 & SAV=$!
+fi
 python3 "$HERE/stage2_gt_pose_logger.py" "$D/gt_pose.csv" > "$D/gt_logger.log" 2>&1 & GTB=$!
 echo "$(ts) watcher $WCH, recorder $BAG, launch $LCH, gt logger $GTB"
 
@@ -63,15 +71,16 @@ else
   for i in $(seq 1 300); do kill -0 $WCH 2>/dev/null || break; sleep 1; done
   kill -0 $WCH 2>/dev/null && { echo "$(ts) watcher still running after 300 s, SIGINT"; kill -INT $WCH; sleep 2; STATUS=1; }
 fi
-echo "$(ts) stopping drivers, recorder, gt logger, then launch"
+echo "$(ts) stopping drivers, frame saver, recorder, gt logger, then launch"
 for P in $EGD $SUD; do kill -INT -- -$P 2>/dev/null; done
+if [ -n "$SAV" ]; then kill -INT -- -$SAV; for i in $(seq 1 30); do kill -0 -- -$SAV 2>/dev/null || break; sleep 0.5; done; fi
 kill -INT -- -$BAG; for i in $(seq 1 20); do kill -0 -- -$BAG 2>/dev/null || break; sleep 0.5; done
 kill -INT -- -$GTB; for i in $(seq 1 10); do kill -0 -- -$GTB 2>/dev/null || break; sleep 0.5; done
 kill -INT -- -$LCH; for i in $(seq 1 30); do kill -0 -- -$LCH 2>/dev/null || break; sleep 1; done
-for P in $EGD $SUD $GTB $LCH; do kill -0 -- -$P 2>/dev/null && echo "$(ts) WARNING group $P still alive"; done
+for P in $EGD $SUD $GTB $LCH $SAV; do kill -0 -- -$P 2>/dev/null && echo "$(ts) WARNING group $P still alive"; done
 echo "--- gt logger ---"; cat "$D/gt_logger.log"
 echo "--- stop watch ---"; cat "$D/stop_watch.log"
 grep -h "stop point reached" "$D/ego_driver.log" "$D/suv_driver.log" 2>/dev/null | sed 's/^/  /'
 echo "--- leftovers ---"
-ps -eo pid,pgid,cmd | grep -E "gz sim|ros_gz|parameter_bridge|scan_merger|_driver|path_and_steering|robot_state_pub|static_transform|stop_watch|gt_pose_logger|bag record" | grep -v grep && STATUS=1 || echo none
+ps -eo pid,pgid,cmd | grep -E "gz sim|ros_gz|parameter_bridge|scan_merger|_driver|path_and_steering|robot_state_pub|static_transform|stop_watch|gt_pose_logger|bag record|frame_saver" | grep -v grep && STATUS=1 || echo none
 exit $STATUS
