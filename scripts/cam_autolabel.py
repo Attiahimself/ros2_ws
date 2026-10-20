@@ -22,6 +22,12 @@ Geometry:
 Statuses (as yolo_autolabel.py): label (written; truncated / occluded flags), too_small (clipped min side < 6 px,
 EXCLUDED), occluded (occ_frac 1, EXCLUDED), sliver (truncated with vis_frac < 0.25, EXCLUDED), not_in_view (negative
 frame, empty label), no_suv (recording without the SUV). Excluded frames go to excluded_images/ for inspection only.
+Two more exclusions (owner, 2026-10-20) for frames with NO SUV vertex visible, which would otherwise be negatives:
+  border_partial: the SUV mesh's silhouette (its 1514 triangles, clipped at x_c >= 0.05 m, rasterised into the image)
+                  covers >= 1 pixel: a face crosses the image border although none of its vertices is inside; EXCLUDED
+  marker_only   : one of the SUV model's two steering-link markers (white cylinders r 0.01, length 0.05, axis z, at
+                  (0.3187, +-0.131, 0) in the SUV base_link; 48 surface points) projects into the image; EXCLUDED
+The silhouette criterion is checked against image segmentation by scripts/cam_edge_check.py.
 Writes <out_root>/<run>_<cam>/{images,labels}/<run>_<cam>_<scan_index>.png/.txt and meta.csv.
 Usage: cam_autolabel.py <run_dir> <out_root> [layout] [min_side_px] [min_vis_frac]
 """
@@ -51,6 +57,9 @@ EDGES = [(i, j) for i in range(8) for j in range(i + 1, 8) if bin(i ^ j).count('
 MESH = os.path.join(get_package_share_directory('robotverseny_description'), 'models', 'crossing_vehicle', 'meshes', 'suv.obj')
 _V = 0.005 * np.array([[float(x) for x in l.split()[1:4]] for l in open(MESH) if l.startswith('v ')])
 VERTS = np.stack([_V[:, 1], -_V[:, 0], _V[:, 2] - 0.0625], axis=1)  # yaw -pi/2: (x, y) -> (y, -x); z offset -0.0625
+FACES = np.array([[int(t.split('/')[0]) - 1 for t in l.split()[1:4]] for l in open(MESH) if l.startswith('f ')])
+MARKERS = np.array([[0.3187 + 0.01 * math.cos(a), sy + 0.01 * math.sin(a), z] for sy in (0.131, -0.131)
+                    for z in (-0.025, 0.0, 0.025) for a in np.linspace(0, 2 * math.pi, 8, endpoint=False)])
 LAT = np.array([[x, y, z] for x in np.linspace(*BX, 3) for y in np.linspace(*BY, 3) for z in np.linspace(*BZ, 3)])
 
 
@@ -121,6 +130,48 @@ def vertex_box(s, e, cam):
     return full, (x1, y1, x2, y2)
 
 
+def silhouette_px(s, e, cam):
+    """Pixels of the image covered by the SUV mesh: every triangle clipped against the plane x_c = NEAR, projected
+    and filled (cv2.fillPoly); returns the count of covered pixels."""
+    import cv2
+    pc = world_to_cam(to_world(VERTS, s), e, cam)
+    front = pc[:, 0] >= NEAR
+    if not front.any():
+        return 0
+    if front.all():  # the silhouette lies inside the hull of the projected vertices: no overlap -> no pixel
+        u = CX - FX * pc[:, 1] / pc[:, 0]; v = CY - FX * pc[:, 2] / pc[:, 0]
+        if u.max() < 0 or u.min() > W or v.max() < 0 or v.min() > H:
+            return 0
+    mask = np.zeros((H, W), np.uint8)
+    for tri in FACES:
+        P = pc[tri]
+        if np.all(P[:, 0] < NEAR):
+            continue
+        poly = []
+        for j in range(3):
+            a, b = P[j], P[(j + 1) % 3]
+            if a[0] >= NEAR:
+                poly.append(a)
+            if (a[0] >= NEAR) != (b[0] >= NEAR):
+                f = (NEAR - a[0]) / (b[0] - a[0]); poly.append(a + f * (b - a))
+        Q = np.array(poly)
+        u = CX - FX * Q[:, 1] / Q[:, 0]; v = CY - FX * Q[:, 2] / Q[:, 0]
+        if u.max() < 0 or u.min() > W or v.max() < 0 or v.min() > H:
+            continue
+        pts = np.clip(np.stack([u, v], 1), -4 * W, 4 * W)
+        cv2.fillPoly(mask, [np.round(pts * 16).astype(np.int32)], 1, lineType=cv2.LINE_8, shift=4)
+    return int(mask.sum())
+
+
+def markers_in_view(s, e, cam):
+    pc = world_to_cam(to_world(MARKERS, s), e, cam)
+    pc = pc[pc[:, 0] >= NEAR]
+    if not len(pc):
+        return False
+    u = CX - FX * pc[:, 1] / pc[:, 0]; v = CY - FX * pc[:, 2] / pc[:, 0]
+    return bool(np.any((u >= 0) & (u <= W) & (v >= 0) & (v <= H)))
+
+
 def clip(b):
     return max(b[0], 0), max(b[1], 0), min(b[2], W), min(b[3], H)
 
@@ -181,6 +232,12 @@ for cam, mount in L['cams'].items():
             fb, vb = vertex_box(s, e, mount)
             if not fb or not vb:
                 status = 'not_in_view'
+                sil = silhouette_px(s, e, mount) if fb else 0
+                row['sil_px'] = sil
+                if sil > 0:
+                    status = 'border_partial'
+                elif markers_in_view(s, e, mount):
+                    status = 'marker_only'
             else:
                 fx1, fy1, fx2, fy2 = fb
                 full_area = (fx2 - fx1) * (fy2 - fy1)
@@ -214,7 +271,7 @@ for cam, mount in L['cams'].items():
         rows.append(row)
     cols = ['name', 'scan_stamp', 'stamp', 'status', 'kept', 'range_m', 'x1', 'y1', 'x2', 'y2', 'w', 'h', 'vis_frac', 'truncated',
             'occ_frac', 'occluded', 'full_u1', 'full_v1', 'full_u2', 'full_v2', 'ego_x', 'ego_y', 'ego_yaw', 'suv_x', 'suv_y', 'suv_yaw',
-            'old_status', 'old_x1', 'old_y1', 'old_x2', 'old_y2', 'old_vis']
+            'old_status', 'old_x1', 'old_y1', 'old_x2', 'old_y2', 'old_vis', 'sil_px']
     with open(f'{out}/meta.csv', 'w', newline='') as fh:
         w = csv.DictWriter(fh, fieldnames=cols, restval=''); w.writeheader(); w.writerows(rows)
     print(f'{tag}: {len(rows)} frames, min_side {MIN_SIDE} px, min_vis {MIN_VIS}: ' + ', '.join(f'{a} {b}' for a, b in sorted(counts.items())) +
