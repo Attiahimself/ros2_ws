@@ -324,3 +324,124 @@ orange = NEW box of an excluded frame, thin red = OLD 3D-box label); previous se
 17 closest_truncated | s1_suv rear | label | t 21.714 s | range 1.864 m | vis 0.341 | box 159x59 px | old label 171x89
 18 truncated | s2_suv rear | label | t 22.704 s | range 1.960 m | vis 0.887 | box 222x66 px | old label 232x72
 19 far | s2_suv rear | label | t 32.703 s | range 11.245 m | vis 1.000 | box 8x6 px | old label 9x6
+
+
+A3-R2. TWO MORE EXCLUSION RULES, 2026-10-20 (owner decisions after the A3-R review)
+-------------------------------------------------------------------------------
+Rule 1 marker_only: a frame in which no SUV vertex is visible but one of the SUV model's steering-link markers
+  (white cylinders r 0.01 m, length 0.05 m, axis z, at (0.3187, +-0.131, 0) in the SUV base_link; 48 surface points)
+  projects into the image is EXCLUDED (neither positive nor negative). Seeds 1-20: 33 frames, all rear camera (an
+  earlier count with 6 axis points found 27).
+Rule 2 border_partial: a frame in which no SUV vertex is visible but the SUV mesh's silhouette (its 1514 triangles,
+  clipped at x_c >= 0.05 m, rasterised with cv2.fillPoly) covers >= 1 image pixel is EXCLUDED (a face crossing the
+  image border without a vertex inside). Seeds 1-20: 0 frames. scripts/cam_autolabel.py (0a23122).
+Segmentation check of rule 2 (owner: "frames within 0.5 s before the SUV enters and after it leaves each camera's
+view, check the image edges for SUV pixels"): scripts/cam_edge_check.py (baea1dc). Every frame with status
+not_in_view / border_partial / marker_only within 0.5 s of a frame with the SUV in view; background = the paired
+NO-SUV drive's frame of the same camera at the nearest true ego pose (|dx| <= 2.75 cm, dy 0); |difference| > 25,
+components >= 10 px, attributed to the SUV if >= 5 px lie inside the rasterised SUV silhouette (dilated 3 px), to a
+marker if within 15 px of a projected marker point, otherwise "other".
+cam_edge_check.py labels_eval run edge_check 1..20 (2026-10-20), console output:
+camera_front: 100 frames checked ({'not_in_view': 100}); background ego pose |dx| max 0.0240 m, |dy| max 0.0000 m
+   frames showing SUV pixels (SUV component): 0 (of them status not_in_view: 0, border_partial: 0, marker_only: 0)
+   frames with a marker component 0, with other components 92 (max 328 px), with a component touching the left/right border 1, of them with dark pixels (< 70) 0
+camera_rear: 88 frames checked ({'not_in_view': 55, 'marker_only': 33}); background ego pose |dx| max 0.0275 m, |dy| max 0.0000 m
+   frames showing SUV pixels (SUV component): 0 (of them status not_in_view: 0, border_partial: 0, marker_only: 0)
+   frames with a marker component 33, with other components 76 (max 537 px), with a component touching the left/right border 17, of them with dark pixels (< 70) 0
+Border-touching frames: 16 marker_only (marker component at the border) + s14 front 00206 and s14 rear 00217
+(not_in_view): inspected, thin difference lines along a parked box's and the wall's edges (background ego pose
+offset 2.35 cm), no SUV.
+  Result (VERIFIED): 0 of 188 checked frames show SUV pixels; the segmentation agrees with the geometric rule (0
+  border_partial frames). Excluded by rule 2 on seeds 1-20: 0 frames. The geometric rule is what the labeller applies
+  (it needs no background frame), so it also applies to the A4 recordings, which have no paired backgrounds.
+Labels of seeds 1-20 regenerated with both rules (labels_eval/; the previous set in labels_eval_vertices_v1/):
+  front: label 2064, not_in_view 5975, sliver 48, too_small 1929, no_suv_pose 20
+  rear : label 2060, not_in_view 4349, marker_only 33, sliver 45, too_small 3529, no_suv_pose 20
+
+
+A4. DETECTOR TRAINING DATA AND FINE-TUNING (in progress)
+---------------------------------------------------------
+A4.1 Recording plan (scripts/cam_train_plan.py, 56ec9fb; train_rec/plan.csv, plan.txt)
+  Parameters at the Stage 2 levels: SUV speed 0.3 / 0.5 / 0.8 m/s, SUV start x0 5 / 7 / 9 m, SUV lateral y0 0.55 /
+  0.80 / 1.05 m, ego speed 0.3 / 0.5 / 0.7 m/s. NOT seeds 1-20: separate recordings; the A5 evaluation scenario
+  (0.5, 9, 0.80, 0.5) is excluded from every split so A5 is not a scenario seen in training. Ego start fixed
+  (-9, -0.8, yaw 0) as in every scenario so far; gz seed random (labels use the true poses).
+attempt 104: plan written to /home/attiahimself/thesis_data/cam2x120/train_rec/plan.csv
+  train tr01   suv   suv_speed 0.8 suv_x0 7.0 suv_y0 0.55 ego_speed 0.5
+  train tr02   suv   suv_speed 0.8 suv_x0 5.0 suv_y0 1.05 ego_speed 0.3
+  train tr03   suv   suv_speed 0.8 suv_x0 9.0 suv_y0 0.8 ego_speed 0.7
+  train tr04   suv   suv_speed 0.3 suv_x0 5.0 suv_y0 0.8 ego_speed 0.5
+  train tr05   suv   suv_speed 0.3 suv_x0 9.0 suv_y0 0.55 ego_speed 0.3
+  train tr06   suv   suv_speed 0.3 suv_x0 7.0 suv_y0 1.05 ego_speed 0.7
+  train tr07   suv   suv_speed 0.5 suv_x0 9.0 suv_y0 1.05 ego_speed 0.5
+  train tr08   suv   suv_speed 0.5 suv_x0 7.0 suv_y0 0.8 ego_speed 0.3
+  train tr09   suv   suv_speed 0.5 suv_x0 5.0 suv_y0 0.55 ego_speed 0.7
+  train tr10   suv   suv_speed 0.5 suv_x0 9.0 suv_y0 0.55 ego_speed 0.3
+  train tr11   suv   suv_speed 0.5 suv_x0 7.0 suv_y0 1.05 ego_speed 0.7
+  train tr12   suv   suv_speed 0.5 suv_x0 5.0 suv_y0 0.8 ego_speed 0.5
+  train tr13   suv   suv_speed 0.8 suv_x0 9.0 suv_y0 1.05 ego_speed 0.5
+  train tr14   suv   suv_speed 0.8 suv_x0 7.0 suv_y0 0.8 ego_speed 0.3
+  train tr15   suv   suv_speed 0.8 suv_x0 5.0 suv_y0 0.55 ego_speed 0.7
+  train tr16   suv   suv_speed 0.3 suv_x0 9.0 suv_y0 0.8 ego_speed 0.7
+  train tr17   suv   suv_speed 0.3 suv_x0 7.0 suv_y0 0.55 ego_speed 0.5
+  train tr18   suv   suv_speed 0.3 suv_x0 5.0 suv_y0 1.05 ego_speed 0.3
+  val   va01   suv   suv_speed 0.5 suv_x0 9.0 suv_y0 0.8 ego_speed 0.3
+  val   va02   suv   suv_speed 0.8 suv_x0 5.0 suv_y0 1.05 ego_speed 0.5
+  val   va03   suv   suv_speed 0.3 suv_x0 7.0 suv_y0 0.55 ego_speed 0.7
+  test  te01   suv   suv_speed 0.5 suv_x0 9.0 suv_y0 0.55 ego_speed 0.5
+  test  te02   suv   suv_speed 0.8 suv_x0 7.0 suv_y0 1.05 ego_speed 0.3
+  test  te03   suv   suv_speed 0.3 suv_x0 5.0 suv_y0 0.8 ego_speed 0.7
+  test  te04   suv   suv_speed 0.5 suv_x0 7.0 suv_y0 0.55 ego_speed 0.7
+  test  te05   suv   suv_speed 0.8 suv_x0 5.0 suv_y0 0.8 ego_speed 0.5
+  test  te06   suv   suv_speed 0.3 suv_x0 9.0 suv_y0 1.05 ego_speed 0.3
+  train trn1   nosuv suv_speed  suv_x0  suv_y0  ego_speed 0.3
+  train trn2   nosuv suv_speed  suv_x0  suv_y0  ego_speed 0.4
+  train trn3   nosuv suv_speed  suv_x0  suv_y0  ego_speed 0.7
+  val   van1   nosuv suv_speed  suv_x0  suv_y0  ego_speed 0.45
+  test  ten1   nosuv suv_speed  suv_x0  suv_y0  ego_speed 0.55
+  test  ten2   nosuv suv_speed  suv_x0  suv_y0  ego_speed 0.65
+CHECKS:
+  SUV recordings 27, distinct combinations 27 -> repeats: 0
+  A5 combination (0.5, 9, 0.80, 0.5) present: False
+  train arrays orthogonal (all 54 two-parameter level pairs in each): True, True
+  val / test sets Latin (each level of each parameter once): True, True, True
+  suv_speed level counts (0.3, 0.5, 0.8): train [6, 6, 6], val [1, 1, 1], test [2, 2, 2]
+  suv_x0    level counts (5.0, 7.0, 9.0): train [6, 6, 6], val [1, 1, 1], test [2, 2, 2]
+  suv_y0    level counts (0.55, 0.8, 1.05): train [6, 6, 6], val [1, 1, 1], test [2, 2, 2]
+  ego_speed level counts (0.3, 0.5, 0.7): train [6, 6, 6], val [1, 1, 1], test [2, 2, 2]
+  SUV-absent ego speeds {'train': [0.3, 0.4, 0.7], 'val': [0.45], 'test': [0.55, 0.65]}; disjoint: True
+
+  Note (as in the 2026-10-06 plan): every recording shows the same static world (walls, parked boxes) along the same
+  path, so splitting by recording cannot keep test backgrounds out of training; the SUV combinations are disjoint.
+A4.2 Recordings (scripts/stage2_record_pass.sh with EXTRA_LARGS cameras:=front_rear_120 and SAVE_CAMS;
+  scripts/cam_train_record.sh, 2a64de7): the SUV placed at (x0, y0, yaw pi) with set_pose, both drivers started
+  together with the plan's speeds and wall-clearance stop points, true poses of both vehicles logged (gt_pose.csv),
+  scan-paired frames of both cameras saved. 33 recordings (tr01 / trn1 as the first two, then 31 in one batch), all
+  valid at the first attempt, no leftovers; ~/thesis_data/cam2x120/train_rec/ (3.2 GB), batch.log; driver 595.99.02.
+A4.3 Labels (cam_autolabel.py, 6ef0f6e: true poses from gt_pose.csv, |z - 0.0625| <= 0.002 mm; vertex labels; both
+  exclusion rules; plus excluded_pre_place and excluded_static_start as for the 60 deg dataset). train_labels/.
+  train front: label 1944, not_in_view 6676, no_suv 1598, too_small 1315, sliver 40, pre_place 280, static_start 550
+  train rear : label 2323, not_in_view 3592, no_suv 1598, too_small 3988, sliver 43, marker_only 29, pre_place 280,
+               static_start 550
+  val   front: label 316, not_in_view 1224, no_suv 501, too_small 240, sliver 7, pre_place 45, static_start 114
+  val   rear : label 381, not_in_view 611, no_suv 501, too_small 784, sliver 7, marker_only 4, pre_place 45, static_start 114
+  test  front: label 642, not_in_view 2181, no_suv 826, too_small 464, sliver 13, pre_place 122, static_start 191
+  test  rear : label 792, not_in_view 1219, no_suv 826, too_small 1266, sliver 13, marker_only 10, pre_place 122,
+               static_start 191
+  border_partial: 0 in every recording. Overlays of training recordings (tr02, tr05, trn1; train_overlays/): boxes on
+  the body at far (8 x 6 px), mid, near and truncated cases, incl. the SUV passing in front of a parked box.
+A4.4 Dataset (scripts/cam_build_dataset.py, 00920dc; yolo/dataset_v1/counts.txt). Both cameras in one model; split
+  by recording (each recording's front and rear frames in the same split); no recording in two splits (checked).
+dataset /home/attiahimself/thesis_data/cam2x120/yolo/dataset_v1
+  plan /home/attiahimself/thesis_data/cam2x120/train_rec/plan.csv
+  labels /home/attiahimself/thesis_data/cam2x120/train_labels
+  negatives 0.125 of train / val, edge band 80 px
+train recordings 21  positives  4267 (< 4 m 1037, 4-8 m 1645, >= 8 m 1585; truncated 103)  negatives   610 (12.5 %, edge-box 316)  total  4877  | per camera (pos/neg) camera_front 1944/305, camera_rear 2323/305
+    per recording (pos/neg, both cameras): tr01 168/30, tr02 319/30, tr03 138/30, tr04 258/30, tr05 349/30, tr06 228/30, tr07 204/30, tr08 292/30, tr09 176/30, tr10 270/30, tr11 171/30, tr12 206/28, tr13 164/28, tr14 299/28, tr15 148/28, tr16 277/28, tr17 261/28, tr18 339/28, trn1 0/28, trn2 0/28, trn3 0/28
+val   recordings  4  positives   697 (< 4 m 168, 4-8 m 257, >= 8 m 272; truncated 16)  negatives   100 (12.5 %, edge-box 52)  total   797  | per camera (pos/neg) camera_front 316/50, camera_rear 381/50
+    per recording (pos/neg, both cameras): va01 261/26, va02 184/26, va03 252/24, van1 0/24
+test  recordings  8  positives  1434 (< 4 m 339, 4-8 m 551, >= 8 m 544; truncated 34)  negatives  5052 (77.9 %, edge-box 718)  total  6486  | per camera (pos/neg) camera_front 642/3007, camera_rear 792/2045
+    per recording (pos/neg, both cameras): te01 209/472, te02 297/702, te03 213/565, te04 174/433, te05 201/504, te06 340/724, ten1 0/868, ten2 0/784
+  Negatives in train / val: 12.5 % (owner: 10-15 %); half of them show a parked box within 80 px of the left /
+  right image border (316 of 610 in train, 52 of 100 in val). Test keeps every kept frame (5052 negatives, incl. the
+  two SUV-absent test recordings) so false positives per frame are measured on many frames.
