@@ -214,3 +214,106 @@ orange = excluded frame's box)
   Observations: boxes tight at far (9 x 6 px), mid, near; truncated boxes clip at the image edge; the out-of-view
   frames (12 front, after the SUV crossed out; 13 rear, before it enters) contain no SUV body, but 13 shows the SUV
   model's small steering-link marker (white cylinder, 0.1 m ahead of the mesh) already in view; no-SUV frames clean.
+
+
+A3-R. LABEL REVISION, 2026-10-20: MESH VERTICES INSTEAD OF THE 3D BOX (VERIFIED; review pending)
+-----------------------------------------------------------------------------------------------
+Owner decision (A3 review): project all 817 vertices of the SUV visual mesh (suv.obj x 0.005, visual pose
+(0, 0, -0.0625, yaw -pi/2); their extent reproduces the known box x [-0.2036, 0.2147], y [-0.1057, 0.1113],
+z [-0.0632, 0.1165] exactly) at the true pose into each camera; the 2D label is min / max of the vertices VISIBLE in
+the image (x_c >= 0.05 m and inside the image), a side moved to the image border where vertices lie beyond it (the
+mesh is cut there). Filters unchanged (min side < 6 px, truncated with < 25 % visible, fully occluded -> frame
+excluded); vis_frac = label area / bbox of all projected vertices. scripts/cam_autolabel.py (a475cec); the earlier
+3D-box label is still computed and written to meta.csv as old_status, old_x1..old_y2.
+A first version took the min / max over all vertices in front of the camera and then clipped: vertices beyond a side
+border still set the vertical extent (0.71 m placement: bottom 72 px below the SUV); replaced by the visible-vertex
+rule before any labels were written.
+Why vertices are exact: a polygon mesh's projected outline has its extremes at vertices, so their bbox is the
+silhouette bbox (for geometry in front of the near plane).
+Masking is NOT affected by the vertical label edges: the 2D LiDAR masking uses only a box's horizontal extent
+(bearing) and the depth gate; this change is for detector training quality. The horizontal extent does change
+(narrower, see below), which matters for the ORACLE boxes only if they are built from these labels (they are
+built from the true footprint in rs_layout_masks.py).
+
+A3-R.1 Accuracy at the 16 placements, OLD (3D box) vs NEW (vertices), d = measured - label, px
+(scripts/cam_label_check.py; a1_check/bearing/label_check_vertices.txt)
+threshold 25; d = measured - label (px), order left, top, right, bottom; "-" = edge at the image border
+k cam   | range | measured [u1 v1 u2 v2]  | OLD label [u1 v1 u2 v2] d                      | NEW label [u1 v1 u2 v2] d
+ 1 front |  1.96 | [   0  481  221  557] | [   0.0  481.0  227.5  554.0]     -     +0.0   -6.5   +3.0 | [   0.0  481.0  221.4  549.3]     -     +0.0   -0.4   +7.7 |
+ 2 front |  2.66 | [ 308  480  401  516] | [ 310.9  480.6  404.3  515.3]    -2.9   -0.6   -3.3   +0.7 | [ 317.0  480.6  401.2  514.2]    -9.0   -0.6   -0.2   +1.8 |
+ 3 front |  3.97 | [ 458  480  495  500] | [ 455.5  480.3  496.5  499.8]    +2.5   -0.3   -1.5   +0.2 | [ 458.2  480.3  494.8  499.5]    -0.2   -0.3   +0.2   +0.5 |
+ 4 front |  6.82 | [ 542  480  558  491] | [ 541.8  480.2  559.5  490.6]    +0.2   -0.2   -1.5   +0.4 | [ 542.9  480.2  558.6  490.4]    -0.9   -0.2   -0.6   +0.6 |
+ 5 front |  2.63 | [ 623  481  656  509] | [ 623.8  480.5  657.0  508.0]    -0.8   +0.5   -1.0   +1.0 | [ 624.7  480.5  656.1  507.3]    -1.7   +0.5   -0.1   +1.7 |
+ 6 front |  8.63 | [ 636  480  644  488] | [ 635.4  480.1  644.9  488.0]    +0.6   -0.1   -0.9   -0.0 | [ 635.4  480.1  644.8  488.0]    +0.6   -0.1   -0.8   +0.0 |
+ 7 front |  0.71 | [ 966  482 1280  724] | [ 953.0  482.2 1280.0  889.5]   +13.0   -0.2    -   -165.5 | [ 966.1  482.3 1280.0  634.6]    -0.1   -0.3    -    +89.4 |
+ 8 rear  |  1.88 | [1099  482 1280  557] | [1100.4  481.1 1280.0  567.2]    -1.4   +0.9    -    -10.2 | [1111.4  481.8 1280.0  554.3]   -12.4   +0.2    -     +2.7 |
+ 9 rear  |  2.25 | [ 951  481 1092  527] | [ 946.5  480.7 1097.9  529.2]    +4.5   +0.3   -5.9   -2.2 | [ 952.9  480.9 1091.8  526.6]    -1.9   +0.1   +0.2   +0.4 |
+10 rear  |  3.38 | [ 815  480  865  504] | [ 812.2  480.4  867.0  504.4]    +2.8   -0.4   -2.0   -0.4 | [ 815.1  480.4  864.5  503.7]    -0.1   -0.4   +0.5   +0.3 |
+11 rear  |  6.19 | [ 730  480  748  492] | [ 728.8  480.2  749.1  491.7]    +1.2   -0.2   -1.1   +0.3 | [ 730.0  480.2  748.0  491.6]    +0.0   -0.2   -0.0   +0.4 |
+12 rear  |  2.48 | [ 624  480  657  509] | [ 621.9  480.5  657.2  509.7]    +2.1   -0.5   -0.2   -0.7 | [ 623.9  480.5  655.3  508.8]    +0.1   -0.5   +1.7   +0.2 |
+13 rear  |  8.98 | [ 636  480  644  488] | [ 635.3  480.1  644.5  487.7]    +0.7   -0.1   -0.5   +0.3 | [ 635.5  480.1  644.3  487.6]    +0.5   -0.1   -0.3   +0.4 |
+14 rear  |  0.71 | [   0  485  353  717] | [   0.0  482.2  332.9  863.7]     -     +2.8  +20.1 -146.7 | [   0.0  485.4  313.4  632.9]     -     -0.4  +39.6  +84.1 |
+OLD: left n 12 median +0.9 max |.| 13.0, top n 14 median -0.2 max |.| 2.8, right n 12 median -1.3 max |.| 20.1, bottom n 14 median +0.1 max |.| 165.5 | width bias (label - measured) / label: median +9.3 %, range +0.4 .. +16.0 % (n 10)
+NEW: left n 12 median -0.2 max |.| 12.4, top n 14 median -0.2 max |.| 0.6, right n 12 median -0.1 max |.| 39.6, bottom n 14 median +0.5 max |.| 89.4 | width bias (label - measured) / label: median -1.4 %, range -10.4 .. +14.7 % (n 10)
+
+  Edges: NEW medians left -0.2, top -0.2, right -0.1, bottom +0.5 px (OLD +0.9, -0.2, -1.3, +0.1).
+  Width bias (label - segmented) / label: OLD median +9.3 % (labels wider than the SUV), NEW -1.4 %. The NEW extremes
+  are the SUV's ground shadow inside the segmented region (p2 front -10.4 %, p8 rear: measured 9-12 px wider on the
+  shadow side) and 1-px quantisation at 8-9 px widths (p6 / p13, 8.6 / 9.0 m).
+  Remaining large NEW differences are all shadow: p7 / p14 (0.71 m, image edges) bottom +89 / +84 px and p14 right
+  +39.6 px - the measured region extends into the shadow BELOW / BESIDE the label; overlay of p7, p14, p2, p8 with
+  OLD (red) and NEW (green) boxes: the green box sits on the body and tires in all four.
+  Close truncated cases in the drives (~1.8-2 m, overlays 06, 07, 16, 17, 18): NEW box on the body and tires; OLD
+  bottom 25-30 px lower (overlay 17: OLD 171 x 89 px, NEW 159 x 59 px).
+
+A3-R.2 Labels on seeds 1-20 with the NEW geometry (labels_eval/, summary.txt; OLD kept in labels_eval_old3dbox/)
+suv   camera_front: label 2064, no_suv_pose 20, not_in_view 5975, sliver 48, too_small 1929 | labels 1.84..11.33 m, truncated 54
+      old 3D-box status: label 2089, not_in_view 5974, sliver 40, too_small 1913 | changed: label->sliver 12, label->too_small 13, sliver->not_in_view 1, sliver->too_small 3
+      on frames labelled by both: old width - new width = 11.5 % of old (median), range 2.4..12.2 %; old bottom - new bottom median 0.1 px, max 32.4 px
+suv   camera_rear: label 2060, no_suv_pose 20, not_in_view 4382, sliver 45, too_small 3529 | labels 1.84..11.31 m, truncated 55
+      old 3D-box status: label 2088, not_in_view 4377, sliver 34, too_small 3517 | changed: label->sliver 11, label->too_small 17, too_small->not_in_view 5
+      on frames labelled by both: old width - new width = 11.1 % of old (median), range 3.9..12.0 %; old bottom - new bottom median 0.1 px, max 32.2 px
+nosuv camera_front: excluded_pre_removal 676, no_suv 9302
+nosuv camera_rear: excluded_pre_removal 676, no_suv 9302
+
+  Width: NEW labels are 11.5 % (front) / 11.1 % (rear) narrower than OLD (median over frames labelled by both; range
+  2.4-12.2 %); the placements' +9.3 % OLD bias measured the same effect (the drives see the SUV more obliquely).
+  Bottom: OLD - NEW bottom median 0.1 px, max 32.4 px (the 35-40 px gap seen in overlay 17 is gone).
+  Status changes under the unchanged filters: front label -> sliver 12, label -> too_small 13; rear label -> sliver
+  11, label -> too_small 17, too_small -> not_in_view 5. Labels: front 2089 -> 2064, rear 2088 -> 2060; range
+  1.84-11.33 m.
+
+A3-R.3 Steering-link marker frames (overlay 13): NOT excluded
+  Overlay 13 (s1_suv rear 00214, t 21.385 s) stays not_in_view (a kept negative with an empty label) under BOTH
+  label geometries: the marker is not part of the SUV mesh, so no SUV vertex is in the image and the filters (which
+  act on the SUV label) do not exclude the frame. Frames where a marker point projects into the image while no SUV
+  vertex does (labels_eval/marker_frames.txt):
+kept NOT_IN_VIEW frames (empty label) in which a steering-link marker point projects inside the image (SUV drives):
+  camera_front: 0 frames, e.g. []
+  camera_rear: 27 frames, e.g. ['s10_suv_camera_rear_00225', 's10_suv_camera_rear_00226', 's11_suv_camera_rear_00221']
+  total 27
+
+  The marker is 1 cm wide (a few px); whether such frames should be excluded is the owner's call.
+
+A3-R.4 Overlays regenerated: ~/thesis_data/cam2x120/a3_overlays/ (20 PNGs + contact_sheet.png; green = NEW label,
+orange = NEW box of an excluded frame, thin red = OLD 3D-box label); previous set in a3_overlays_old3dbox/.
+00 far | s1_suv front | label | t 9.207 s | range 11.274 m | vis 1.000 | box 8x6 px | old label 9x6
+01 far | s1_suv rear | label | t 31.911 s | range 11.268 m | vis 1.000 | box 8x6 px | old label 9x6
+02 mid | s1_suv front | label | t 16.699 s | range 4.002 m | vis 1.000 | box 36x19 px | old label 40x19
+03 mid | s1_suv rear | label | t 24.388 s | range 3.968 m | vis 1.000 | box 37x19 px | old label 41x19
+04 near | s1_suv front | label | t 19.107 s | range 2.037 m | vis 1.000 | box 208x60 px | old label 227x64
+05 near | s1_suv rear | label | t 22.011 s | range 2.033 m | vis 1.000 | box 208x59 px | old label 225x64
+06 truncated | s1_suv front | label | t 19.206 s | range 1.977 m | vis 0.956 | box 231x66 px | old label 237x71
+07 truncated | s1_suv rear | label | t 21.912 s | range 1.973 m | vis 0.949 | box 229x65 px | old label 238x70
+08 sliver | s1_suv front | sliver | t 19.602 s | range 1.773 m | vis 0.079 | box 63x75 px | old sliver 72x122
+09 sliver | s1_suv rear | sliver | t 21.615 s | range 1.816 m | vis 0.190 | box 115x64 px | old label 127x102
+10 too_small | s1_suv front | too_small | t 4.588 s | range 15.818 m | vis 1.000 | box 5x4 px | old too_small 6x4
+11 too_small | s1_suv rear | too_small | t 40.987 s | range 17.834 m | vis 1.000 | box 5x4 px | old too_small 5x4
+12 left_view | s1_suv front | not_in_view | t 19.701 s | range 1.733 m | vis 0.000 | old sliver 7x149
+13 enter_view | s1_suv rear | not_in_view | t 21.385 s | range 1.719 m | vis 0.000 | old not_in_view
+14 no_suv | s1_nosuv front | no_suv | t 26.599 s | range - m | vis 0.000
+15 no_suv | s1_nosuv rear | no_suv | t 26.599 s | range - m | vis 0.000
+16 closest_truncated | s1_suv front | label | t 19.404 s | range 1.867 m | vis 0.347 | box 161x61 px | old label 168x89
+17 closest_truncated | s1_suv rear | label | t 21.714 s | range 1.864 m | vis 0.341 | box 159x59 px | old label 171x89
+18 truncated | s2_suv rear | label | t 22.704 s | range 1.960 m | vis 0.887 | box 222x66 px | old label 232x72
+19 far | s2_suv rear | label | t 32.703 s | range 11.245 m | vis 1.000 | box 8x6 px | old label 9x6
