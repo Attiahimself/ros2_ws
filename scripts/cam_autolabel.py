@@ -11,9 +11,13 @@ Geometry:
   poses    : ego from /odom_combined (frame_id odom_combined: gz OdometryPublisher, world), SUV from
              /crossing_vehicle/odom (spawn 9, 0.8, yaw pi: world x = 9 - x, y = 0.8 - y, yaw = pi + yaw), both
              interpolated (yaw unwrapped) to the IMAGE header stamp; base_links at z 0.0625
-  SUV box  : visual mesh extent in the SUV base_link frame x [-0.2036, 0.2147], y [-0.1057, 0.1113],
-             z [-0.0632, 0.1165] (yolo_autolabel.py); 12 edges clipped at x_c >= 0.05 m, projected, 2D bbox, then
-             clipped to the image; vis_frac = clipped / full area
+  SUV box  : (since 2026-10-20, owner decision) all 817 vertices of the SUV visual mesh (suv.obj x 0.005, visual pose
+             (0, 0, -0.0625, yaw -pi/2) in the SUV base_link; their extent is x [-0.2036, 0.2147], y [-0.1057, 0.1113],
+             z [-0.0632, 0.1165]) at the true pose; vertices with x_c >= 0.05 m are projected; the 2D label is the
+             min / max u, v of the vertices VISIBLE in the image, a side moved to the image border where vertices lie
+             beyond it (the mesh is cut there); vis_frac = label area / area of the bbox of all projected vertices. The earlier label (12 edges of
+             the 3D box of that extent, clipped at x_c >= 0.05 m) is still computed and written to meta.csv as old_*
+             (old_status, old_x1..old_y2) for comparison; the status filters below apply to the vertex label.
   occlusion: 27 lattice points of the SUV box vs the four parked boxes, rays from the camera centre; occ_frac
 Statuses (as yolo_autolabel.py): label (written; truncated / occluded flags), too_small (clipped min side < 6 px,
 EXCLUDED), occluded (occ_frac 1, EXCLUDED), sliver (truncated with vis_frac < 0.25, EXCLUDED), not_in_view (negative
@@ -26,6 +30,7 @@ import numpy as np
 import rosbag2_py
 from rclpy.serialization import deserialize_message
 from nav_msgs.msg import Odometry
+from ament_index_python.packages import get_package_share_directory
 
 run_dir, out_root = sys.argv[1], sys.argv[2]
 LAYOUT = sys.argv[3] if len(sys.argv) > 3 else 'front_rear_120'
@@ -43,6 +48,9 @@ PARKED = [((-6, 1.5), (0.6, 0.3, 0.3)), ((-2, -1.5), (0.6, 0.3, 0.3)), ((3, 1.5)
 AABB = [(np.array([cx_ - sx / 2, cy_ - sy / 2, 0.0]), np.array([cx_ + sx / 2, cy_ + sy / 2, sz])) for (cx_, cy_), (sx, sy, sz) in PARKED]
 CORN = np.array([[x, y, z] for x in BX for y in BY for z in BZ])
 EDGES = [(i, j) for i in range(8) for j in range(i + 1, 8) if bin(i ^ j).count('1') == 1]
+MESH = os.path.join(get_package_share_directory('robotverseny_description'), 'models', 'crossing_vehicle', 'meshes', 'suv.obj')
+_V = 0.005 * np.array([[float(x) for x in l.split()[1:4]] for l in open(MESH) if l.startswith('v ')])
+VERTS = np.stack([_V[:, 1], -_V[:, 0], _V[:, 2] - 0.0625], axis=1)  # yaw -pi/2: (x, y) -> (y, -x); z offset -0.0625
 LAT = np.array([[x, y, z] for x in np.linspace(*BX, 3) for y in np.linspace(*BY, 3) for z in np.linspace(*BZ, 3)])
 
 
@@ -92,6 +100,27 @@ def full_box(s, e, cam):
     return u.min(), v.min(), u.max(), v.max()
 
 
+def vertex_box(s, e, cam):
+    """(full, visible): full = 2D bbox of all projected vertices (x_c >= NEAR); visible = bbox of the vertices that
+    project inside the image, a side moved to the image border when vertices lie beyond it within the image's extent
+    on the other axis (the mesh is cut by that border); visible is None when no vertex projects inside the image."""
+    pc = world_to_cam(to_world(VERTS, s), e, cam)
+    pc = pc[pc[:, 0] >= NEAR]
+    if not len(pc):
+        return None, None
+    u = CX - FX * pc[:, 1] / pc[:, 0]; v = CY - FX * pc[:, 2] / pc[:, 0]
+    full = (u.min(), v.min(), u.max(), v.max())
+    inu, inv = (u >= 0) & (u <= W), (v >= 0) & (v <= H)
+    vis = inu & inv
+    if not vis.any():
+        return full, None
+    x1 = 0.0 if np.any((u < 0) & inv) else u[vis].min()
+    x2 = float(W) if np.any((u > W) & inv) else u[vis].max()
+    y1 = 0.0 if np.any((v < 0) & inu) else v[vis].min()
+    y2 = float(H) if np.any((v > H) & inu) else v[vis].max()
+    return full, (x1, y1, x2, y2)
+
+
 def clip(b):
     return max(b[0], 0), max(b[1], 0), min(b[2], W), min(b[3], H)
 
@@ -138,13 +167,24 @@ for cam, mount in L['cams'].items():
             row.update(suv_x=f'{s[0]:.4f}', suv_y=f'{s[1]:.4f}', suv_yaw=f'{s[2]:.5f}')
             cw = cam_world(e, mount)
             rng = math.hypot(s[0] - cw[0], s[1] - cw[1])
-            fb = full_box(s, e, mount)
-            if not fb:
+            ob = full_box(s, e, mount)  # earlier 3D-box label, for comparison only
+            if ob:
+                oc = clip(ob)
+                if oc[2] > oc[0] and oc[3] > oc[1]:
+                    ovis = (oc[2] - oc[0]) * (oc[3] - oc[1]) / ((ob[2] - ob[0]) * (ob[3] - ob[1]))
+                    row.update(old_x1=f'{oc[0]:.2f}', old_y1=f'{oc[1]:.2f}', old_x2=f'{oc[2]:.2f}', old_y2=f'{oc[3]:.2f}', old_vis=f'{ovis:.3f}',
+                               old_status='too_small' if min(oc[2] - oc[0], oc[3] - oc[1]) < MIN_SIDE else ('sliver' if ovis < MIN_VIS else 'label'))
+                else:
+                    row['old_status'] = 'not_in_view'
+            else:
+                row['old_status'] = 'not_in_view'
+            fb, vb = vertex_box(s, e, mount)
+            if not fb or not vb:
                 status = 'not_in_view'
             else:
                 fx1, fy1, fx2, fy2 = fb
                 full_area = (fx2 - fx1) * (fy2 - fy1)
-                x1, y1, x2, y2 = clip(fb)
+                x1, y1, x2, y2 = vb
                 if x2 <= x1 or y2 <= y1:
                     status = 'not_in_view'
                 else:
@@ -173,7 +213,8 @@ for cam, mount in L['cams'].items():
             os.makedirs(f'{out}/excluded_images', exist_ok=True); shutil.copyfile(src, f'{out}/excluded_images/{name}.png')
         rows.append(row)
     cols = ['name', 'scan_stamp', 'stamp', 'status', 'kept', 'range_m', 'x1', 'y1', 'x2', 'y2', 'w', 'h', 'vis_frac', 'truncated',
-            'occ_frac', 'occluded', 'full_u1', 'full_v1', 'full_u2', 'full_v2', 'ego_x', 'ego_y', 'ego_yaw', 'suv_x', 'suv_y', 'suv_yaw']
+            'occ_frac', 'occluded', 'full_u1', 'full_v1', 'full_u2', 'full_v2', 'ego_x', 'ego_y', 'ego_yaw', 'suv_x', 'suv_y', 'suv_yaw',
+            'old_status', 'old_x1', 'old_y1', 'old_x2', 'old_y2', 'old_vis']
     with open(f'{out}/meta.csv', 'w', newline='') as fh:
         w = csv.DictWriter(fh, fieldnames=cols, restval=''); w.writeheader(); w.writerows(rows)
     print(f'{tag}: {len(rows)} frames, min_side {MIN_SIDE} px, min_vis {MIN_VIS}: ' + ', '.join(f'{a} {b}' for a, b in sorted(counts.items())) +

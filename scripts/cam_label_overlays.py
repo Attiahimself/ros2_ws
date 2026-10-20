@@ -2,7 +2,8 @@
 """Review overlays for the auto-labels of a camera layout (cam_autolabel.py output). System Python (cv2, numpy).
 Picks frames by category across the labelled recordings (deterministic: the first matching recording in seed order
 that has one, then the next recording for the next category), draws the label box (green; orange for an EXCLUDED
-frame's would-be box: too_small / sliver), status, camera, range, vis_frac and box size, and writes one PNG per pick
+frame's would-be box: too_small / sliver; red, thin = the earlier 3D-box label from meta.csv old_* when present),
+status, camera, range, vis_frac and box sizes, and writes one PNG per pick
 plus a contact sheet (4 x 5, each tile 640 x 480).
 Categories (front and rear camera each unless noted): far label (largest range), mid label (range nearest 4 m),
 near label (smallest range, not truncated), truncated label (at the image edge), sliver (excluded), too_small
@@ -75,13 +76,17 @@ for k, (cat, cam) in enumerate(plan[:20]):
     d = os.path.join(root, f'{run}_{cam}')
     img_p = os.path.join(d, 'images' if r['kept'] == '1' else 'excluded_images', r['name'] + '.png')
     im = cv2.imread(img_p)
+    if r.get('old_x1'):  # earlier 3D-box label (meta.csv old_*), red, thin
+        cv2.rectangle(im, (int(round(float(r['old_x1']))), int(round(float(r['old_y1'])))),
+                      (int(round(float(r['old_x2']))), int(round(float(r['old_y2'])))), (0, 0, 255), 1)
     if r.get('x1'):
         col = (0, 200, 0) if r['status'] == 'label' else (0, 140, 255)
         cv2.rectangle(im, (int(round(float(r['x1']))), int(round(float(r['y1'])))), (int(round(float(r['x2']))), int(round(float(r['y2'])))), col, 2)
     txt = f'{k:02d} {cat} | {run} {cam[7:]} | {r["status"]} | t {r["stamp"]} s | range {r["range_m"] or "-"} m | vis {r["vis_frac"]}' + \
-          (f' | box {float(r["w"]):.0f}x{float(r["h"]):.0f} px' if r.get('w') else '')
+          (f' | box {float(r["w"]):.0f}x{float(r["h"]):.0f} px' if r.get('w') else '') + \
+          (f' | old {r["old_status"]}' + (f' {float(r["old_x2"]) - float(r["old_x1"]):.0f}x{float(r["old_y2"]) - float(r["old_y1"]):.0f}' if r.get('old_x1') else '') if r.get('old_status') else '')
     cv2.rectangle(im, (0, 0), (im.shape[1], 34), (255, 255, 255), -1)
-    cv2.putText(im, txt, (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 2)
+    cv2.putText(im, txt, (8, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2)
     cv2.imwrite(os.path.join(out, f'{k:02d}_{cat}_{run}_{cam}.png'), im)
     tiles.append(cv2.resize(im, (640, 480)))
     lines.append(txt)
