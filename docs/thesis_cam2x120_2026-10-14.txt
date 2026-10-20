@@ -503,12 +503,12 @@ held-out TEST margin at conf 0.001. Positive frame: the highest-confidence detec
 c2x120_seedA: positives 1434: conf min 0.879, 1st pct 0.905; IoU min 0.735, median 0.976, < 0.7: 0; low-conf (< 0.458) extra detections on positive frames 874 | negatives 5052: highest conf 0.000, frames with any detection >= 0.001 0 | gap lowest TP conf - highest negative conf +0.879
 c2x120_seedB: positives 1434: conf min 0.902, 1st pct 0.915; IoU min 0.738, median 0.976, < 0.7: 0; low-conf (< 0.458) extra detections on positive frames 659 | negatives 5052: highest conf 0.002, frames with any detection >= 0.001 2 | gap lowest TP conf - highest negative conf +0.900
   Reading: on the held-out test recordings both models find the SUV in every labelled frame of both cameras, at every
-  range (1.6-11.3 m) and in every truncated / near-edge case, with no false positive on 5052 negative frames (including
+  range (1.57-11.38 m) and in every truncated / near-edge case, with no false positive on 5052 negative frames (including
   1652 frames of the two SUV-absent test recordings and 718 frames with a parked box near an image edge); the lowest
   true-positive confidence (0.879 / 0.902) is far above the threshold and every negative frame stays below 0.003. The
   two seeds agree. Caveats: one simulated scene with one SUV model, ideal undistorted cameras without noise, and test
   recordings that show the same static world as training (only the SUV combinations differ); the frames excluded by the
   labeller (too small < 6 px, i.e. beyond ~11.4 m; slivers < 25 % visible; marker-only) are not evaluated.
   Timing: two images per scan take ~25 ms sequential (FP16 24.6, FP32 26.2) and ~29-33 ms as one batch of 2 on the
-  RTX 4060 desktop GPU (batching is slower here: ultralytics pads the pair to a common letterbox); the scan period is
+  RTX 4060 desktop GPU (batching is slower here; why was not investigated, NOT VERIFIED); the scan period is
   100 ms. Jetson Orin Nano timing NOT measured.
