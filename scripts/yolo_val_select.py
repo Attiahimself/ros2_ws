@@ -26,9 +26,10 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import torch
 from ultralytics import YOLO
+from PIL import Image
 
 PRETRAINED = os.path.expanduser('~/thesis_data/yolo_offline/yolov8n.pt')
-W, H = 640, 480
+W, H = 640, 480  # default; val_items reads each image's own size (2026-10-20: 1280 x 960 camera layouts)
 THRS = [round(0.01 * i, 2) for i in range(1, 96)]
 
 
@@ -46,8 +47,9 @@ def val_items(ds):
         lab = open(os.path.join(ds, 'labels', 'val', f[:-4] + '.txt')).read().split()
         gt = None
         if lab:
+            iw, ih = Image.open(os.path.join(d, f)).size
             _, xc, yc, w, h = map(float, lab)
-            gt = ((xc - w / 2) * W, (yc - h / 2) * H, (xc + w / 2) * W, (yc + h / 2) * H)
+            gt = ((xc - w / 2) * iw, (yc - h / 2) * ih, (xc + w / 2) * iw, (yc + h / 2) * ih)
         items.append((os.path.join(d, f), gt))
     return items
 
