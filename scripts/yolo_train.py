@@ -17,7 +17,7 @@ import torch
 from ultralytics import YOLO
 
 WEIGHTS = os.path.expanduser('~/thesis_data/yolo_offline/yolov8n.pt')
-PROJECT = os.path.expanduser('~/thesis_data/yolo_train/runs')
+PROJECT = os.environ.get('YOLO_PROJECT') or os.path.expanduser('~/thesis_data/yolo_train/runs')  # YOLO_PROJECT: other runs dir (2026-10-20)
 FIXED = dict(imgsz=1280, epochs=100, patience=20, single_cls=True, flipud=0.0, device=0, plots=True, exist_ok=False)
 
 
