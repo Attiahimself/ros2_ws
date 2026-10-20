@@ -10,7 +10,12 @@ Geometry:
              u = cx - fx * y_c / x_c, v = cy - fy * z_c / x_c (bearing verified: cam_bearing_check.py)
   poses    : ego from /odom_combined (frame_id odom_combined: gz OdometryPublisher, world), SUV from
              /crossing_vehicle/odom (spawn 9, 0.8, yaw pi: world x = 9 - x, y = 0.8 - y, yaw = pi + yaw), both
-             interpolated (yaw unwrapped) to the IMAGE header stamp; base_links at z 0.0625
+             interpolated (yaw unwrapped) to the IMAGE header stamp; base_links at z 0.0625.
+             Recordings with <run_dir>/gt_pose.csv (stage2_record_pass.sh, SUV placed at a per-recording start pose):
+             the TRUE world poses of both vehicles from that file instead (z must be 0.0625 +- 1 mm), and, as in
+             yolo_autolabel.py, frames before the SUV placement took effect (excluded_pre_place; no-SUV recordings:
+             until 0.1 s after the SUV left the pose log) and before either vehicle first moves
+             (excluded_static_start) are EXCLUDED
   SUV box  : (since 2026-10-20, owner decision) all 817 vertices of the SUV visual mesh (suv.obj x 0.005, visual pose
              (0, 0, -0.0625, yaw -pi/2) in the SUV base_link; their extent is x [-0.2036, 0.2147], y [-0.1057, 0.1113],
              z [-0.0632, 0.1165]) at the true pose; vertices with x_c >= 0.05 m are projected; the 2D label is the
@@ -190,6 +195,34 @@ while r.has_next():
 ego, suv = np.array(ego), np.array(suv)
 # a no-SUV drive has a short SUV track until the removal; label it only while the SUV exists
 has_suv = len(suv) > 0 and suv[-1, 0] - suv[0, 0] > 5.0
+GT = os.path.exists(os.path.join(run_dir, 'gt_pose.csv'))
+T_READY = T_MOVE = -1.0
+if GT:
+    import json
+    PRM = json.load(open(os.path.join(run_dir, 'params.json')))
+    g = {'roboworks': [], 'crossing_vehicle': []}
+    for line in open(os.path.join(run_dir, 'gt_pose.csv')).readlines()[1:]:
+        t, nm, x, y, z, qx, qy, qz, qw = line.strip().split(',')
+        qx, qy, qz, qw = map(float, (qx, qy, qz, qw))
+        g[nm].append((float(t), float(x), float(y), math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)), float(z)))
+    zdev = max(abs(row[4] - BASE_Z) for rows in g.values() for row in rows)
+    if zdev > 1e-3:
+        sys.exit(f'{run}: true base_link z deviates {zdev:.4f} m from {BASE_Z}: refusing to label')
+    def first_motion(tab):
+        mv = np.hypot(tab[:, 1] - tab[0, 1], tab[:, 2] - tab[0, 2]) > 1e-3
+        return tab[np.argmax(mv), 0] if mv.any() else float('inf')
+    ego = np.array(g['roboworks'])[:, :4]
+    if PRM['mode'] == 'suv':
+        sg = np.array(g['crossing_vehicle'])[:, :4]
+        placed = (np.abs(sg[:, 1] - PRM['suv_x0']) < 0.01) & (np.abs(sg[:, 2] - PRM['suv_y0']) < 1e-3)
+        T_READY = sg[np.argmax(placed), 0]
+        suv = sg[sg[:, 0] >= T_READY]; has_suv = True
+        T_MOVE = min(first_motion(ego), first_motion(suv))
+    else:
+        T_READY = (g['crossing_vehicle'][-1][0] + 0.1) if g['crossing_vehicle'] else 0.0
+        suv = np.zeros((0, 4)); has_suv = False
+        T_MOVE = first_motion(ego)
+    print(f'{run}: true poses from gt_pose.csv (|z - {BASE_Z}| <= {zdev * 1e3:.3f} mm); scene ready {T_READY:.3f} s, first motion {T_MOVE:.3f} s')
 def interp(tab, t):
     return (np.interp(t, tab[:, 0], tab[:, 1]), np.interp(t, tab[:, 0], tab[:, 2]), np.interp(t, tab[:, 0], np.unwrap(tab[:, 3])))
 
@@ -209,7 +242,13 @@ for cam, mount in L['cams'].items():
         e = interp(ego, t)
         row = dict(name=name, scan_stamp=fr['scan_stamp'], stamp=f'{t:.3f}', ego_x=f'{e[0]:.4f}', ego_y=f'{e[1]:.4f}', ego_yaw=f'{e[2]:.5f}')
         status, box, vis, occ, rng = None, None, 0.0, 0.0, float('nan')
-        if not has_suv:
+        if GT and t < T_READY:
+            status = 'excluded_pre_place'
+        elif GT and t < T_MOVE:
+            status = 'excluded_static_start'
+        elif GT and not has_suv:
+            status = 'no_suv'
+        elif not has_suv:
             status = 'no_suv' if (len(suv) == 0 or t > suv[-1, 0] + 0.1) else 'excluded_pre_removal'
         elif t < suv[0, 0] or t > suv[-1, 0]:
             status = 'no_suv_pose'
