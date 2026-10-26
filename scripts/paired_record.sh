@@ -26,7 +26,9 @@ validate() {  # <dir> <mode>; prints the reason and returns 1 if the drive is un
 import sys, yaml
 m = yaml.safe_load(open(sys.argv[1] + '/bag/metadata.yaml'))['rosbag2_bagfile_information']
 c = {t['topic_metadata']['name']: t['message_count'] for t in m['topics_with_message_count']}
-need = {'/scan': 400, '/imu': 8000, '/odom_combined': 2000, '/odometry/filtered': 2000, '/pose': 50, '/map': 3}
+# /tf carries ~1 kHz model poses and the EKF's 50 Hz odom -> base_link: ~50000 per drive; 20000 catches a recorder that
+# lost /tf (2026-10-26: cam2x120 s12_suv had 3881, its replays dropped scans; added after that)
+need = {'/scan': 400, '/imu': 8000, '/odom_combined': 2000, '/odometry/filtered': 2000, '/pose': 50, '/map': 3, '/tf': 20000}
 bad = {k: c.get(k, 0) for k, v in need.items() if c.get(k, 0) < v}
 print('counts', {k: c.get(k, 0) for k in need}, 'BAD' if bad else 'ok')
 sys.exit(1 if bad else 0)
