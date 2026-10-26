@@ -16,7 +16,7 @@ Camera layouts (--layouts c1f,c2fr,c4; rs_layout_masks.py + paired_layout_offlin
 from the SUV drive with the oracle layout masks; compared with RAW and with ORACLE-B (paired), plus the share of
 ORACLE-B's recovery each layout keeps, (RAW - layout) / (RAW - ORACLE-B), per seed and from the means, and the share
 of SUV returns (ORACLE-B truth) each layout masks.
-Usage: paired_analyze.py <root> [--layouts <l1>,<l2>,...] <seed> [<seed> ...]
+Usage: paired_analyze.py <root> [--layouts <l1>,<l2>,...] [--pairs <condA>:<condB>,...] <seed> [<seed> ...]
 """
 import math, os, re, sys
 import numpy as np
@@ -26,10 +26,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import loc_score as L
 
 root, args = sys.argv[1], sys.argv[2:]
-LAYOUT_NAMES = {'c1f': '1x90 F', 'c2fr': '2x90 F+R', 'c4': '4x90 at F'}
-layouts = []
-if args[:1] == ['--layouts']:
-    layouts, args = args[1].split(','), args[2:]
+LAYOUT_NAMES = {'c1f': '1x90 F', 'c2fr': '2x90 F+R', 'c4': '4x90 at F', 'yolo_2x120': 'YOLO-2x120',
+                'yolo_2x120_seedB': 'YOLO-2x120-B', 'oracle_2x120': 'ORACLE-2x120'}
+layouts, extra_pairs = [], []
+while args[:1] in (['--layouts'], ['--pairs']):
+    if args[0] == '--layouts':
+        layouts = args[1].split(',')
+    else:  # --pairs A:B,C:D  (condition names; difference B - A)
+        extra_pairs = [tuple(x.split(':')) for x in args[1].split(',')]
+    args = args[2:]
 seeds = [int(s) for s in args]
 COND = {'RAW': ('suv', 'raw'), 'ORACLE-B': ('suv', 'oracle_b'), 'NO-SUV': ('nosuv', 'raw')}
 COND.update({LAYOUT_NAMES.get(l, l): ('suv', l) for l in layouts})
@@ -137,27 +142,41 @@ for l in layouts:
     nm = LAYOUT_NAMES.get(l, l)
     paired('RAW', nm)
     paired('ORACLE-B', nm)
+for a, b in extra_pairs:
+    paired(a, b)
 if layouts:
     print()
     print('=' * 120)
-    print('SHARE OF ORACLE-B\'S RECOVERY KEPT: (RAW - layout) / (RAW - ORACLE-B); 1 = all of it, 0 = none, per seed and from the means')
+    print('SHARE OF ORACLE-B\'S RECOVERY KEPT: (RAW - layout) / (RAW - ORACLE-B); 1 = all of it, 0 = none, per seed and from the means;'
+          ' 95 % range = 2.5 / 97.5 percentiles of the from-means ratio over 10000 bootstrap resamples of the seeds (numpy rng 0;'
+          ' resamples with RAW - ORACLE-B <= 0 dropped, their number reported)')
+    rng = np.random.default_rng(0)
+    idx = rng.integers(0, len(seeds), (10000, len(seeds)))
     for m, lab, dp in METRICS[:3] + [x for x in METRICS if x[0] == 'gs']:
         r_, b_ = vals('RAW', m), vals('ORACLE-B', m)
         for l in layouts:
             v = vals(LAYOUT_NAMES.get(l, l), m)
             per = [f'{(a - c) / (a - b):+.2f}' if a != b else 'n/a' for a, b, c in zip(r_, b_, v)]
             dm = r_.mean() - b_.mean()
-            print(f'{lab:>26} {LAYOUT_NAMES.get(l, l):>10}: from means {(r_.mean() - v.mean()) / dm:+.3f} | per seed {", ".join(per)}')
-    print('\nSHARE OF SUV RETURNS MASKED (correct / ORACLE-B truth), per seed, and wrongly masked returns')
+            d_b = r_[idx].mean(1) - b_[idx].mean(1); ok = d_b > 0
+            bs = (r_[idx].mean(1) - v[idx].mean(1))[ok] / d_b[ok]
+            lo, hi = np.percentile(bs, [2.5, 97.5])
+            print(f'{lab:>26} {LAYOUT_NAMES.get(l, l):>12}: from means {(r_.mean() - v.mean()) / dm:+.3f} [95 % {lo:+.3f} .. {hi:+.3f}; '
+                  f'dropped {int((~ok).sum())}] | per seed {", ".join(per)}')
+    print('\nSHARE OF SUV RETURNS MASKED (correct / ORACLE-B truth: SUV footprint + 0.15 m from the true poses), MASKING PRECISION '
+          '(correct / masked; a masked return outside the footprint, e.g. a grazing-wall beam, counts as wrong), per seed')
     for l in layouts:
-        sh, wr = [], []
+        sh, wr, pr, cr, mkn, trn = [], [], [], 0, 0, 0
         for s in seeds:
             ex = os.path.join(root, f's{s}_suv', 'extract')
             tr = np.load(os.path.join(ex, 'masks.npz'))['oracle_b']; mk = np.load(os.path.join(ex, f'masks_{l}.npz'))[l]
             sh.append(100 * (mk & tr).sum() / tr.sum()); wr.append(int((mk & ~tr).sum()))
-        sh = np.array(sh)
-        print(f'   {LAYOUT_NAMES.get(l, l):>10}: {sh.mean():.2f} % +- {sh.std(ddof=1):.2f} [{sh.min():.2f} .. {sh.max():.2f}] | wrong per seed '
-              f'{", ".join(map(str, wr))}')
+            pr.append(100 * (mk & tr).sum() / mk.sum() if mk.sum() else float('nan'))
+            cr += int((mk & tr).sum()); mkn += int(mk.sum()); trn += int(tr.sum())
+        sh, pr = np.array(sh), np.array(pr)
+        print(f'   {LAYOUT_NAMES.get(l, l):>12}: share masked {sh.mean():.2f} % +- {sh.std(ddof=1):.2f} [{sh.min():.2f} .. {sh.max():.2f}] '
+              f'(pooled {100 * cr / trn:.2f} %) | precision {np.nanmean(pr):.2f} % [{np.nanmin(pr):.2f} .. {np.nanmax(pr):.2f}] '
+              f'(pooled {100 * cr / mkn if mkn else float("nan"):.2f} %) | masked {mkn}, correct {cr}, wrong per seed {", ".join(map(str, wr))}')
 
 print()
 print('=' * 120)
