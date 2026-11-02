@@ -9,7 +9,9 @@
 # Optional environment: EXTRA_LARGS (more launch arguments, e.g. cameras:=front_rear_120), MODES (default
 # "suv nosuv"), SAVE_CAMS (camera topic prefixes: paired_frame_saver.py runs for the whole drive via stage1_run's
 # EXTRA hook, and the drive must have a saved frame for >= 98 % of its scans per camera).
-# Usage: [EXTRA_LARGS=.. MODES=.. SAVE_CAMS=..] paired_record.sh <root> <seed> [<seed> ...]
+# MIN_DRIVE_S (default 40 s sim) scales the message-count minimums of the validity check: a drive at ego 0.8 m/s
+# lasts ~38 s.
+# Usage: [EXTRA_LARGS=.. MODES=.. SAVE_CAMS=.. MIN_DRIVE_S=..] paired_record.sh <root> <seed> [<seed> ...]
 ROOT=$1; shift
 HERE=$(dirname "$(readlink -f "$0")")
 TOPICS="/scan /tf /tf_static /odom_combined /odometry/filtered /wheel/odom /imu /pose /map /crossing_vehicle/odom /clock"
@@ -22,13 +24,14 @@ validate() {  # <dir> <mode>; prints the reason and returns 1 if the drive is un
   grep -q "Segmentation fault" "$D/launch.log" && { echo "gz segfault"; return 1; }
   grep -q "stopped for" "$D/band_check.log" 2>/dev/null || grep -q "ego stopped" "$D/band_check.log" 2>/dev/null || {
     echo "no ego stop in band_check.log"; return 1; }
-  python3 - "$D" <<'EOF' || return 1
+  python3 - "$D" "${MIN_DRIVE_S:-40}" <<'EOF' || return 1
 import sys, yaml
 m = yaml.safe_load(open(sys.argv[1] + '/bag/metadata.yaml'))['rosbag2_bagfile_information']
 c = {t['topic_metadata']['name']: t['message_count'] for t in m['topics_with_message_count']}
 # /tf carries ~1 kHz model poses and the EKF's 50 Hz odom -> base_link: ~50000 per drive; 20000 catches a recorder that
 # lost /tf (2026-10-26: cam2x120 s12_suv had 3881, its replays dropped scans; added after that)
-need = {'/scan': 400, '/imu': 8000, '/odom_combined': 2000, '/odometry/filtered': 2000, '/pose': 50, '/map': 3, '/tf': 20000}
+T = float(sys.argv[2])  # minimum drive length, s sim (MIN_DRIVE_S, default 40)
+need = {'/scan': 10 * T, '/imu': 200 * T, '/odom_combined': 50 * T, '/odometry/filtered': 50 * T, '/pose': 50, '/map': 2 if T < 40 else 3, '/tf': 500 * T}
 bad = {k: c.get(k, 0) for k, v in need.items() if c.get(k, 0) < v}
 print('counts', {k: c.get(k, 0) for k in need}, 'BAD' if bad else 'ok')
 sys.exit(1 if bad else 0)
