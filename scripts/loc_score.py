@@ -19,7 +19,7 @@ GHOST CELLS: every /map. SLAM's map is in slam_map, whose origin is the EKF's st
   every occupied (>= 65) cell centre is mapped into world coordinates with the same alignment A before the SUV-lane
   test y 0.5..1.1, -9.8 < x < 9.8. Per source: count per map (map time = /clock at receipt for replays, header stamp
   for live bags), peak, ghost-seconds = sum of count x time to the next map, first ghost, lane clear (first map
-  after which the lane stays 0). Geometry check of the same transform: share of the final map's occupied cells
+  after which the lane stays 0), lane_x = world x of the lane cells per map. Geometry check of the same transform: share of the final map's occupied cells
   within 0.10 m of a known static surface (walls, parked boxes).
 Usage: loc_score.py <replay.npz | run_dir> [...]
 """
@@ -148,13 +148,15 @@ def score(d):
         out['ekf'] = s
     if d['maps'] and 'A' in out:
         ax, ay, aw = (float(v) for v in out['A'])
-        ser = []
+        ser, lane_x = [], []
         for k, (tm, h, w, ox, oy, res, data) in enumerate(d['maps']):
             gg = np.asarray(data).reshape(h, w).astype(int)
             ys, xs = np.nonzero(gg >= 65)
             mx, my = ox + (xs + 0.5) * res, oy + (ys + 0.5) * res
             wx, wy = ax + np.cos(aw) * mx - np.sin(aw) * my, ay + np.sin(aw) * mx + np.cos(aw) * my
-            ser.append((tm, int(((wy >= 0.5) & (wy <= 1.1) & (wx > -9.8) & (wx < 9.8)).sum())))
+            lane = (wy >= 0.5) & (wy <= 1.1) & (wx > -9.8) & (wx < 9.8)
+            ser.append((tm, int(lane.sum())))
+            lane_x.append(wx[lane])
             if k == len(d['maps']) - 1:
                 dist = np.min([np.hypot(np.maximum(np.maximum(r[0] - wx, wx - r[1]), 0),
                                         np.maximum(np.maximum(r[2] - wy, wy - r[3]), 0)) for r in RECTS], axis=0)
@@ -163,7 +165,7 @@ def score(d):
         tm = np.array([a for a, _ in ser]); n = np.array([b for _, b in ser])
         dt = np.diff(np.append(tm, tm[-1]))
         nz = np.nonzero(n)[0]
-        out['ghost'] = dict(series=ser, nmaps=len(ser), dtmed=float(np.median(np.diff(tm))) if len(tm) > 1 else float('nan'),
+        out['ghost'] = dict(series=ser, lane_x=lane_x, nmaps=len(ser), dtmed=float(np.median(np.diff(tm))) if len(tm) > 1 else float('nan'),
                             peak=int(n.max()), gs=float(np.sum(n * dt)),
                             t_first=float(tm[nz[0]]) if len(nz) else float('nan'),
                             t_clear=(float(tm[nz[-1] + 1]) if nz[-1] + 1 < len(tm) else float('nan')) if len(nz) else float('nan'))
