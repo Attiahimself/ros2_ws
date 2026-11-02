@@ -14,6 +14,7 @@ phase (no parked phase without a t_suv_stop). NO-SUV uses the t_suv_stop of its 
   gs_moving    : ghost-seconds = sum over moving-phase maps of cells x time to the next map, the only ghost-seconds figure
   peak_moving  : highest cell count in a moving-phase map
   parked_cell_s, parked_peak, parked_final: same sum, peak, and last-map count in the parked phase, not called ghosts
+  lane_final   : lane cells in the last map of the replay, whatever the phase
   parked_car_cell_s, parked_trail_cell_s: parked_cell_s split by world x: within 0.5 m of the SUV's rest x (the car itself) or not
 Writes <out>/per_run.csv, per_drive.csv, masks.csv, series.npz (error, along-track and ghost series per run, for the plots).
 Usage: speed_analyze.py <root> <a5_root> <out_dir> <seed> [<seed> ...]
@@ -60,7 +61,7 @@ def drive_facts(d, ev, es, sv, ss):
 
 
 FIELDS = ['setting', 'seed', 'cond', 'rms', 'final', 'max', 'hfinal', 'hmax', 'atfinal', 'atmean', 'ekf_rms', 'ekf_final', 'poses', 'scans_rx', 'poses_in_range', 't_stop',
-          'gs_all', 'gs_moving', 'peak_moving', 'parked_s', 'parked_cell_s', 'parked_peak', 'parked_final', 'parked_car_cell_s', 'parked_trail_cell_s', 'nmaps', 'final_occ', 'final_on_static']
+          'gs_all', 'gs_moving', 'peak_moving', 'parked_s', 'parked_cell_s', 'parked_peak', 'parked_final', 'parked_car_cell_s', 'parked_trail_cell_s', 'lane_final', 'nmaps', 'final_occ', 'final_on_static']
 DF = ['setting', 'seed', 'mode', 'path', 'ego_speed', 'suv_speed', 'live_rms', 'live_poses', 'band', 'imu_lead', 'drawn', 't_suv_stop', 'rest_x', 'in_range_s', 'range_first', 'range_last', 'rec_end', 'clear_ego', 'clear_suv', 'min_gap', 't_pass', 'brake_ego', 'brake_suv']
 pr = csv.DictWriter(open(os.path.join(out, 'per_run.csv'), 'w', newline=''), FIELDS); pr.writeheader()
 pd = csv.DictWriter(open(os.path.join(out, 'per_drive.csv'), 'w', newline=''), DF); pd.writeheader()
@@ -103,7 +104,7 @@ for sc, ev, sv, es, ss in SET:
                        gs_all=g['gs'], gs_moving=float((n * dt)[mov].sum()), peak_moving=int(n[mov].max()) if mov.any() else 0,
                        parked_s=float(dt[park].sum()), parked_cell_s=float((n * dt)[park].sum()), parked_peak=int(n[park].max()) if park.any() else 0,
                        parked_final=int(n[-1]) if park.any() else 0, parked_car_cell_s=float((car * dt)[park].sum()), parked_trail_cell_s=float(((n - car) * dt)[park].sum()),
-                       nmaps=g['nmaps'], final_occ=o.get('final_map_occ'), final_on_static=o.get('final_map_on_static'))
+                       lane_final=int(n[-1]), nmaps=g['nmaps'], final_occ=o.get('final_map_occ'), final_on_static=o.get('final_map_on_static'))
             pr.writerow(row)
             k = f'{sc}_{s}_{c}'
             series[k + '_t'] = sl['t'][::10]; series[k + '_e'] = sl['e'][::10]; series[k + '_at'] = sl['at'][::10]; series[k + '_gt'] = tm; series[k + '_gn'] = n
