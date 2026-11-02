@@ -89,7 +89,7 @@ S1 | front: hits 94/94, lowest conf 0.905, median IoU 0.980, FP 0 on 707 frames 
 S2 | front: hits 64/64, lowest conf 0.901, median IoU 0.980, FP 0 on 376 frames | rear: hits 64/64, lowest conf 0.908, median IoU 0.979, FP 0 on 226 frames
 S3 | front: hits 172/172, lowest conf 0.884, median IoU 0.980, FP 0 on 680 frames | rear: hits 172/172, lowest conf 0.905, median IoU 0.978, FP 0 on 502 frames
 S4 | front: hits 94/94, lowest conf 0.904, median IoU 0.980, FP 0 on 714 frames | rear: hits 186/186, lowest conf 0.907, median IoU 0.973, FP 0 on 393 frames
-  1033 / 1033 hits, lowest conf 0.884, 0 false positives on 3991 frames, including the 405 labelled frames at ego 0.8 m/s
+  1029 / 1029 hits, lowest conf 0.884, 0 false positives on 3991 frames, including the 405 labelled frames at ego 0.8 m/s
   (one seed, dry-run data, simulation: the frames look alike at any speed, the camera has no motion blur or rolling shutter).
 
 Batch plan (step 2, NOT started):
