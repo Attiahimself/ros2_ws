@@ -14,6 +14,7 @@ into the camera frame (mount x, y, yaw; x_c forward, y_c left); u = cx - fx y_c 
 x1 <= u <= x2; nearest = min x_c inside that box; masked if x_c <= nearest + gate. Union over the boxes of all
 cameras.
 Writes <run_dir>/extract/masks_<name>.npz (key <name>, boolean scans x beams, stamps) for drift_make_bags.py --masks,
+extract/dets_<name>.csv for YOLO (one row per detection at or above the threshold: cam, frame, scan_stamp, conf, x1..y2),
 and prints masked / correct / wrong vs the ORACLE-B truth (extract/masks.npz oracle_b: SUV footprint + 0.15 m from the
 true poses; a grazing-wall beam can only count as wrong, never as an SUV point).
 Usage: cam_yolo_masks.py <run_dir> <label_root> <name> yolo <weights.pt> <thr> [gate]
@@ -45,6 +46,7 @@ if kind == 'yolo':
     model = YOLO(weights)
 mask = np.zeros((N, M), bool)
 n_boxes = {c: 0 for c in CAMS}; n_frames = {c: 0 for c in CAMS}
+dets = []
 t0 = time.perf_counter()
 for i in range(N):
     ang = z['angle_min'][i] + z['angle_inc'][i] * np.arange(M)
@@ -59,6 +61,7 @@ for i in range(N):
         if kind == 'yolo':
             res = model.predict(os.path.join(run, f'frames_{cam}', f'{k:05d}.png'), imgsz=1280, conf=THR, device=0, verbose=False)[0]
             boxes = [(b[0], b[2]) for b in res.boxes.xyxy.cpu().numpy()]
+            dets += [(cam, k, f'{stamps[i]:.3f}', f'{c:.4f}', *(f'{v:.2f}' for v in b)) for c, b in zip(res.boxes.conf.cpu().tolist(), res.boxes.xyxy.cpu().tolist())]
         else:
             m = meta[cam].get(fname)
             boxes = [(float(m['x1']), float(m['x2']))] if m and m.get('x1') else []
@@ -78,6 +81,9 @@ out = os.path.join(run, 'extract', f'masks_{name}.npz')
 if os.path.exists(out):
     sys.exit(f'{out} exists, refusing to overwrite')
 np.savez_compressed(out, stamps=stamps, **{name: mask})
+if kind == 'yolo':
+    with open(os.path.join(run, 'extract', f'dets_{name}.csv'), 'w', newline='') as f:
+        csv.writer(f).writerows([('cam', 'frame', 'scan_stamp', 'conf', 'x1', 'y1', 'x2', 'y2')] + dets)
 tr, mk = int(truth.sum()), int(mask.sum()); cor = int((mask & truth).sum())
 print(f'{rec} {name} ({kind}{", thr " + str(THR) if kind == "yolo" else ""}, gate {GATE}): scans {N}, frames used {n_frames}, boxes {n_boxes}; '
       f'truth {tr}, masked {mk}, correct {cor}, wrong {mk - cor}; share of SUV returns masked {100 * cor / tr:.2f} %, precision '

@@ -11,7 +11,8 @@ Source: a replay log (<dir>/replay.npz from drift_replay_logger.py) or a live dr
   alignment A = G(t0) o E(t0)^-1 at t0 = the first true-pose stamp at or after the first C stamp; E' = A o E.
   window t0 .. t_stop + 5 s, t_stop = first true-pose stamp with x > 7 and |vx| < 1 mm/s (ego stopped).
   error  |xy(E') - xy(G)|: RMS (main metric), final (last sample), max; heading error wrap(yaw(E') - yaw(G)): final,
-        max |.|.
+        max |.|. Signed along-track error: (xy(E') - xy(G)) along the true heading, + = the estimate is ahead of the truth:
+        final, mean. Per-sample series t, e, at in the slam dict.
   EKF   O alone, aligned at its first sample, window first O stamp .. t_stop + 5 s (stage1_check_ekf_slam.py).
   scans processed: /pose messages SLAM Toolbox published (one per processed scan; replay or live bag).
 GHOST CELLS: every /map. SLAM's map is in slam_map, whose origin is the EKF's start pose, not the world origin, so
@@ -119,8 +120,10 @@ def score(d):
         Ea = compose(A, E)
         e = np.hypot(Ea[0] - G[0], Ea[1] - G[1])
         h = np.degrees(wrap(Ea[2] - G[2]))
+        at = (Ea[0] - G[0]) * np.cos(G[2]) + (Ea[1] - G[1]) * np.sin(G[2])
         return A, dict(rms=float(np.sqrt(np.mean(e ** 2))), final=float(e[-1]), max=float(e.max()),
-                       hfinal=float(h[-1]), hmax=float(np.abs(h).max()), n=len(e))
+                       hfinal=float(h[-1]), hmax=float(np.abs(h).max()), n=len(e),
+                       atfinal=float(at[-1]), atmean=float(at.mean()), e=e, at=at)
 
     if len(d['slam']):
         sl = _last_per_stamp(d['slam'])
@@ -135,7 +138,7 @@ def score(d):
         else:
             E = compose(C, G)
         A, s = errors(E, G)
-        s.update(t0=float(tt[0]), t_end=float(tt[-1]), held=int(np.sum(tt > sl[-1, 0])), c_last=tuple(sl[-1, 1:]))
+        s.update(t=tt, t0=float(tt[0]), t_end=float(tt[-1]), held=int(np.sum(tt > sl[-1, 0])), c_last=tuple(sl[-1, 1:]))
         out['slam'], out['A'] = s, A
     if len(d['odom_bl']):
         ob = _last_per_stamp(d['odom_bl'])

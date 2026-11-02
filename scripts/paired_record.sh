@@ -10,8 +10,9 @@
 # "suv nosuv"), SAVE_CAMS (camera topic prefixes: paired_frame_saver.py runs for the whole drive via stage1_run's
 # EXTRA hook, and the drive must have a saved frame for >= 98 % of its scans per camera).
 # MIN_DRIVE_S (default 40 s sim) scales the message-count minimums of the validity check: a drive at ego 0.8 m/s
-# lasts ~38 s.
-# Usage: [EXTRA_LARGS=.. MODES=.. SAVE_CAMS=.. MIN_DRIVE_S=..] paired_record.sh <root> <seed> [<seed> ...]
+# lasts ~38 s. MAX_ATTEMPTS (default 3) caps the attempts per drive. POST_CHECK (a command, called with <dir> <mode>
+# after the validity check passed; nonzero exit = the drive failed) adds checks that need the finished recording.
+# Usage: [EXTRA_LARGS=.. MODES=.. SAVE_CAMS=.. MIN_DRIVE_S=.. MAX_ATTEMPTS=.. POST_CHECK=..] paired_record.sh <root> <seed> [<seed> ...]
 ROOT=$1; shift
 HERE=$(dirname "$(readlink -f "$0")")
 TOPICS="/scan /tf /tf_static /odom_combined /odometry/filtered /wheel/odom /imu /pose /map /crossing_vehicle/odom /clock"
@@ -56,13 +57,14 @@ EOF2
 for S in "$@"; do
   for M in ${MODES:-suv nosuv}; do
     D="$ROOT/s${S}_$M"
-    for attempt in 1 2 3; do
+    for attempt in $(seq 1 ${MAX_ATTEMPTS:-3}); do
       if [ "$M" = nosuv ]; then export PROBE="bash $HERE/stage2_place_suv.sh remove" PROBE_AT=2; else unset PROBE PROBE_AT; fi
       if [ -n "${SAVE_CAMS:-}" ]; then export EXTRA="python3 $HERE/paired_frame_saver.py $D $SAVE_CAMS"; else unset EXTRA; fi
       echo "$(ts) seed $S $M attempt $attempt"
       bash "$HERE/stage1_run.sh" "$D" --until-stop "rviz:=false slam:=true seed:=$S ${EXTRA_LARGS:-}" $TOPICS > "$D.console.txt" 2>&1
       tail -2 "$D.console.txt"
       R=$(validate "$D" "$M"); OK=$?
+      if [ $OK -eq 0 ] && [ -n "${POST_CHECK:-}" ]; then R="$R | $($POST_CHECK "$D" "$M" 2>&1)"; OK=$?; fi
       echo "$(ts)   validate: $R"
       [ $OK -eq 0 ] && break
       mv "$D" "${D}_failed$attempt"; mv "$D.console.txt" "${D}_failed$attempt.console.txt"
