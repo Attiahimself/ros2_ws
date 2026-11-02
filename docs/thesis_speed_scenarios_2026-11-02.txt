@@ -1,0 +1,101 @@
+SPEED SCENARIOS ON THE REALISTIC STACK WITH 2 x 120 DEG CAMERAS - raw evidence, 2026-11-02
+==========================================================================================
+Owner request (2026-11-02): head-on scenario, (ego, SUV) speed: S1 (0.8, 0.3), S2 (0.8, 0.8), S3 (0.3, 0.3), S4 (0.3, 0.8)
+m/s; the 0.5 / 0.5 A5 result (docs/thesis_cam2x120_2026-10-14.txt) is the reference and is not rerun.
+Step 1 dry runs (this section), STOP; step 2 recordings; step 3 conditions and comparison.
+Driver: NVIDIA 595.99.02. Data: ~/thesis_data/speed/dry/.
+
+
+STEP 1. DRY RUNS (VERIFIED; batch not started)
+----------------------------------------------
+Launch arguments (package commit, defaults unchanged, live default run logs 0.5 m/s, 7.62, 16.62): ego_speed, ego_stop_x,
+suv_speed, suv_stop_odom_x, so the batch keeps the A5 protocol (paired_record.sh: launch's own drivers, seed:=S, live SLAM,
+cameras:=front_rear_120, frame saver).
+Stop points, existing rule (stage2_stop_points.py: 0.75 m wall clearance, coast 5 v^2, reach 0.3812 m):
+  v 0.8: ego stop_x 5.669, SUV stop world x -5.669 (stop_odom_x 14.669)
+  v 0.3: ego stop_x 8.419, SUV stop world x -8.419 (stop_odom_x 17.419)
+Dry runs: ~/thesis_data/speed/dry/S1..S4: batch protocol, seed 901 (not in 1-20), fixed wall time so BOTH cars reach rest.
+scripts/speed_dryrun_check.py; raw output (dry_check.txt):
+S1: commanded ego 0.8, SUV 0.3 m/s; drivers logged [('Crossing vehicle', '0.3', '17.419'), ('Ego vehicle', '0.8', '5.669')]; stop-trigger lines [('ego', '5.677'), ('crossing', '17.421')]
+  start: ego moves at 1.48 s, SUV at 0.88 s; plateau speed ego 0.800, SUV 0.300 m/s
+  stop trigger: ego 23.36 s (x 5.669), SUV 59.98 s (odom 17.419, world -8.419); last poses ego x 8.908 (t 81.5), SUV x -8.887 (t 81.5)
+  at rest at the end: ego True, SUV True; wall clearance ego 0.711 m, SUV 0.732 m (target 0.75)
+  contact: min footprint gap ego-SUV 1.238 m at t 20.64; ego to parked boxes min 0.369 m, SUV to parked boxes min 0.369 m; side walls: ego 0.669 m, SUV 0.669 m; lateral drift ego 0.0000, SUV 0.0000 m
+  speed dip before the stop trigger: ego plateau - min 0.000 m/s, SUV 0.000 m/s
+  pass: level 19.84 s, complete 20.66 s (ego x 3.52, SUV x 3.37); margin to braking: ego 2.70 s / 2.15 m, SUV 39.32 s / 11.79 m
+  SUV within 12 m of the laser: 9.20..41.56 s (32.4 s of the recording)
+  health: /scan 815, /tf 88795, /pose 119, /map 8, frames {'camera_front': 809, 'camera_rear': 809}; segfault 0, ego stop time (scorer) 31.40 s; SLAM RMS 0.1255, final 0.1902, heading final -0.153; EKF RMS 0.2230
+S2: commanded ego 0.8, SUV 0.8 m/s; drivers logged [('Crossing vehicle', '0.8', '14.669'), ('Ego vehicle', '0.8', '5.669')]; stop-trigger lines [('crossing', '14.671'), ('ego', '5.670')]
+  start: ego moves at 1.08 s, SUV at 1.09 s; plateau speed ego 0.800, SUV 0.800 m/s
+  stop trigger: ego 22.96 s (x 5.669), SUV 22.95 s (odom 14.669, world -5.669); last poses ego x 8.890 (t 47.0), SUV x -8.889 (t 47.0)
+  at rest at the end: ego True, SUV True; wall clearance ego 0.729 m, SUV 0.730 m (target 0.75)
+  contact: min footprint gap ego-SUV 1.238 m at t 15.94; ego to parked boxes min 0.369 m, SUV to parked boxes min 0.369 m; side walls: ego 0.669 m, SUV 0.669 m; lateral drift ego 0.0000, SUV 0.0000 m
+  speed dip before the stop trigger: ego plateau - min 0.000 m/s, SUV 0.000 m/s
+  pass: level 15.40 s, complete 15.96 s (ego x 0.07, SUV x -0.08); margin to braking: ego 7.00 s / 5.60 m, SUV 6.99 s / 5.59 m
+  SUV within 12 m of the laser: 8.06..23.24 s (15.2 s of the recording)
+  health: /scan 470, /tf 51214, /pose 119, /map 4, frames {'camera_front': 465, 'camera_rear': 465}; segfault 0, ego stop time (scorer) 30.98 s; SLAM RMS 0.1346, final 0.1928, heading final +0.315; EKF RMS 0.2216
+S3: commanded ego 0.3, SUV 0.3 m/s; drivers logged [('Crossing vehicle', '0.3', '17.419'), ('Ego vehicle', '0.3', '8.419')]; stop-trigger lines [('crossing', '17.424'), ('ego', '8.425')]
+  start: ego moves at 1.10 s, SUV at 1.09 s; plateau speed ego 0.300, SUV 0.300 m/s
+  stop trigger: ego 60.22 s (x 8.419), SUV 60.21 s (odom 17.419, world -8.419); last poses ego x 8.878 (t 81.8), SUV x -8.878 (t 81.8)
+  at rest at the end: ego True, SUV True; wall clearance ego 0.740 m, SUV 0.740 m (target 0.75)
+  contact: min footprint gap ego-SUV 1.238 m at t 32.34; ego to parked boxes min 0.369 m, SUV to parked boxes min 0.369 m; side walls: ego 0.669 m, SUV 0.669 m; lateral drift ego 0.0000, SUV 0.0000 m
+  speed dip before the stop trigger: ego plateau - min 0.000 m/s, SUV 0.000 m/s
+  pass: level 30.88 s, complete 32.36 s (ego x 0.07, SUV x -0.07); margin to braking: ego 27.86 s / 8.35 m, SUV 27.85 s / 8.35 m
+  SUV within 12 m of the laser: 11.36..51.80 s (40.5 s of the recording)
+  health: /scan 818, /tf 89172, /pose 129, /map 8, frames {'camera_front': 813, 'camera_rear': 813}; segfault 0, ego stop time (scorer) 63.24 s; SLAM RMS 0.1057, final 0.1689, heading final -0.240; EKF RMS 0.2186
+S4: commanded ego 0.3, SUV 0.8 m/s; drivers logged [('Crossing vehicle', '0.8', '14.669'), ('Ego vehicle', '0.3', '8.419')]; stop-trigger lines [('crossing', '14.689'), ('ego', '8.419')]
+  start: ego moves at 1.10 s, SUV at 1.09 s; plateau speed ego 0.300, SUV 0.800 m/s
+  stop trigger: ego 60.20 s (x 8.419), SUV 22.98 s (odom 14.669, world -5.669); last poses ego x 8.882 (t 81.9), SUV x -8.923 (t 81.9)
+  at rest at the end: ego True, SUV True; wall clearance ego 0.736 m, SUV 0.696 m (target 0.75)
+  contact: min footprint gap ego-SUV 1.238 m at t 20.42; ego to parked boxes min 0.369 m, SUV to parked boxes min 0.369 m; side walls: ego 0.669 m, SUV 0.669 m; lateral drift ego 0.0000, SUV 0.0000 m
+  speed dip before the stop trigger: ego plateau - min 0.000 m/s, SUV 0.000 m/s
+  pass: level 19.62 s, complete 20.44 s (ego x -3.51, SUV x -3.65); margin to braking: ego 39.76 s / 11.93 m, SUV 2.54 s / 2.02 m
+  SUV within 12 m of the laser: 8.98..41.74 s (32.8 s of the recording)
+  health: /scan 819, /tf 89280, /pose 129, /map 8, frames {'camera_front': 814, 'camera_rear': 814}; segfault 0, ego stop time (scorer) 63.24 s; SLAM RMS 0.0412, final 0.0689, heading final +0.042; EKF RMS 0.2144
+
+  Summary:
+                        S1 (0.8, 0.3)  S2 (0.8, 0.8)  S3 (0.3, 0.3)  S4 (0.3, 0.8)
+  wall clearance ego    0.711 m        0.729 m        0.740 m        0.736 m
+  wall clearance SUV    0.732 m        0.730 m        0.740 m        0.696 m
+  min gap ego-SUV       1.238 m        1.238 m        1.238 m        1.238 m       (no contact; lateral drift 0.0000 m)
+  speed dip after ramp  0.000          0.000          0.000          0.000
+  pass complete         20.66 s        15.96 s        32.36 s        20.44 s
+  margin to first brake 2.70 s, 2.15 m 7.0 s, 5.6 m   27.9 s, 8.35 m 2.54 s, 2.02 m
+  SUV in LiDAR range    32.4 s         15.2 s         40.5 s         32.8 s
+  ego stop (scorer)     31.40 s        30.98 s        63.24 s        63.24 s
+  The ego at 0.8 m/s reaches 0.800 m/s after its 8 s ramp (0.1 m/s^2), first time this speed ran; clearance 0.711 / 0.729 m
+  (0.75 target; the shortfall is the stop trigger firing one odometry sample late, as in 2026-10-06: 0.711 / 0.721 m).
+  In every scenario the pass completes before either car starts braking.
+  Notes for the batch:
+  - until-stop recordings end ~8 s after the ego stops. S1: the recording ends at ~39 s with the SUV still driving (it stops at
+    ~63 s) and still in LiDAR range until 41.6 s, so "time in range" is cut at the recording's end. Inside the scoring window
+    (ends ego stop + 5 s) nothing changes: the ego is at rest and SLAM's travel gate takes no scans.
+  - S4: the SUV reaches its rest position (x -8.9) at ~31 s and stays in LiDAR range until ~41.7 s, as a real parked car. Final
+    live map of the dry run: 0 cells in the lane (ghost_dry.txt; live maps every ~10 s, coarse):
+live maps of the dry runs (map timer ~10 s, so coarse): ghost cells in the SUV lane per map, world coordinates via A; cells near the SUV rest position (x -8.9 +- 0.6) separately in the final map
+S1: series 9s:0 19s:11 29s:0 39s:0 49s:0 59s:0 69s:0 79s:0 | final map (t 79 s): 0 band cells, of them x < -8.0: 0, x range -
+S2: series 9s:0 19s:0 29s:0 39s:0 | final map (t 39 s): 0 band cells, of them x < -8.0: 0, x range -
+S3: series 9s:0 19s:13 29s:4 39s:0 49s:0 59s:0 69s:0 79s:0 | final map (t 79 s): 0 band cells, of them x < -8.0: 0, x range -
+S4: series 9s:0 19s:10 29s:0 39s:0 49s:0 59s:0 69s:0 79s:0 | final map (t 79 s): 0 band cells, of them x < -8.0: 0, x range -
+  - Drive length ego 0.8: ~39 s, so paired_record.sh needs MIN_DRIVE_S=33 for these drives (default 40 unchanged otherwise).
+
+A4 training data vs these speeds (train_rec/plan.csv):
+  train: ego 0.3, 0.4, 0.5, 0.7 m/s; SUV 0.3, 0.5, 0.8 m/s. S3 (0.3, 0.3) and S4 (0.3, 0.8): 2 training recordings each.
+  NOT COVERED: ego 0.8 m/s (training maximum 0.7), so S1 and S2 have no exact match; nearest (0.7, 0.3), (0.7, 0.8) are in
+  training. Closing speed: S2 1.6 m/s vs training maximum 1.5. Not retrained (owner rule).
+  Measured on the dry runs, seed A, threshold 0.458, FP32 (yolo_dry_check.txt):
+YOLO seed A (thr 0.458, FP32, imgsz 1280) on the dry-run frames, labelled frames: hit = IoU >= 0.5; negative frames: not_in_view
+S1 | front: hits 94/94, lowest conf 0.905, median IoU 0.980, FP 0 on 707 frames | rear: hits 183/183, lowest conf 0.902, median IoU 0.968, FP 0 on 393 frames
+S2 | front: hits 64/64, lowest conf 0.901, median IoU 0.980, FP 0 on 376 frames | rear: hits 64/64, lowest conf 0.908, median IoU 0.979, FP 0 on 226 frames
+S3 | front: hits 172/172, lowest conf 0.884, median IoU 0.980, FP 0 on 680 frames | rear: hits 172/172, lowest conf 0.905, median IoU 0.978, FP 0 on 502 frames
+S4 | front: hits 94/94, lowest conf 0.904, median IoU 0.980, FP 0 on 714 frames | rear: hits 186/186, lowest conf 0.907, median IoU 0.973, FP 0 on 393 frames
+  1033 / 1033 hits, lowest conf 0.884, 0 false positives on 3991 frames, including the 405 labelled frames at ego 0.8 m/s
+  (one seed, dry-run data, simulation: the frames look alike at any speed, the camera has no motion blur or rolling shutter).
+
+Batch plan (step 2, NOT started):
+  ~/thesis_data/speed/: seeds 1-20, 80 SUV drives (4 scenarios) + 40 NO-SUV drives (20 at ego 0.8 with ego stop 5.669, 20 at ego
+  0.3 with ego stop 8.419); the NO-SUV drive of a seed pairs with both SUV drives at that ego speed. paired_record.sh validity:
+  /tf count, message counts (MIN_DRIVE_S=33 at ego 0.8), SUV removal, frames; offline: SUV-band returns 0 on NO-SUV, IMU leading
+  bit-identical samples per pair.
+  Estimated run time, unattended: recordings ~2.5 h; masks ~30 min; replays 360 (4 conditions x 80 + 40 NO-SUV) ~7 h; analysis
+  ~1 h: about 11 h. Disk about 30-35 GB of 94 GB free.
