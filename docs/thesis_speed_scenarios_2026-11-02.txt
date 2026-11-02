@@ -99,3 +99,34 @@ Batch plan (step 2, NOT started):
   bit-identical samples per pair.
   Estimated run time, unattended: recordings ~2.5 h; masks ~30 min; replays 360 (4 conditions x 80 + 40 NO-SUV) ~7 h; analysis
   ~1 h: about 11 h. Disk about 30-35 GB of 94 GB free.
+
+
+STEP 2. RECORDINGS (VERIFIED; owner go 2026-11-02; 19:05-21:24, unattended)
+----------------------------------------------------------------------------
+Owner rules: re-record a failed drive once, keep the failed attempt, stop above 3 failed drives. ORACLE-2x120 dropped.
+scripts/speed_batch_record.sh (root ~/thesis_data/speed/run; log batch.log), scripts/speed_drive_check.py on every drive.
+Result: 120 / 120 valid drives (80 SUV, 40 NO-SUV); 3 failed attempts (limit not exceeded), each passed on its re-record, none
+failed twice. Driver 595.99.02 on all seeds. No leftover process after the batch.
+Failed attempts, kept:
+  S1/s8_suv_failed1          /tf 1335 messages in the bag (needed 16500, normal ~44000): recorder lost /tf, other topics complete;
+                             same failure as cam2x120 s12_suv (2026-10-26), cause in the recorder NOT VERIFIED
+  S1/s11_suv_failed1         frames.csv missing: paired_frame_saver.py died mid-drive in rclpy take_message
+                             ("RuntimeError: Unable to convert call argument to Python object"); bag complete
+  nosuv_e03/s19_nosuv_failed1 frames.csv missing: same RuntimeError; bag complete
+  No gz segfault, no missing ego stop, no failed SUV removal in this batch.
+Per-drive checks, ranges over the valid drives:
+  group       /tf min..max     /scan min..max   minimum required (/tf, /scan)
+  nosuv_e08   43188..43883     398..403         16500, 330
+  nosuv_e03   78263..80374     718..738         30000, 600
+  S1          42693..44660     392..410         16500, 330
+  S2          43188..44714     397..411         16500, 330
+  S3          78362..80455     719..739         30000, 600
+  S4          77948..79430     716..729         30000, 600
+  SUV-band returns (drift_extract.py): 0 on all 40 NO-SUV drives, >= 100 on all 80 SUV drives. Drawn wheel errors equal in all 80 pairs.
+  Leading bit-identical IMU samples, 80 SUV / NO-SUV pairs: 10..125, median 21.
+Changes made to the check during the batch, disclosed:
+  - SUV-band source: from extract, not the live band_check.log, BEFORE the batch. The live count ignores the laser mount and counts
+    the end wall with the ego parked: A5 s1_nosuv 92 live, 0 extracted.
+  - IMU pass mark lowered from >= 10 to >= 1 leading sample after seed 1 (no drive had failed): one sample of six identical doubles
+    already proves equal biases, and 10 was an arbitrary figure of mine that S4 seed 1 met exactly. No drive in the batch had fewer than
+    10, so the change altered no result.

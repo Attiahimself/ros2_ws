@@ -5,8 +5,10 @@ after its message-count, /tf, frame and SUV-removal checks). ROS 2 Humble system
   SUV band   : SUV-band returns of drift_extract.py (run here; laser mount applied): 0 on a NO-SUV drive, >= 100 on an SUV
                drive. Not band_check.log: the live count ignores the mount and counts the end wall once the ego is parked
                (A5 s1_nosuv: 92 live, 0 extracted)
-  pair (SUV drives): seed_imu_check.py against the NO-SUV drive of that seed and ego speed: >= 10 leading bit-identical IMU
-               samples (same per-run biases; A5 pairs: 20..131), and the same drawn wheel errors. Output kept as <dir>/seed_imu.txt
+  pair (SUV drives): seed_imu_check.py against the NO-SUV drive of that seed and ego speed: >= 1 leading bit-identical IMU
+               sample (six identical doubles cannot happen by chance: same per-run biases; how many follow depends only on when
+               the LiDAR thread first draws from the shared generator; A5 pairs 20..131, S4 seed 1: 10), and the same drawn
+               wheel errors. Output kept as <dir>/seed_imu.txt
 Prints one line; exit 1 if any check fails.
 Usage: speed_drive_check.py <ego_speed> <ego_stop_x> <suv_speed> <suv_stop_odom_x> <nosuv_root> <run_dir> <suv|nosuv>
 """
@@ -41,7 +43,7 @@ if mode == 'suv':
         g = re.search(r'leading bit-identical samples (\d+)', o)
         lead = int(g.group(1)) if g else -1
         msg.append(f'IMU leading {lead}')
-        if lead < 10:
+        if lead < 1:
             bad.append(f'IMU leading {lead}')
         dr = [re.search(r'scale error ([-+\d.]+) %, steering bias ([-+\d.]+) deg', open(os.path.join(x, 'launch.log')).read()) for x in (d, p)]
         if not all(dr) or dr[0].groups() != dr[1].groups():
