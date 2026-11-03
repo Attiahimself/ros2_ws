@@ -125,7 +125,7 @@ for st in ALL:
         rows.append([lab, fp(np.nanmean(v), 3) if np.isfinite(v).any() else 'n/a', fp(np.nanmin(v), 3) if np.isfinite(v).any() else 'n/a', fp(np.nanmax(v), 3) if np.isfinite(v).any() else 'n/a'])
     v = col(st, 'RAW', 'poses_in_range'); rows.append(['scans processed with the SUV in range (RAW)', fp(v.mean(), 1), fp(v.min(), 0), fp(v.max(), 0)])
     v = dcol(st, 'brake_ego') - dcol(st, 't_pass'); v2 = dcol(st, 'brake_suv') - dcol(st, 't_pass')
-    rows.append(['pass complete to first brake s', fp(np.nanmean(np.minimum(v, v2)), 2), fp(np.nanmin(np.minimum(v, v2)), 2), fp(np.nanmax(np.minimum(v, v2)), 2)])
+    rows.append(['pass complete to first brake s', fp(np.nanmean(np.fmin(v, v2)), 2), fp(np.nanmin(np.fmin(v, v2)), 2), fp(np.nanmax(np.fmin(v, v2)), 2)])
     w(table(['drive fact', 'mean', 'min', 'max'], rows))
 
 # ---------- section 5
@@ -145,6 +145,7 @@ for st in ALL:
     a, l, h, dr_ = recovery(st); g = col(st, 'RAW', 'rms').mean() - col(st, 'ORACLE-B', 'rms').mean()
     rows.append([st, f'{g:+.4f}', f'{a:.3f}', f'[{l:.3f}, {h:.3f}]', dr_])
 w(table(['setting', 'RAW - ORACLE-B m', 'share kept', '95 % range', 'resamples dropped'], rows))
+w('Share = (RAW - YOLO-2x120) / (RAW - ORACLE-B) of the means. A resample is dropped when its RAW - ORACLE-B is <= 0. Where that denominator is close to zero (S4: +0.005 m, not separable from 0) the share is unstable and its range is not informative.\n')
 w('### Per-seed differences, SLAM RMS (m)\n')
 for st in SC:
     w(f'**{LAB[st]}**\n')
@@ -156,8 +157,8 @@ for st in SC:
     for m, lab, dp in [('final', 'final m', 4), ('max', 'max m', 4), ('ahfinal', '|final heading| deg', 3), ('atfinal', 'along-track final m', 4), ('gs_moving', 'ghost-s (moving)', 1)]:
         for a, b, q in PAIRS:
             r = paired(col(st, a, m), col(st, b, m))
-            rows.append([st, lab, f'{a} vs {b}', r['lower'], r['higher'], f"{r['mean']:+.{dp}f}", f"[{r['lo']:+.{dp}f}, {r['hi']:+.{dp}f}]", pv(r['tp']), pv(r['wp'])])
-w(table(['setting', 'metric', 'comparison', 'A lower', 'A higher', 'mean diff', '95 % CI', 't p', 'Wilcoxon p'], rows))
+            rows.append([st, lab, f'{a} vs {b}', r['lower'], r['higher'], r['zero'], f"{r['mean']:+.{dp}f}", f"[{r['lo']:+.{dp}f}, {r['hi']:+.{dp}f}]", pv(r['tp']), pv(r['wp'])])
+w(table(['setting', 'metric', 'comparison', 'A lower', 'A higher', 'equal', 'mean diff', '95 % CI', 't p', 'Wilcoxon p'], rows))
 
 # ---------- section 6
 RB = [(0, 2.5), (2.5, 4), (4, 6), (6, 8), (8, 10), (10, 99)]
