@@ -1,0 +1,81 @@
+SAME-DIRECTION PILOT: SUV AHEAD OF THE EGO IN THE EGO'S LANE - raw evidence, 2026-11-03 (hard stop 12:00)
+=========================================================================================================
+PILOT. n = 2 seeds (5 planned), not significant by design. Simulation only. Realistic stack (single LD19 LiDAR, wheel + IMU
+EKF, SLAM Toolbox async, slam_params_mu1.yaml as A5), cameras:=front_rear_120 (not used: no YOLO in this pilot).
+Driver NVIDIA 595.99.02. Data: ~/thesis_data/samedir/{dry,run,contaminated,analysis}.
+
+Scenario: ego starts at world (-9, -0.8) heading +x; SUV spawned in the ego's lane at base (-6.556, -0.8), yaw 0, so SUV rear -
+ego front = 2.000 m (bumper to bumper). Both 0.5 m/s, launch drivers, 0.1 m/s^2 ramps.
+Stops (proposed gap: 2.0 m while driving, 1.0 m at rest):
+  SUV : stop_odom_x 14.175 -> brakes at world 7.619, coasts 1.25 m, rest base x 8.869 (front 0.75 m from the east wall)
+  ego : stop_x 6.175 (world) -> rest base x 7.425, front 1.0 m behind the SUV's rear; rest x > 7 keeps the existing ego-stop
+        rule of the recorder (drift_scan_band_check.py) and the scorer (loc_score.py t_stop) valid
+  The SUV brakes first; with equal speeds and decelerations the gap shrinks monotonically from 2.0 to 1.0 m.
+  NO-SUV drive: same ego stop point; SUV at its usual far spawn (9, 0.8, yaw pi, out of range) and removed at 2 s
+  (stage2_place_suv.sh remove), so no NO-SUV scan contains the SUV (ego-lane band returns 0).
+Changes (committed, not pushed): package f75862c suv_pose launch argument, 3cf5411 default fix (see run log); ~/ros2_ws bdae7c9
+  SUV_SPAWN / SUV_BAND in drift_extract.py, GHOST_LANE in loc_score.py (defaults unchanged: loc_score re-scored S2 seed 3 RAW
+  identically, RMS 0.155395, ghost-s 90.02), samedir_check.py; samedir_analyze.py with this file.
+
+1. DRY RUN (seed 901, ~/thesis_data/samedir/dry; VERIFIED safe, 10:41-10:43)
+s901_suv: SUV spawn (-6.556, -0.8, 0.0); stop-trigger lines ['Crossing vehicle stop point reached at odom x = 14.177', 'Ego stop point reached at x = 6.179']
+  gap SUV rear - ego front: start 2.000 m, min 1.006 m at t 38.38 s, end 1.006 m; 2-D footprint gap min 1.006 m; samples with gap <= 0: 0
+  rest at the end: ego True, SUV True; ego rest x 7.446, SUV rest x 8.895; SUV wall clearance 0.723 m, ego wall clearance 2.173 m
+  lateral drift: ego 0.0000 m, SUV 0.0000 m; speed max ego 0.500, SUV 0.500 m/s
+  health: /scan 474, /tf 51668, /pose 88, /map 4; segfault 0
+  (The check's "plateau dip" of 0.199 m/s is the braking ramp inside its plateau filter (v > 0.3), not a contact: lateral drift
+  0 and the gap never below 1.006 m.) Extract with SUV_SPAWN: SUV track -6.556 -> 8.895, y -0.800; ORACLE-B masks 3785 of the
+  3792 ego-lane band returns.
+
+2. RECORDINGS - RUN LOG, INCLUDING MY ERROR
+First batch 10:43-11:38 (batch.log), seeds 1-5, MAX_ATTEMPTS 2:
+  - SUV drives seeds 1-5 passed the validity check.
+  - All 10 NO-SUV attempts FAILED ("no ego stop in band_check.log"): the launch crashed at once with "launch configuration
+    'suv_pose' does not exist" whenever suv_pose was not given. My bug in f75862c (the launch argument is declared after the
+    action that reads it); fixed in 3cf5411 (default '').
+  - Consequence: each failed NO-SUV attempt's SUV-removal probe (stage2_place_suv.sh remove) found no Gazebo and kept polling
+    for ~10 min, outlived its drive, and REMOVED THE SUV from the next SUV drive: probe logs show "PLACE OK (remove)" at
+    10:54:19, 11:05:21, 11:16:24, 11:27:28 = ~8 s into the SUV drives of seeds 2, 3, 4, 5 (their /crossing_vehicle/odom: 48,
+    42, 41, 40 messages vs 1393 for seed 1). The validity check does not test SUV presence on SUV drives, so it passed them.
+    Those 4 drives are moved to ~/thesis_data/samedir/contaminated/ and NOT used. The 2 probes still waiting at 11:38 were
+    killed by PID (147787, 149641); no leftover after that.
+  - Seed 1 SUV drive (10:43, before any NO-SUV attempt) is clean: 1393 SUV odometry messages, SUV track -6.556 -> 8.893.
+Re-record 11:39-11:42 (batch2.log, fixed launch, 1 attempt each): NO-SUV seed 1, SUV seed 2, NO-SUV seed 2: all valid;
+  SUV removal confirmed on both NO-SUV drives; no removal probe left after them. Seeds 3-5 not re-recorded: no time before 12:00.
+Validity (paired_record.sh + extract):
+  drive      /scan  /tf    /pose  SUV odom msgs  ego-lane band returns  gap min / at rest     SUV wall clearance
+  s1_suv     474    51617  124    1393           3792                   1.010 / 1.010 m       0.725 m
+  s2_suv     468    50952  110    1374           3720                   1.006 / 1.006 m       0.722 m
+  s1_nosuv   466    50805  126    97 (removed)   0                      -                     -
+  s2_nosuv   477    51956  109    99 (removed)   0                      -                     -
+  Leading bit-identical IMU samples per pair: seed 1: 21, seed 2: 101 (same per-run biases).
+
+3. REPLAYS (paired_offline.sh, 11:43-11:49): RAW, ORACLE-B (SUV drive), NO-SUV; 6 / 6 saved, SLAM log warnings/errors 0;
+   scans received = scans in the bag (474, 474, 466, 468, 468, 477). No YOLO.
+
+4. RESULTS (scripts/samedir_analyze.py, GHOST_LANE="-1.1 -0.5" = the ego's lane; ~/thesis_data/samedir/analysis/)
+   Ghost cells: occupied cells in the ego's lane, y -1.1..-0.5, |x| < 9.8, per 1 s map. Moving phase = before the SUV stops
+   (t_suv_stop 36.38 / 36.52 s); parked phase reported apart (the parked SUV is a real object).
+                              seed 1                       seed 2                       mean
+                              RAW     ORACLE-B  NO-SUV     RAW     ORACLE-B  NO-SUV     RAW     ORACLE-B  NO-SUV
+  SLAM RMS m                  0.4169  0.0279    0.0167     0.3046  0.0364    0.0288     0.3607  0.0322    0.0228
+  final m                     0.6216  0.0427    0.0087     0.4373  0.0226    0.0461     0.5294  0.0326    0.0274
+  along-track final m         -0.6210 -0.0111   +0.0082    -0.4316 -0.0214   -0.0115    -0.5263 -0.0162   -0.0016
+  along-track mean m          -0.3414 -0.0098   -0.0046    -0.2610 -0.0315   -0.0106    -0.3012 -0.0207   -0.0076
+  ghost-s, moving phase       965.2   0.0       0.0        977.3   0.0       0.0        971.3   0.0       0.0
+  peak ghost cells (moving)   37      0         0          39      0         0          38      0         0
+  parked-phase lane cell-s    321.8   0.0       0.0        321.5   0.0       0.0        321.7   0.0       0.0
+  lane cells in final map     27      0         0          29      0         0          28      0         0
+  scans processed by SLAM     124     124       126        110     110       109
+  RAW - NO-SUV per seed: RMS +0.4001 / +0.2757 (mean +0.3379); final +0.6128 / +0.3912; along-track final -0.6292 / -0.4201
+  (negative = SLAM BEHIND the truth); ghost-s +965.2 / +977.3.
+  ORACLE-B - NO-SUV: RMS +0.0112 / +0.0076.
+Observations (pilot, n = 2):
+  - With the SUV ahead at the same speed, SLAM's estimate falls behind the true pose by 0.43-0.62 m at the end (RAW), about
+    10x the head-on harm. Plausible mechanism (NOT VERIFIED): the SUV moves with the ego, so in the scans it looks static,
+    and the matcher partly locks onto it and under-estimates the ego's travel. Perfect removal (ORACLE-B) brings RMS back to
+    0.028-0.036 m.
+  - The lane cells of the final RAW map (27-29) and the parked-phase cells include the parked SUV itself; how many are trail
+    vs car was not split (NOT VERIFIED).
+  - Both seeds point the same way, by a wide margin; with n = 2 no test is meaningful.
+Not done (time limit): seeds 3-5; split of parked cells into car vs trail; any plot.
