@@ -30,6 +30,10 @@ RECTS = [(-10.05, 10.05, 1.65, 1.75), (-10.05, 10.05, -1.75, -1.65), (-10.1, -10
 RECTS += [(cx - 0.3, cx + 0.3, cy - 0.15, cy + 0.15) for cx, cy in [(-6, 1.5), (-2, -1.5), (3, 1.5), (7, -1.5)]]
 
 
+# GHOST_LANE="ymin ymax" (environment, 2026-11-03 same-direction pilot: the ego's own lane) moves the lane test; unset: 0.5..1.1
+LANE_Y = tuple(float(v) for v in os.environ['GHOST_LANE'].split()) if os.environ.get('GHOST_LANE') else (0.5, 1.1)
+
+
 def wrap(a):
     return (a + np.pi) % (2 * np.pi) - np.pi
 
@@ -154,7 +158,7 @@ def score(d):
             ys, xs = np.nonzero(gg >= 65)
             mx, my = ox + (xs + 0.5) * res, oy + (ys + 0.5) * res
             wx, wy = ax + np.cos(aw) * mx - np.sin(aw) * my, ay + np.sin(aw) * mx + np.cos(aw) * my
-            lane = (wy >= 0.5) & (wy <= 1.1) & (wx > -9.8) & (wx < 9.8)
+            lane = (wy >= LANE_Y[0]) & (wy <= LANE_Y[1]) & (wx > -9.8) & (wx < 9.8)
             ser.append((tm, int(lane.sum())))
             lane_x.append(wx[lane])
             if k == len(d['maps']) - 1:

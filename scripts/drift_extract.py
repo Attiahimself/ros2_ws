@@ -41,6 +41,10 @@ out = os.path.join(run, 'extract')
 os.makedirs(os.path.join(out, 'frames'), exist_ok=True)
 SLOP = 0.05
 SUV_SPAWN = (9.0, 0.8, math.pi)
+# Optional environment (2026-11-03, same-direction pilot): SUV_SPAWN="x y yaw" for an SUV spawned elsewhere (launch suv_pose);
+# world = spawn o odom. SUV_BAND="ymin ymax" moves the SUV-band rule to another lane. Unset: unchanged.
+SPAWN_ENV = tuple(float(v) for v in os.environ['SUV_SPAWN'].split()) if os.environ.get('SUV_SPAWN') else None
+BAND_Y = tuple(float(v) for v in os.environ['SUV_BAND'].split()) if os.environ.get('SUV_BAND') else (0.5, 1.1)
 
 
 def st(h):
@@ -85,8 +89,13 @@ while r.has_next():
     elif topic == '/crossing_vehicle/odom':
         m = deserialize_message(data, Odometry)
         p = m.pose.pose
-        suv.append((st(m.header), SUV_SPAWN[0] - p.position.x, SUV_SPAWN[1] - p.position.y,
-                    SUV_SPAWN[2] + yaw_of(p.orientation)))
+        if SPAWN_ENV:
+            c, s_ = math.cos(SPAWN_ENV[2]), math.sin(SPAWN_ENV[2])
+            suv.append((st(m.header), SPAWN_ENV[0] + c * p.position.x - s_ * p.position.y, SPAWN_ENV[1] + s_ * p.position.x + c * p.position.y,
+                        SPAWN_ENV[2] + yaw_of(p.orientation)))
+        else:
+            suv.append((st(m.header), SUV_SPAWN[0] - p.position.x, SUV_SPAWN[1] - p.position.y,
+                        SUV_SPAWN[2] + yaw_of(p.orientation)))
     elif topic == '/image_raw':
         # header only; payload is read in pass 2
         m = deserialize_message(data, Image)
@@ -173,7 +182,7 @@ for i, (t, rg, a0, da, rmin, rmax) in enumerate(scans):
     ok = np.isfinite(rg) & (rg >= rmin) & (rg <= rmax)
     wx = ex_ + LX * np.cos(ew_) - LY * np.sin(ew_) + rg * np.cos(a)
     wy = ey_ + LX * np.sin(ew_) + LY * np.cos(ew_) + rg * np.sin(a)
-    band[i] = int(np.sum(ok & (wy >= 0.5) & (wy <= 1.1) & (wx > -9.8) & (wx < 9.8)))
+    band[i] = int(np.sum(ok & (wy >= BAND_Y[0]) & (wy <= BAND_Y[1]) & (wx > -9.8) & (wx < 9.8)))
 
 a0s = {round(s[2], 9) for s in scans}
 das = {round(s[3], 12) for s in scans}
