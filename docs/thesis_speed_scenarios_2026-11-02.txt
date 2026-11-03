@@ -130,3 +130,40 @@ Changes made to the check during the batch, disclosed:
   - IMU pass mark lowered from >= 10 to >= 1 leading sample after seed 1 (no drive had failed): one sample of six identical doubles
     already proves equal biases, and 10 was an arbitrary figure of mine that S4 seed 1 met exactly. No drive in the batch had fewer than
     10, so the change altered no result.
+
+
+STEP 3. OFFLINE PASS AND SCORING (VERIFIED; 2026-11-02 21:23:56 - 2026-11-03 05:15, unattended)
+-----------------------------------------------------------------------------------------------
+Offline (scripts/speed_offline.sh, log ~/thesis_data/speed/run/offline.log, "offline done" 04:38:44):
+  vertex labels       : 80 SUV drives x 2 cameras = 160 label sets (~/thesis_data/speed/labels), 0 errors in the 4 autolabel logs
+  YOLO-2x120 masks    : 80 / 80 (seed A, thr 0.458, gate 0.6, FP32); per-drive share 70-73 %, precision 96-98 % (masks.csv)
+  replays             : 280 / 280 (RAW, ORACLE-B, YOLO-2x120 per SUV drive; RAW per NO-SUV drive); "slam log warnings/errors: 0"
+                        in all 280; /scan received by every replay = /scan in its bag (280 / 280, 0 mismatches); /pose 100..144
+  leftovers           : none (no ros2 / slam / gz / rosbag process after the pass; only the idle ros2cli daemon)
+Scoring (scripts/speed_analyze.py, seeds 1-20, S1-S4 + REF = A5 re-scored; 36 min): per_run.csv 400 rows (5 x 20 x 4),
+  per_drive.csv 200, masks.csv 100, series.npz. REF reproduces A5 exactly (seed 1 RAW RMS 0.0912, YOLO 0.0352, ghost-s 141.0 / 20.0;
+  seeds 2-3 likewise). Detector (scripts/speed_detector_eval.py): detector_frames.csv 89404 frames, detector_wrong.csv 80 drives.
+  Outputs: ~/thesis_data/speed/analysis/ (logs analyze.log, detector.log).
+
+Means of 20 seeds, SLAM RMS m (RAW / YOLO-2x120 / ORACLE-B / NO-SUV) and moving-phase ghost-s RAW -> YOLO:
+  S1 (0.8, 0.3)  0.1442 / 0.0991 / 0.0919 / 0.0976   239.9 -> 79.3
+  S2 (0.8, 0.8)  0.1595 / 0.1067 / 0.0952 / 0.0976    86.5 ->  5.6
+  S3 (0.3, 0.3)  0.0996 / 0.0471 / 0.0448 / 0.0482   229.0 -> 17.0
+  S4 (0.3, 0.8)  0.0526 / 0.0469 / 0.0478 / 0.0482   111.2 ->  7.7
+  REF (0.5, 0.5) 0.1050 / 0.0720 / 0.0725 / 0.0716   136.4 -> 15.1
+Paired (Wilcoxon exact, n 20): harm RAW - NO-SUV S1 +0.047 (p 3.8e-6), S2 +0.062 (1.9e-6), S3 +0.051 (1.9e-6), S4 +0.004 (0.57),
+  REF +0.033 (0.0094). YOLO - ORACLE-B S1 +0.007 (5.7e-6), S2 +0.011 (3.6e-5), S3 +0.002 (0.26), S4 -0.001 (0.80), REF -0.001 (0.93).
+Detector: 20607 / 20607 hits, 0 FP on 45927 negative frames, lowest correct conf 0.882.
+Checks made while writing the report (evidence for findings F9-F11):
+  - Unmasked SUV returns by camera coverage (scripts/speed_unmasked_sectors.py; analysis/unmasked_sectors.txt): 28.0 / 29.5 / 29.5 /
+    27.9 / 29.5 % of SUV returns unmasked in S1 / S2 / S3 / S4 / REF; of them in the side gap (bearing outside both 120 deg views)
+    5384/6841, 3714/4246, 9919/11314, 5407/7121, 5937/6787.
+  - S1 persistent lane cells (final map, RAW and YOLO, 0 in ORACLE-B): seeds 1, 5, 15 at world x 3.6-4.1 m, present from map time
+    20.5-22.5 s; SUV centre in the camera side gap 19.2-21.4 s (pass). Not cleared before the recording ends.
+  - S4 parked phase: laser to SUV footprint >= 8.74 m on all 20 seeds, <= 3 SUV returns per scan (median 2). Parked lane cell-s
+    nonzero only on S4 seed 7 RAW (7.0). S2, S3, REF: the SUV leaves the 12 m range before it stops.
+  - Heading: loc_score.py reports degrees; condition differences come in 0.2 deg steps (fine_search_angle_offset 0.00349 rad in
+    slam_toolbox's shipped configs; not set in slam_params_mu1.yaml).
+  - Correction made during the report: I relabelled heading as rad in speed_report.py, then found loc_score.py converts to degrees
+    and reverted before any commit; the committed labels say deg, which is right.
+Report: docs/thesis_speed_scenarios_report_2026-11-02.md, plots docs/speed_plots_2026-11-02/.
