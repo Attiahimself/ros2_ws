@@ -79,3 +79,91 @@ Observations (pilot, n = 2):
     vs car was not split (NOT VERIFIED).
   - Both seeds point the same way, by a wide margin; with n = 2 no test is meaningful.
 Not done (time limit): seeds 3-5; split of parked cells into car vs trail; any plot.
+
+
+=========================================================================================================
+PART 2: PILOT COMPLETED TO n = 5 (owner go 2026-11-03 ~12:15; 12:16-12:45)
+=========================================================================================================
+PILOT. n = 5 seeds, not significant by design (smallest possible two-sided exact Wilcoxon p at n = 5 is 2/2^5 = 0.0625).
+
+Correction to part 1: the contaminated SUV drives of seeds 2-5 lost the SUV at 1.36-1.63 s SIM time (their last SUV odometry
+stamp), not "~8 s into the drive" (8 s was wall-clock time after the launch).
+
+Safeguards added first (committed 0944037):
+  - scripts/stage1_run.sh keeps the probe's process group id and kills the group at the end of the run if it is still alive
+    (logged as WARNING); stage2_place_suv / gz service / gz model added to the leftover list. Test: PROBE="sleep 600" with a
+    launch that fails at once (cameras:=does_not_exist), 15 s run: the probe group was terminated, no "sleep 600" left.
+  - scripts/suv_presence_check.py as POST_CHECK of every drive: SUV drive = /crossing_vehicle/odom covers the whole recording
+    (first msg <= 2 s after the first /odom_combined stamp, last >= 1 s before the end, no gap > 1 s) and no removal in
+    probe.log; NO-SUV drive = "PLACE OK (remove)" in probe.log and the last SUV odom stamp <= 5 s and >= 3 s before the end.
+  Re-check of the existing drives with it:
+    run/s1_suv ok (1393 msgs, 0.03..47.36 s); run/s2_suv ok (1374 msgs, 0.03..46.72 s)
+    run/s1_nosuv ok (removed, last SUV odom 3.30 s); run/s2_nosuv ok (3.37 s)
+    contaminated/s2_suv FAIL (48 msgs, last 1.63 s); s3_suv FAIL (42, 1.43 s); s4_suv FAIL (41, 1.39 s); s5_suv FAIL (40, 1.36 s)
+    speed/run/S1/s1_suv (head-on, control) ok
+
+Recordings seeds 3-5 (batch3.log, POST_CHECK = suv_presence_check.py, MAX_ATTEMPTS 2): 6 / 6 passed on attempt 1, presence
+  ok on all (SUV odom 1399 / 1401 / 1401 msgs over the whole drive; NO-SUV removed, last SUV odom 3.40 / 3.43 / 3.40 s).
+  No probe or sim process left after the batch. (The _failed folders of seeds 3-5 are the morning's crashed NO-SUV launches.)
+Anomaly found in the replays, re-recorded: s5_suv (12:23) had no odom->base_link on /tf for 1.42 s (t 0.52-1.94 s) in the
+  BAG (2304 of ~2380 transforms; /odometry/filtered complete, 2382), i.e. the recorder dropped /tf messages at the start of the
+  drive; it passed the /tf count check (51495). Kept as run/s5_suv_tfgap (+ s5_seed_imu_tfgap.txt), not used. Re-recorded
+  12:36 (batch4.log): presence ok (1400 msgs), odom->base_link 2378, max gap 0.040 s. All other 9 drives: odom->base_link count
+  = true-pose count within 1 in their replays. Cause of the /tf drop NOT VERIFIED (same family as the earlier recorder /tf
+  losses).
+Drive checks seeds 3-5 (samedir_check.py): gap start 2.000 m, minimum 1.022 / 1.009 / 1.004 m (at rest), never <= 0; lateral
+  drift 0.0000 m; SUV wall clearance 0.724 / 0.719 / 0.722 m; both at rest.
+Leading bit-identical IMU samples per pair, seeds 1-5: 21, 101, 41, 81, 61.
+Replays seeds 3-5 (offline2.log, offline3.log): RAW, ORACLE-B, NO-SUV, SLAM log warnings/errors 0; scans received = scans in the
+  bag for all 15 replays of seeds 1-5 (474/474, 466, 468/468, 477, 476/476, 477, 477/477, 487, 476/476, 467).
+
+Lane-cell split (owner request): per 1 s map, ego-lane cells (y -1.1..-0.5, |x| < 9.8) are
+  (a) CAR  : within the SUV's CURRENT footprint x [x_s - 0.0625, x_s + 0.3812] +- 0.2 m (ORACLE-B's 0.15 m + one 0.05 m cell),
+             placed where SLAM maps the car: true SUV x + this replay's along-track error at the map time (RAW lags up to 1.3 m,
+             so the mapped car sits that far behind the true car)
+  (b) TRAIL: all other lane cells = the only ghost figure. NO-SUV has no car: all its lane cells are (b).
+  Sensitivity of (b) to the window margin (RAW mean ghost-s): 0.1 m -> 1259.4, 0.2 m -> 1099.9, 0.4 m -> 750.1; ORACLE-B and
+  NO-SUV unchanged (1.4 / 4.0). The split is approximate.
+
+RESULTS n = 5 (scripts/samedir_analyze.py, ~/thesis_data/samedir/analysis/pilot_tables_n5.txt, pilot_per_run.csv)
+                         seed 1    seed 2    seed 3    seed 4    seed 5    mean
+SLAM RMS m
+  RAW                    0.4169    0.3046    0.8330    0.2235    0.2044    0.3965
+  ORACLE-B               0.0279    0.0364    0.1900    0.0245    0.0226    0.0603
+  NO-SUV                 0.0167    0.0288    0.2018    0.0403    0.0455    0.0666
+  RAW - NO-SUV           +0.4001   +0.2757   +0.6312   +0.1832   +0.1589   +0.3298   (worse 5/5)
+  ORACLE-B - NO-SUV      +0.0112   +0.0076   -0.0118   -0.0158   -0.0229   -0.0063
+final m
+  RAW                    0.6216    0.4373    1.2661    0.3175    0.2996    0.5884
+  ORACLE-B               0.0427    0.0226    0.3150    0.0352    0.0323    0.0895
+  NO-SUV                 0.0087    0.0461    0.3352    0.0687    0.0712    0.1060
+  RAW - NO-SUV           +0.6128   +0.3912   +0.9310   +0.2489   +0.2284   +0.4824
+along-track final m (+ = ahead of the truth, - = behind)
+  RAW                    -0.6210   -0.4316   -1.2576   -0.3137   -0.2889   -0.5826
+  ORACLE-B               -0.0111   -0.0214   -0.1792   +0.0063   +0.0313   -0.0348
+  NO-SUV                 +0.0082   -0.0115   -0.1715   +0.0619   +0.0712   -0.0083
+  RAW - NO-SUV           -0.6292   -0.4201   -1.0860   -0.3757   -0.3601   -0.5742   (behind on 5/5)
+ghost-s = (b) trail cell-s, whole replay
+  RAW                    1076.0    1125.2    1159.7    1060.8    1077.8    1099.9
+  ORACLE-B               0.0       0.0       7.0       0.0       0.0       1.4
+  NO-SUV                 0.0       0.0       20.2      0.0       0.0       4.0
+  RAW - NO-SUV           +1076.0   +1125.2   +1139.6   +1060.8   +1077.8   +1095.9
+  of it moving phase RAW 895.2     892.3     826.5     859.6     832.3     861.2
+  of it parked phase RAW 180.8     232.9     333.3     201.2     245.5     238.8
+  of it ahead of the car window RAW 186.0 191.4 276.9 150.9   167.6     194.6
+trail cells in the final map RAW 15 / 21 / 30 / 18 / 22 (mean 21); peak trail cells RAW 37 / 39 / 41 / 35 / 31
+(a) car cell-s RAW (real object, not ghosts) 211.1 / 173.6 / 253.0 / 181.9 / 184.4 (mean 200.8); car cells in the final map 12 / 8 / 8 / 10 / 9
+scans processed by SLAM (RAW / ORACLE-B / NO-SUV): 124/124/126, 110/110/109, 157/157/157, 92/92/92, 90/90/90
+t_suv_stop 36.38 / 36.52 / 37.40 / 36.75 / 36.48 s; ego t_stop 38.38 / 38.52 / 38.52 / 38.74 / 38.46 s
+
+Observations (PILOT, n = 5):
+  - RAW is worse than NO-SUV on 5/5 seeds by +0.16 to +0.63 m RMS (mean +0.33 m), about 7x the largest head-on harm of the
+    speed study (+0.062 m, S2); the final estimate is BEHIND the truth on 5/5 seeds by 0.29-1.26 m (along-track RAW - NO-SUV
+    -0.36 to -1.09 m). Opposite sign to the head-on case, where the SUV pushed SLAM ahead.
+  - Perfect removal (ORACLE-B) is within -0.023..+0.011 m RMS of NO-SUV on every seed.
+  - Seed 3 has a high error without the SUV too (NO-SUV 0.20 m RMS, ORACLE-B 0.19 m): a seed effect; its RAW harm is the
+    largest (+0.63 m).
+  - Trail ghosts exist in every RAW replay (~1100 cell-s, 21 trail cells left in the final map); about 18 % of the trail
+    cell-s lie AHEAD of the car window. Their origin is NOT VERIFIED (candidates: the mapped car moving forward as SLAM's lag
+    changes; the window placement from the along-track error being approximate).
+  - Mechanism of the lag (matcher partly locking onto an SUV that moves with the ego) is NOT VERIFIED.
