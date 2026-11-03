@@ -25,8 +25,11 @@ if [ -n "${EXTRA:-}" ]; then
   bash -c "$EXTRA" > "$D/extra.log" 2>&1 & EXT=$!
 fi
 # optional: PROBE="<command>" runs once, PROBE_AT seconds (default 20) after the launch, output in probe.log
+# The probe's process group is killed with the run (2026-11-03: a remove probe of a failed launch kept polling for Gazebo
+# and removed the SUV from the NEXT drive).
+PRB=""
 if [ -n "${PROBE:-}" ]; then
-  ( sleep "${PROBE_AT:-20}"; echo "\$ $PROBE"; bash -c "$PROBE" ) > "$D/probe.log" 2>&1 &
+  ( sleep "${PROBE_AT:-20}"; echo "\$ $PROBE"; bash -c "$PROBE" ) > "$D/probe.log" 2>&1 & PRB=$!
 fi
 if [ "$DUR" = "--until-stop" ]; then
   python3 "$HERE/drift_scan_band_check.py" "$D/band_check.csv" 8.0 > "$D/band_check.log" 2>&1 & CHK=$!
@@ -40,9 +43,13 @@ if [ -n "$EXT" ]; then
   kill -INT -- -$EXT; for i in $(seq 1 30); do kill -0 -- -$EXT 2>/dev/null || break; sleep 0.5; done
   kill -0 -- -$EXT 2>/dev/null && echo "$(ts) WARNING extra group still alive"
 fi
+if [ -n "$PRB" ] && kill -0 -- -$PRB 2>/dev/null; then
+  echo "$(ts) WARNING probe still running at the end of the run: killing its group"
+  kill -TERM -- -$PRB; sleep 1; kill -0 -- -$PRB 2>/dev/null && kill -KILL -- -$PRB
+fi
 echo "$(ts) stopping recorder, then launch"
 kill -INT -- -$BAG; for i in $(seq 1 20); do kill -0 -- -$BAG 2>/dev/null || break; sleep 0.5; done
 kill -INT -- -$LCH; for i in $(seq 1 30); do kill -0 -- -$LCH 2>/dev/null || break; sleep 1; done
 kill -0 -- -$LCH 2>/dev/null && echo "$(ts) WARNING launch group still alive"
 echo "--- leftovers ---"
-ps -eo pid,pgid,cmd | grep -E "gz sim|ros_gz|parameter_bridge|scan_merger|_driver|path_and_steering|robot_state_pub|static_transform|band_check|bag record|ekf_node|slam_toolbox|wheel_odom_noise|frame_saver" | grep -v -E "grep|stage1_run.sh|tee " || echo none
+ps -eo pid,pgid,cmd | grep -E "gz sim|ros_gz|parameter_bridge|scan_merger|_driver|path_and_steering|robot_state_pub|static_transform|band_check|bag record|ekf_node|slam_toolbox|wheel_odom_noise|frame_saver|stage2_place_suv|gz service|gz model" | grep -v -E "grep|stage1_run.sh|tee " || echo none
