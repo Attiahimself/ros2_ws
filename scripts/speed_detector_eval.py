@@ -39,7 +39,8 @@ fr = csv.writer(open(os.path.join(out, 'detector_frames.csv'), 'w', newline=''))
 fr.writerow(['scenario', 'seed', 'cam', 'frame', 'status', 'range_m', 'hit', 'iou', 'match_conf', 'top_conf', 'n_fp', 'n_det'])
 wr = csv.writer(open(os.path.join(out, 'detector_wrong.csv'), 'w', newline=''))
 wr.writerow(['scenario', 'seed', 'wrong', 'side_walls', 'end_walls', 'parked_boxes', 'near_suv', 'other'])
-for sc in ('S1', 'S2', 'S3', 'S4'):
+# SCENARIOS (environment, 2026-11-05): the sub-directories of <root> and <label_root> to evaluate (default S1 S2 S3 S4; the lead car: run)
+for sc in os.environ.get('SCENARIOS', 'S1 S2 S3 S4').split():
     for s in seeds:
         run = os.path.join(root, sc, f's{s}_suv'); rec = f's{s}_suv'; ex = os.path.join(run, 'extract')
         z = np.load(os.path.join(ex, 'scans.npz'))

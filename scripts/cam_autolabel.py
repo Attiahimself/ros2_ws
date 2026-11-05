@@ -55,6 +55,9 @@ W, H, FX, CX, CY = L['W'], L['H'], L['FX'], L['CX'], L['CY']
 BASE_Z, NEAR = 0.0625, 0.05
 BX, BY, BZ = (-0.2036, 0.2147), (-0.1057, 0.1113), (-0.0632, 0.1165)
 SUV_SPAWN = (9.0, 0.8, math.pi)
+# Optional environment (2026-11-05, lead-car scenario, as drift_extract.py): SUV_SPAWN="x y yaw" for an SUV spawned elsewhere
+# (launch suv_pose); world = spawn o odom. Unset: unchanged.
+SPAWN_ENV = tuple(float(v) for v in os.environ['SUV_SPAWN'].split()) if os.environ.get('SUV_SPAWN') else None
 PARKED = [((-6, 1.5), (0.6, 0.3, 0.3)), ((-2, -1.5), (0.6, 0.3, 0.3)), ((3, 1.5), (0.6, 0.3, 0.3)), ((7, -1.5), (0.6, 0.3, 0.3))]
 AABB = [(np.array([cx_ - sx / 2, cy_ - sy / 2, 0.0]), np.array([cx_ + sx / 2, cy_ + sy / 2, sz])) for (cx_, cy_), (sx, sy, sz) in PARKED]
 CORN = np.array([[x, y, z] for x in BX for y in BY for z in BZ])
@@ -191,7 +194,12 @@ while r.has_next():
         if m.header.frame_id == 'odom_combined':
             ego.append((st(m.header), p.position.x, p.position.y, yaw_of(p.orientation)))
     else:
-        suv.append((st(m.header), SUV_SPAWN[0] - p.position.x, SUV_SPAWN[1] - p.position.y, SUV_SPAWN[2] + yaw_of(p.orientation)))
+        if SPAWN_ENV:
+            c, s_ = math.cos(SPAWN_ENV[2]), math.sin(SPAWN_ENV[2])
+            suv.append((st(m.header), SPAWN_ENV[0] + c * p.position.x - s_ * p.position.y, SPAWN_ENV[1] + s_ * p.position.x + c * p.position.y,
+                        SPAWN_ENV[2] + yaw_of(p.orientation)))
+        else:
+            suv.append((st(m.header), SUV_SPAWN[0] - p.position.x, SUV_SPAWN[1] - p.position.y, SUV_SPAWN[2] + yaw_of(p.orientation)))
 ego, suv = np.array(ego), np.array(suv)
 # a no-SUV drive has a short SUV track until the removal; label it only while the SUV exists
 has_suv = len(suv) > 0 and suv[-1, 0] - suv[0, 0] > 5.0
