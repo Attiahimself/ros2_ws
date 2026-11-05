@@ -89,3 +89,106 @@ recorder_fix_2026-11-05/test/leadcar/s1_suv | odom->base_link 2406, first 0.015 
 - VERIFIED on 3 drives: max odom->base_link gap 0.040 s from the first sample (0.015 s), 0 late deliveries. Three drives
   cannot show the 10 % failure rate is gone (P(3 passes | unfixed) ~ 0.73); every drive recorded below is gap-checked and
   late-checked, which is the larger test (section 2.1, 3.1).
+
+2. Re-recording of the 19 gap-failed drives
+-------------------------------------------
+2.1 Recordings (2026-11-05 23:08-23:40; recorder_fix_2026-11-05/rerecord_19.sh, rerecord_19.log, rerecord_late_check.txt)
+- Same seeds and launch arguments as speed_batch_record.sh (S1-S4, NO-SUV ego 0.8 / 0.3) and the A5 batch (REF, defaults,
+  cameras:=front_rear_120); frames saved (both cameras); paused start (446314b). POST_CHECK speed_drive_check.py (commanded
+  speeds and stop points, SUV-band returns, IMU / wheel pairing with the NO-SUV drive of the seed) for the speed drives,
+  suv_presence_check.py for REF. Stop rule: any gap-check failure, any late delivery, or no valid recording. Order: the 3 NO-SUV
+  drives first (so the SUV drives' pairing check runs against the new NO-SUV drive), then S1-S4, then REF.
+- Each old drive is kept as <dir>_tfgap_old (+ .console.txt). 19 / 19 recorded; no stop.
+- 1 failed attempt (kept): S3 s13_suv_failed1: frames.csv missing, paired_frame_saver.py died mid-drive in rclpy take_message
+  ("RuntimeError: Unable to convert call argument to Python object") - the failure of 2 drives in the original speed batch,
+  not the SIGINT race fixed in 446314b; its bag passed counts and the gap check. Re-recorded on attempt 2 (speed-batch rule
+  MAX_ATTEMPTS 2).
+- tf_late_check.py on every re-recorded drive (VERIFIED):
+speed/run/nosuv_e08/s9_nosuv | odom->base_link 1986, first 0.015 s, max gap 0.040 s at 1.25 s, late 0 | /odometry/filtered max gap in 0-5 s 0.030 s | ego starts 0.84 s, SUV nan s
+speed/run/nosuv_e08/s13_nosuv | odom->base_link 1983, first 0.015 s, max gap 0.045 s at 34.76 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.84 s, SUV nan s
+speed/run/nosuv_e03/s4_nosuv | odom->base_link 3606, first 0.015 s, max gap 0.040 s at 15.89 s, late 0 | /odometry/filtered max gap in 0-5 s 0.030 s | ego starts 0.82 s, SUV nan s
+speed/run/S1/s16_suv | odom->base_link 2008, first 0.015 s, max gap 0.040 s at 20.09 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.84 s, SUV 0.85 s
+speed/run/S1/s19_suv | odom->base_link 2009, first 0.015 s, max gap 0.040 s at 18.09 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.84 s, SUV 0.85 s
+speed/run/S2/s1_suv | odom->base_link 2004, first 0.015 s, max gap 0.040 s at 5.39 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.84 s, SUV 0.85 s
+speed/run/S2/s10_suv | odom->base_link 2016, first 0.015 s, max gap 0.040 s at 38.85 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.84 s, SUV 0.85 s
+speed/run/S2/s11_suv | odom->base_link 2012, first 0.015 s, max gap 0.040 s at 0.86 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.84 s, SUV 0.85 s
+speed/run/S2/s19_suv | odom->base_link 2019, first 0.015 s, max gap 0.040 s at 12.55 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.84 s, SUV 0.85 s
+speed/run/S3/s7_suv | odom->base_link 3614, first 0.015 s, max gap 0.040 s at 70.59 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.86 s, SUV 0.85 s
+speed/run/S3/s13_suv | odom->base_link 3600, first 0.015 s, max gap 0.040 s at 56.85 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.82 s, SUV 0.82 s
+speed/run/S3/s15_suv | odom->base_link 3611, first 0.015 s, max gap 0.040 s at 64.59 s, late 0 | /odometry/filtered max gap in 0-5 s 0.030 s | ego starts 0.84 s, SUV 0.85 s
+speed/run/S3/s19_suv | odom->base_link 3620, first 0.015 s, max gap 0.040 s at 34.85 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.84 s, SUV 0.85 s
+speed/run/S4/s8_suv | odom->base_link 3589, first 0.015 s, max gap 0.045 s at 38.24 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.82 s, SUV 0.82 s
+speed/run/S4/s10_suv | odom->base_link 3628, first 0.015 s, max gap 0.045 s at 11.91 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.82 s, SUV 0.85 s
+speed/run/S4/s13_suv | odom->base_link 3602, first 0.015 s, max gap 0.040 s at 68.89 s, late 0 | /odometry/filtered max gap in 0-5 s 0.030 s | ego starts 0.82 s, SUV 0.82 s
+speed/run/S4/s17_suv | odom->base_link 3612, first 0.015 s, max gap 0.040 s at 27.09 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.84 s, SUV 0.85 s
+cam2x120/run/s2_suv | odom->base_link 2536, first 0.015 s, max gap 0.045 s at 40.89 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.84 s, SUV 0.85 s
+cam2x120/run/s7_suv | odom->base_link 2538, first 0.015 s, max gap 0.040 s at 17.09 s, late 0 | /odometry/filtered max gap in 0-5 s 0.030 s | ego starts 0.84 s, SUV 0.85 s
+  odom->base_link from 0.015 s, max gap 0.040-0.045 s, 0 late deliveries on all 19; /odometry/filtered max gap in 0-5 s
+  0.030-0.035 s. First motion: ego 0.82-0.86 s, SUV 0.82-0.85 s (driver gate 0.6 s; the old drives' ego median 0.82 s).
+- The 3 NO-SUV drives: SUV removed while paused (probe.log PLACE OK), 0 SUV odometry messages, SUV-band 0.
+- speed_drive_check.py "post-check ok" on all 17 speed drives (commanded speeds / stop points; SUV-band 0 on the 3 NO-SUV drives,
+  713-1918 on the SUV drives; pairing >= 1 leading bit-identical IMU sample and equal wheel draws, <dir>/seed_imu.txt);
+  REF s2 / s7: SUV presence ok (1496 / 1497 SUV odom messages over the whole drive).
+
+3. Lead car, n = 20 (seeds 1-20, frames saved)
+----------------------------------------------
+Data: /home/attiahimself/thesis_data/leadcar/ (run/ drives, labels/run/ vertex labels, analysis/). Scripts (scripts/):
+leadcar_record.sh (paired_record.sh, paused start, POST_CHECK leadcar_post_check.sh = suv_presence_check.py + samedir_check.py:
+no contact, both at rest; tf_late_check.py after every drive; stop on any gap failure / late delivery / > 3 failed attempts),
+leadcar_offline.sh (detect: drift_extract.py with SUV_SPAWN / SUV_BAND, drift_masks.py, cam_autolabel.py with SUV_SPAWN (new
+env override, as drift_extract.py), cam_yolo_masks.py seed A thr 0.458 gate 0.6 FP32 imgsz 1280; replay: + paired_offline.sh,
+paired_layout_offline.sh yolo_2x120), speed_detector_eval.py (SCENARIOS=run, new env), leadcar_detector_check.py.
+Scenario and stop points exactly as the pilot (suv_pose -6.556,-0.8,0; ego_stop_x 6.175; suv_stop_odom_x 14.175; NO-SUV with
+the default SUV spawn, removed while paused).
+
+3.1 Seeds 1-3 first, detection check (run/batch_s1-3.log, run/offline_detect_s1-3.log, analysis/detector_s1-3/)
+- 6 / 6 drives on attempt 1; odom->base_link max gap 0.040 s, 0 late; presence and drive checks ok (run/late_check.txt,
+  run/s*_suv/drive_check.txt).
+- Labels (vertex method): front camera label 474 / 467 / 472 frames, 1 no_suv_pose each (first frame); rear camera
+  not_in_view on all frames (the SUV is never behind the ego).
+- leadcar_detector_check.py output (analysis/detector_s1-3/detector_check.txt):
+    seeds [1, 2, 3]: 2832 frames
+    
+    | camera | hits | hit rate % | FP on negatives | negative frames | extra FP on positives | lowest correct conf | excluded frames (statuses) | detections on excluded |
+    |---|---|---|---|---|---|---|---|---|
+    | front | 1413/1413 | 100.00 | 0 | 0 | 423 | 0.807 | 3 ({'no_suv_pose': 3}) | 6 |
+    | rear | 0/0 | n/a | 0 | 1413 | 0 | nan | 3 ({'no_suv_pose': 3}) | 0 |
+    | both | 1413/1413 | 100.00 | 0 | 1413 | 423 | 0.807 | 6 ({'no_suv_pose': 6}) | 6 |
+    
+    hits by range bin (m from camera), hits/labelled
+    | camera | 0-1.0 | 1.0-1.5 | 1.5-2.0 | 2.0-2.5 | 2.5-4 | 4-6 | 6-8 | 8-10 | 10-... |
+    |---|---|---|---|---|---|---|---|---|---|
+    | front | 0/0 | 350/350 | 82/82 | 981/981 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
+    | rear | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 | 0/0 |
+    
+    per seed: front hits/labelled, front FP, rear labelled, rear FP on negatives, IoU of front hits min / median, range_m front min..max
+      seed 1: front 474/474, FP 147; rear labelled 0, FP 0; IoU min 0.806 median 0.924; range 1.11..2.07 m
+      seed 2: front 467/467, FP 146; rear labelled 0, FP 0; IoU min 0.806 median 0.924; range 1.09..2.07 m
+      seed 3: front 472/472, FP 130; rear labelled 0, FP 0; IoU min 0.807 median 0.925; range 1.08..2.08 m
+    
+    view of the SUV in labelled frames: aspect (180 = from behind), per camera: n, min, 5 %, median, max
+      front: 1413 frames, 180.0 / 180.0 / 180.0 / 180.0 deg; within 150-180 deg (rear view): 1413
+      rear: no labelled frames
+    
+    missed labelled frames: 0
+    
+    wrong masked returns per seed (masks & ~ORACLE-B truth): seed 1: 7 (side walls 0, end walls 0, parked 0, near SUV 0, other 7); seed 2: 7 (side walls 0, end walls 0, parked 0, near SUV 0, other 7); seed 3: 7 (side walls 0, end walls 0, parked 0, near SUV 0, other 7)
+- Extra detections on positive frames (analysis/detector_s1-3/extra_boxes.txt): all 423 are a second, smaller box on the SUV
+  itself: >= 95.2 % of each extra box lies inside the labelled box, IoU with the label 0.345-0.724 (median 0.686), area 35-76 %
+  of the label, confidence 0.474-0.680, one per frame on 423 of 1413 frames, at 1.14-2.08 m. They count as FP on positive frames
+  by the eval's definition (as in the head-on studies, where there were none). Their u-range lies inside the main box's, so
+  they cannot add masked returns.
+- Masks (cam_yolo_masks.py): share of SUV returns masked 98.57 / 98.54 / 98.56 %, 7 wrong masked returns per drive.
+- Decision rule (owner): front-camera hit rate < 95 % -> stop. Front: 1413 / 1413 = 100 %, every labelled frame seen from
+  behind (aspect 180.0 deg), range 1.08-2.08 m; lowest correct confidence 0.807 (head-on speed study 0.882). Rear: 0 FP on
+  1413 negative frames. VERIFIED (n = 3 drives): detection holds -> seeds 4-20 recorded.
+
+3.2 Seeds 4-20 (run/batch_s4-20.log, started 23:50) - STOPPED on owner request 2026-11-06 ~00:01 (PC shutdown)
+- Complete and valid (paired_record validity incl. gap check, leadcar_post_check, tf_late_check late 0): s4_suv, s4_nosuv,
+  s5_suv, s5_nosuv, s6_suv, s6_nosuv, s7_suv. 0 failed attempts.
+- s7_nosuv was mid-recording (started 00:00:00); stopped by killing the batch shells and the drive's process groups (recorder,
+  launch, frame saver, stop check). Renamed run/s7_nosuv_INCOMPLETE_stopped (+ .console.txt): NOT valid, not counted.
+- Seeds 8-20 not recorded. pgrep after the stop: no sim / ROS / recorder process.
+- Offline: only the detect phase of seeds 1-3; no replays of any lead-car drive yet. Section 2's offline pass (replays and the
+  speed-report update for the 19 re-recorded drives) not started.
+Resume: docs/thesis_batch_status_2026-11-06.txt.
