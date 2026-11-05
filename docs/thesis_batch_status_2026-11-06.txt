@@ -1,0 +1,44 @@
+Batch status at the stop, 2026-11-06 ~00:01 (owner request: PC shutdown)
+=======================================================================
+Evidence: docs/thesis_recorder_fix_rerecord_leadcar_2026-11-05.txt. Nothing pushed. After the stop: pgrep finds no sim / ROS /
+recorder / replay process.
+
+1. Recorder start-up fix - DONE (VERIFIED on 3 test drives + every drive since)
+   package 8c7907b (launch paused:=true, drivers_start_at); ~/ros2_ws 446314b (stage1_run.sh / paired_record.sh paused start,
+   frame-saver SIGINT fix, tf_late_check.py). Since the fix: 3 test + 19 re-recorded + 13 lead-car drives, all odom->base_link
+   max gap 0.040-0.045 s from the first sample, 0 late deliveries.
+
+2. Re-recording of the 19 gap-failed drives - RECORDINGS DONE, OFFLINE NOT STARTED
+   Complete and valid (19/19): speed/run/nosuv_e08/s9_nosuv, s13_nosuv; nosuv_e03/s4_nosuv; S1/s16_suv, s19_suv;
+   S2/s1_suv, s10_suv, s11_suv, s19_suv; S3/s7_suv, s13_suv, s15_suv, s19_suv; S4/s8_suv, s10_suv, s13_suv, s17_suv;
+   cam2x120/run/s2_suv, s7_suv. Old drives kept as <dir>_tfgap_old. 1 failed attempt kept (S3/s13_suv_failed1, frame-saver
+   crash; not counted).
+   Not done: extract / labels / masks / replays (RAW, ORACLE-B, YOLO-2x120, NO-SUV) of these drives; speed re-analysis and
+   report update. The OLD replays of the old drives still sit in the _tfgap_old folders; the new folders have no replays.
+   Note: the old labels and pairing files have NOT been moved yet (rerecord_offline.sh does that first).
+
+3. Lead car n = 20 (~/thesis_data/leadcar/run)
+   Complete and valid (13 drives): s1-s6 suv + nosuv, s7_suv.
+   INCOMPLETE, not counted: s7_nosuv_INCOMPLETE_stopped (stopped mid-drive).
+   Not recorded: s7_nosuv, seeds 8-20 (27 drives).
+   Offline: detect phase done for seeds 1-3 only (labels, YOLO masks; detection check passed: front 1413/1413, rear 0 FP).
+   No lead-car replay yet. leadcar_analyze.py / leadcar_report.py written (26c6f9c), never run.
+   Report notes: leadcar/analysis/notes/setup.md written; runlog.md, findings.md, paths.md still to write.
+
+Exact next steps to resume (in this order; check nvidia-smi 595.99.02 and that no sim runs first)
+   a) Lead-car recordings (skips drives already present; the incomplete folder is renamed, so s7_nosuv is recorded again):
+        bash ~/ros2_ws/scripts/leadcar_record.sh ~/thesis_data/leadcar/run 3 $(seq 7 20) > ~/thesis_data/leadcar/run/batch_s7-20.log 2>&1
+   b) Step 2 offline (moves old labels / pairing files aside, then speed_offline.sh for seeds 1 4 7 8 9 10 11 13 15 16 17 19
+      and the REF steps for seeds 2 7):
+        bash ~/thesis_data/recorder_fix_2026-11-05/rerecord_offline.sh > ~/thesis_data/recorder_fix_2026-11-05/rerecord_offline.log 2>&1
+      Before it: regression check that cam_autolabel.py with SUV_SPAWN unset gives the same meta.csv as the existing labels
+      on one unchanged speed drive (not yet run).
+   c) Speed re-analysis: copy speed/analysis to speed/analysis_before_rerecord_2026-11-05/, rerun speed_analyze.py,
+      speed_detector_eval.py, speed_unmasked_sectors.py, update notes/findings.md + runlog.md (state the re-recording),
+      speed_report.py; old-vs-new table into the evidence file.
+   d) Lead-car offline, all seeds:
+        bash ~/ros2_ws/scripts/leadcar_offline.sh ~/thesis_data/leadcar/run ~/thesis_data/leadcar/labels/run \
+          ~/thesis_data/paired/slam_params_mu1.yaml ~/thesis_data/cam2x120/yolo/runs/c2x120_seedA/weights/best.pt replay $(seq 1 20)
+      then SCENARIOS=run speed_detector_eval.py (20 seeds), leadcar_detector_check.py, GHOST_LANE="-1.1 -0.5"
+      leadcar_analyze.py, leadcar_report.py.
+   Run recordings and replays strictly one after another (same ROS domain).
