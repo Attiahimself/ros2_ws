@@ -75,7 +75,7 @@ State at start: no sim / ROS process running (the 2026-11-03 asset session's sim
   Re-check of 190 drive folders (speed run S1-S4, nosuv_e08, nosuv_e03, incl. failed attempts; cam2x120 A5 run = REF, incl.
   failed; samedir run, contaminated, dry). Full list ~/thesis_data/tf_gap_recheck_2026-11-05/recheck.txt.
   Result: all 10 pilot drives used in results pass; dry run passes; contaminated drives pass this check (they fail the
-  presence check). FAILS among drives USED in results (21 drives; every gap starts at 0.24-0.61 s, at the start of the drive):
+  presence check). FAILS among drives USED in results (19 drives: 17 speed study, 2 REF; every gap starts at 0.24-0.61 s, at the start of the drive):
     speed/run/S1/s16_suv | odom->base_link on /tf: 1988 transforms, 0.02..40.08 s, max gap 0.255 s at 0.38 s (limit 0.1 s): FAIL
     speed/run/S1/s19_suv | odom->base_link on /tf: 1922 transforms, 0.02..40.03 s, max gap 1.380 s at 0.60 s (limit 0.1 s): FAIL
     speed/run/S2/s10_suv | odom->base_link on /tf: 1927 transforms, 0.02..40.05 s, max gap 1.325 s at 0.60 s (limit 0.1 s): FAIL
