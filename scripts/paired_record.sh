@@ -4,8 +4,8 @@
 #   <root>/s<seed>_suv   : rviz:=false slam:=true seed:=<seed>
 #   <root>/s<seed>_nosuv : the same, plus stage2_place_suv.sh remove 2 s after the launch (the SUV is first within
 #                          LiDAR range at ~9.5 s sim; the removal is checked again offline: 0 SUV-band returns)
-# Each drive is validated; a failed drive (gz startup crash, too few messages, ego never stopped, removal not
-# confirmed) is renamed <dir>_failedN and recorded again, at most 3 attempts.
+# Each drive is validated; a failed drive (gz startup crash, too few messages, odom -> base_link gap >= 0.1 s on /tf,
+# ego never stopped, removal not confirmed) is renamed <dir>_failedN and recorded again, at most 3 attempts.
 # Optional environment: EXTRA_LARGS (more launch arguments, e.g. cameras:=front_rear_120), MODES (default
 # "suv nosuv"), SAVE_CAMS (camera topic prefixes: paired_frame_saver.py runs for the whole drive via stage1_run's
 # EXTRA hook, and the drive must have a saved frame for >= 98 % of its scans per camera).
@@ -37,6 +37,8 @@ bad = {k: c.get(k, 0) for k, v in need.items() if c.get(k, 0) < v}
 print('counts', {k: c.get(k, 0) for k in need}, 'BAD' if bad else 'ok')
 sys.exit(1 if bad else 0)
 EOF
+  # odom -> base_link continuity on /tf (2026-11-05): the recorder can drop /tf for > 1 s and still pass the count check
+  python3 "$HERE/tf_gap_check.py" "$D" 0.1 2>&1 | grep -v rosbag2_storage; [ "${PIPESTATUS[0]}" -eq 0 ] || return 1
   if [ "$M" = nosuv ]; then grep -q "PLACE OK (remove)" "$D/probe.log" || { echo "SUV removal not confirmed"; return 1; }; fi
   if [ -n "${SAVE_CAMS:-}" ]; then
     python3 - "$D" $SAVE_CAMS <<'EOF2' || return 1
