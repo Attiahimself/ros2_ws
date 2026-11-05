@@ -1,0 +1,129 @@
+SAME-DIRECTION PILOT: FRAMES CHECK, MECHANISM, RECORDER /tf CHECK - raw evidence, 2026-11-05
+==========================================================================================
+Owner request 2026-11-05: (1) frames of the 5 pilot SUV drives; (2) YOLO-2x120 on them; (3) mechanism, replay-only;
+(4) odom -> base_link max-gap check for every drive, re-check of all speed-study and pilot drives. PILOT, n = 5.
+No sim run, no package change. Pilot evidence so far: docs/thesis_samedir_pilot_2026-11-03.txt.
+State at start: no sim / ROS process running (the 2026-11-03 asset session's sim was already gone).
+
+1. FRAMES (VERIFIED: none) -> item 2 STOPPED
+  The pilot SUV drives were recorded with cameras:=front_rear_120 but WITHOUT the frame saver (paired_record.sh SAVE_CAMS
+  not set), and the recorded topics contain no image topic:
+    s1_suv..s5_suv: frames_camera_* dirs 0, frames.csv 0, image topics in bag/metadata.yaml 0
+  YOLO-2x120 cannot be run offline on these drives. Item 2 not done (no labels, no masks, no YOLO replays). Running it
+  needs new SUV drives with SAVE_CAMS="camera_front camera_rear" (owner decision).
+
+3. MECHANISM (scripts/samedir_mechanism.py, b887eee; output ~/thesis_data/samedir/analysis/mechanism.txt)
+  Method of seed_investigate.py (paired n = 20 doc 1.2): SLAM Toolbox matches each new scan against its buffer of the
+  previous 10 processed scans. For every processed scan with SUV returns (ORACLE-B truth mask), each SUV return at its TRUE
+  world position vs the nearest return of the previous 10 processed scans (earlier SUV return or static), plus the true
+  along-track motion of SUV and ego between processed scans, and the RAW - ORACLE-B gap at the phase boundaries.
+  seed 1: processed scans 124, with SUV returns 123; SUV returns 873, median share of the scan's returns 1.6 %
+    nearest buffer return: earlier SUV return 873, static 0; median distance to the nearest buffer SUV return 0.098 m, to the nearest static return 0.805 m
+    between processed scans (median): SUV moves +0.100 m, ego +0.100 m, SUV relative to the ego +0.000 m (5-95 %: -0.059 .. +0.000)
+    RAW - ORACLE-B: first SLAM pose 0.4 s: C_x +0.000, along-track +0.000 | SUV brakes 31.3 s: C_x -0.579, along-track -0.580 | ego brakes 33.4 s: C_x -0.611, along-track -0.612 | SUV stopped 36.4 s: C_x -0.611, along-track -0.612 | ego stopped 38.4 s: C_x -0.610, along-track -0.610 | window end 43.4 s: C_x -0.610, along-track -0.610
+    share of the final along-track gap (-0.610 m) built per phase: to SUV brakes: 95 %, to ego brakes: 5 %, to SUV stopped: -0 %, to ego stopped: -0 %, to window end: 0 %
+    along-track gap every 5 s: 1:+0.000 6:-0.020 11:-0.070 16:-0.180 21:-0.320 26:-0.440 31:-0.580 36:-0.620 41:-0.610
+  seed 2: processed scans 110, with SUV returns 109; SUV returns 774, median share of the scan's returns 1.6 %
+    nearest buffer return: earlier SUV return 774, static 0; median distance to the nearest buffer SUV return 0.116 m, to the nearest static return 0.809 m
+    between processed scans (median): SUV moves +0.109 m, ego +0.127 m, SUV relative to the ego +0.000 m (5-95 %: -0.060 .. +0.000)
+    RAW - ORACLE-B: first SLAM pose 0.4 s: C_x +0.000, along-track +0.000 | SUV brakes 31.5 s: C_x -0.369, along-track -0.370 | ego brakes 33.5 s: C_x -0.409, along-track -0.410 | SUV stopped 36.5 s: C_x -0.408, along-track -0.410 | ego stopped 38.5 s: C_x -0.409, along-track -0.410 | window end 43.5 s: C_x -0.409, along-track -0.410
+    share of the final along-track gap (-0.410 m) built per phase: to SUV brakes: 90 %, to ego brakes: 10 %, to SUV stopped: 0 %, to ego stopped: 0 %, to window end: 0 %
+    along-track gap every 5 s: 1:+0.000 6:-0.040 11:-0.100 16:-0.160 21:-0.220 26:-0.300 31:-0.360 36:-0.400 41:-0.410
+  seed 3: processed scans 157, with SUV returns 156; SUV returns 1253, median share of the scan's returns 1.8 %
+    nearest buffer return: earlier SUV return 1253, static 0; median distance to the nearest buffer SUV return 0.083 m, to the nearest static return 0.813 m
+    between processed scans (median): SUV moves +0.100 m, ego +0.100 m, SUV relative to the ego +0.000 m (5-95 %: -0.035 .. +0.000)
+    RAW - ORACLE-B: first SLAM pose 0.4 s: C_x +0.000, along-track +0.000 | SUV brakes 32.4 s: C_x -0.990, along-track -0.989 | ego brakes 33.5 s: C_x -1.040, along-track -1.039 | SUV stopped 37.4 s: C_x -1.080, along-track -1.078 | ego stopped 38.5 s: C_x -1.080, along-track -1.078 | window end 43.5 s: C_x -1.080, along-track -1.078
+    share of the final along-track gap (-1.078 m) built per phase: to SUV brakes: 92 %, to ego brakes: 5 %, to SUV stopped: 4 %, to ego stopped: -0 %, to window end: 0 %
+    along-track gap every 5 s: 1:+0.000 6:-0.040 11:-0.170 16:-0.340 21:-0.550 26:-0.799 31:-0.979 36:-1.048 41:-1.078
+  seed 4: processed scans 92, with SUV returns 91; SUV returns 647, median share of the scan's returns 1.6 %
+    nearest buffer return: earlier SUV return 647, static 0; median distance to the nearest buffer SUV return 0.170 m, to the nearest static return 0.808 m
+    between processed scans (median): SUV moves +0.200 m, ego +0.200 m, SUV relative to the ego +0.000 m (5-95 %: -0.059 .. +0.000)
+    RAW - ORACLE-B: first SLAM pose 0.4 s: C_x +0.000, along-track +0.000 | SUV brakes 31.7 s: C_x -0.300, along-track -0.300 | ego brakes 33.7 s: C_x -0.309, along-track -0.310 | SUV stopped 36.8 s: C_x -0.320, along-track -0.320 | ego stopped 38.7 s: C_x -0.320, along-track -0.320 | window end 43.7 s: C_x -0.320, along-track -0.320
+    share of the final along-track gap (-0.320 m) built per phase: to SUV brakes: 94 %, to ego brakes: 3 %, to SUV stopped: 3 %, to ego stopped: 0 %, to window end: 0 %
+    along-track gap every 5 s: 1:+0.000 6:-0.060 11:-0.090 16:-0.130 21:-0.180 26:-0.250 31:-0.270 36:-0.310 41:-0.320
+  seed 5: processed scans 90, with SUV returns 89; SUV returns 634, median share of the scan's returns 1.6 %
+    nearest buffer return: earlier SUV return 634, static 0; median distance to the nearest buffer SUV return 0.169 m, to the nearest static return 0.810 m
+    between processed scans (median): SUV moves +0.200 m, ego +0.200 m, SUV relative to the ego +0.000 m (5-95 %: -0.060 .. +0.000)
+    RAW - ORACLE-B: first SLAM pose 0.4 s: C_x +0.000, along-track +0.000 | SUV brakes 31.4 s: C_x -0.279, along-track -0.280 | ego brakes 33.4 s: C_x -0.314, along-track -0.316 | SUV stopped 36.5 s: C_x -0.318, along-track -0.320 | ego stopped 38.5 s: C_x -0.318, along-track -0.320 | window end 43.5 s: C_x -0.318, along-track -0.320
+    share of the final along-track gap (-0.320 m) built per phase: to SUV brakes: 87 %, to ego brakes: 11 %, to SUV stopped: 1 %, to ego stopped: 0 %, to window end: 0 %
+    along-track gap every 5 s: 1:+0.000 6:-0.030 11:-0.070 16:-0.130 21:-0.170 26:-0.230 31:-0.300 36:-0.310 41:-0.320
+  
+  ALL seeds: SUV returns in processed scans 4181: nearest buffer return an earlier SUV return 4181 (100.0 %), static 0; median distance to the nearest buffer SUV return 0.103 m, to the nearest static 0.810 m; median SUV share of a scan 1.6 %; SUV world motion between processed scans +0.100 m, relative to the ego +0.000 m
+  Lag vs processed scans (seeds 1-5): scans with SUV returns 123 / 109 / 156 / 91 / 89, final RAW - ORACLE-B along-track
+  -0.610 / -0.410 / -1.078 / -0.320 / -0.320 m, i.e. 5.0 / 3.8 / 6.9 / 3.5 / 3.6 mm per processed scan; Spearman rho 0.975
+  (p 0.005), Pearson r 0.981 (n = 5, descriptive).
+  Findings:
+  - VERIFIED: in every processed scan with SUV returns (4181 SUV returns, 5 seeds), the nearest buffer return of every SUV
+    return is an EARLIER SUV return (100 %, 0 static); median distance 0.103 m to it vs 0.810 m to the nearest static return.
+  - VERIFIED: between processed scans the SUV moves +0.100 m (seeds 4, 5: +0.200 m) in the world, the same as the ego; SUV
+    relative to the ego median 0.000 m. In the ego's frame the SUV looks static.
+  - VERIFIED: the RAW - ORACLE-B along-track gap is entirely in the scan-matching correction (C_x gap = along-track gap to
+    within 0.002 m at every boundary), is 0 at the first pose, grows steadily while both cars cruise (87-95 % of the final gap
+    is built before the SUV brakes), adds 3-11 % while the gap between the cars closes, and stops growing once both are at
+    rest. ORACLE-B differs from RAW only by the SUV returns, so the SUV returns cause the lag.
+  - VERIFIED (n = 5, descriptive): the lag grows with the number of processed scans with the SUV in them (rho 0.975).
+  - NOT VERIFIED (no matcher internals logged): that the lag arises because the matcher pairs the new scan's SUV returns with
+    the buffer's earlier SUV returns. Consistent with it: lining up returns that moved +0.10 m in the world means placing
+    the ego up to 0.10 m short of its true travel; the static walls (~98 % of the returns, SUV median share 1.6 %) hold most
+    of it back, leaving 3.5-6.9 mm per scan. Same mechanism as head-on with the sign reversed (there the SUV moved -0.10 m
+    per scan and pushed SLAM ahead).
+
+4. RECORDER: odom -> base_link GAP CHECK (scripts/tf_gap_check.py, paired_record.sh validate; 0c099ac)
+  Reads every /tf message of the bag, keeps odom -> base_link (EKF, 50 Hz), fails if the largest gap between consecutive
+  stamps is >= 0.1 s. Added to paired_record.sh validate after the message counts (count check kept). Test: pilot
+  s5_suv_tfgap FAIL (1.420 s at 0.52 s), its re-record s5_suv ok (0.040 s); shell wiring returns failure.
+  Re-check of 190 drive folders (speed run S1-S4, nosuv_e08, nosuv_e03, incl. failed attempts; cam2x120 A5 run = REF, incl.
+  failed; samedir run, contaminated, dry). Full list ~/thesis_data/tf_gap_recheck_2026-11-05/recheck.txt.
+  Result: all 10 pilot drives used in results pass; dry run passes; contaminated drives pass this check (they fail the
+  presence check). FAILS among drives USED in results (21 drives; every gap starts at 0.24-0.61 s, at the start of the drive):
+    speed/run/S1/s16_suv | odom->base_link on /tf: 1988 transforms, 0.02..40.08 s, max gap 0.255 s at 0.38 s (limit 0.1 s): FAIL
+    speed/run/S1/s19_suv | odom->base_link on /tf: 1922 transforms, 0.02..40.03 s, max gap 1.380 s at 0.60 s (limit 0.1 s): FAIL
+    speed/run/S2/s10_suv | odom->base_link on /tf: 1927 transforms, 0.02..40.05 s, max gap 1.325 s at 0.60 s (limit 0.1 s): FAIL
+    speed/run/S2/s11_suv | odom->base_link on /tf: 2037 transforms, 0.02..41.05 s, max gap 0.335 s at 0.26 s (limit 0.1 s): FAIL
+    speed/run/S2/s19_suv | odom->base_link on /tf: 1992 transforms, 0.02..39.99 s, max gap 0.165 s at 0.42 s (limit 0.1 s): FAIL
+    speed/run/S2/s1_suv | odom->base_link on /tf: 2004 transforms, 0.02..40.40 s, max gap 0.210 s at 0.26 s (limit 0.1 s): FAIL
+    speed/run/S3/s13_suv | odom->base_link on /tf: 3627 transforms, 0.02..72.80 s, max gap 0.210 s at 0.40 s (limit 0.1 s): FAIL
+    speed/run/S3/s15_suv | odom->base_link on /tf: 3626 transforms, 0.02..72.81 s, max gap 0.245 s at 0.39 s (limit 0.1 s): FAIL
+    speed/run/S3/s19_suv | odom->base_link on /tf: 3619 transforms, 0.02..72.59 s, max gap 0.170 s at 0.35 s (limit 0.1 s): FAIL
+    speed/run/S3/s7_suv | odom->base_link on /tf: 3633 transforms, 0.02..72.89 s, max gap 0.215 s at 0.42 s (limit 0.1 s): FAIL
+    speed/run/S4/s10_suv | odom->base_link on /tf: 3623 transforms, 0.02..72.83 s, max gap 0.335 s at 0.24 s (limit 0.1 s): FAIL
+    speed/run/S4/s13_suv | odom->base_link on /tf: 3630 transforms, 0.02..72.86 s, max gap 0.185 s at 0.45 s (limit 0.1 s): FAIL
+    speed/run/S4/s17_suv | odom->base_link on /tf: 3547 transforms, 0.02..72.72 s, max gap 1.705 s at 0.56 s (limit 0.1 s): FAIL
+    speed/run/S4/s8_suv | odom->base_link on /tf: 3616 transforms, 0.02..72.66 s, max gap 0.285 s at 0.24 s (limit 0.1 s): FAIL
+    speed/run/nosuv_e03/s4_nosuv | odom->base_link on /tf: 3634 transforms, 0.02..72.89 s, max gap 0.155 s at 0.48 s (limit 0.1 s): FAIL
+    speed/run/nosuv_e08/s13_nosuv | odom->base_link on /tf: 1988 transforms, 0.02..40.02 s, max gap 0.210 s at 0.43 s (limit 0.1 s): FAIL
+    speed/run/nosuv_e08/s9_nosuv | odom->base_link on /tf: 1926 transforms, 0.02..40.03 s, max gap 1.300 s at 0.61 s (limit 0.1 s): FAIL
+    cam2x120/run/s2_suv | odom->base_link on /tf: 2494 transforms, 0.02..51.44 s, max gap 1.440 s at 0.50 s (limit 0.1 s): FAIL
+    cam2x120/run/s7_suv | odom->base_link on /tf: 2497 transforms, 0.02..50.13 s, max gap 0.130 s at 0.35 s (limit 0.1 s): FAIL
+    odom->base_link on /tf: 0 transforms: FAIL
+    odom->base_link on /tf: 0 transforms: FAIL
+    odom->base_link on /tf: 0 transforms: FAIL
+    odom->base_link on /tf: 0 transforms: FAIL
+    odom->base_link on /tf: 0 transforms: FAIL
+    odom->base_link on /tf: 0 transforms: FAIL
+    odom->base_link on /tf: 0 transforms: FAIL
+    odom->base_link on /tf: 0 transforms: FAIL
+    odom->base_link on /tf: 0 transforms: FAIL
+    odom->base_link on /tf: 0 transforms: FAIL
+  Expected fails (attempts already failed or set aside): speed S1/s8_suv_failed1 (3.400 s), cam2x120 s12_suv_failed_tf
+  (2.500 s), pilot s5_suv_tfgap (1.420 s), 10 pilot NO-SUV attempts with empty bags (crashed launch, 0 transforms).
+  Effect on the speed-study results:
+  - Live SLAM (real transforms) vs RAW / NO-SUV replay (recorded transforms), affected drive-rows: RMS identical (|diff| <
+    1e-6) in 14 of 22, incl. gaps of 1.30, 1.38 and 1.44 s; largest differences S4 s17_suv -0.0235 m (gap 1.705 s) and
+    nosuv_e08 s13 +0.0207 m (gap 0.21 s). Unaffected drive-rows also differ live vs replay in 23 of 178 (max 0.0186 m,
+    replay nondeterminism), so this comparison cannot isolate the gap's effect: per-drive effect NOT VERIFIED.
+  - Sensitivity (VERIFIED): the speed report's main paired SLAM-RMS results recomputed without every seed that has an
+    affected drive in that setting (~/thesis_data/tf_gap_recheck_2026-11-05/speed_sensitivity.txt):
+    setting | seeds | RAW-NO-SUV mean, A higher/n, Wilcoxon p | YOLO-ORACLE-B mean, A higher/n, p | YOLO-RAW mean, A higher/n, p
+    S1 | all 20 (n 20) | +0.0466, 19/20, p 3.8e-06 | +0.0072, 19/20, p 5.7e-06 | -0.0451, 1/20, p 3.8e-06
+    S1 | without seeds [9, 13, 16, 19] (n 16) | +0.0488, 15/16, p 6.1e-05 | +0.0074, 15/16, p 9.2e-05 | -0.0497, 0/16, p 3.1e-05
+    S2 | all 20 (n 20) | +0.0619, 20/20, p 1.9e-06 | +0.0114, 19/20, p 3.6e-05 | -0.0528, 0/20, p 1.9e-06
+    S2 | without seeds [1, 9, 10, 11, 13, 19] (n 14) | +0.0593, 14/14, p 0.00012 | +0.0137, 14/14, p 0.00012 | -0.0526, 0/14, p 0.00012
+    S3 | all 20 (n 20) | +0.0514, 20/20, p 1.9e-06 | +0.0023, 14/20, p 0.26 | -0.0525, 0/20, p 1.9e-06
+    S3 | without seeds [4, 7, 13, 15, 19] (n 15) | +0.0537, 15/15, p 6.1e-05 | +0.0017, 10/15, p 0.45 | -0.0548, 0/15, p 6.1e-05
+    S4 | all 20 (n 20) | +0.0044, 11/20, p 0.57 | -0.0010, 9/20, p 0.8 | -0.0058, 10/20, p 0.29
+    S4 | without seeds [4, 8, 10, 13, 17] (n 15) | +0.0064, 9/15, p 0.45 | +0.0006, 8/15, p 0.76 | -0.0080, 7/15, p 0.19
+    REF | all 20 (n 20) | +0.0334, 16/20, p 0.0094 | -0.0005, 12/20, p 0.93 | -0.0330, 4/20, p 0.0027
+    REF | without seeds [2, 7] (n 18) | +0.0339, 14/18, p 0.018 | -0.0002, 11/18, p 0.83 | -0.0345, 3/18, p 0.0047
+    Every conclusion of the speed report holds: harm present in S1, S2, S3, REF and absent in S4; YOLO-2x120 worse than
+    ORACLE-B at ego 0.8 (S1, S2) and equal at S3, S4, REF; means change by <= 0.004 m. (p values rise because n is smaller.)
