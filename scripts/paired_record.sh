@@ -12,17 +12,26 @@
 # MIN_DRIVE_S (default 40 s sim) scales the message-count minimums of the validity check: a drive at ego 0.8 m/s
 # lasts ~38 s. MAX_ATTEMPTS (default 3) caps the attempts per drive. POST_CHECK (a command, called with <dir> <mode>
 # after the validity check passed; nonzero exit = the drive failed) adds checks that need the finished recording.
+# START_PAUSED (default 1 since 2026-11-05; 0 = the earlier start) runs stage1_run.sh with the world paused until the
+# recorder and every node are up (see stage1_run.sh); the drive must then have "UNPAUSED" and no "STARTUP FAILED" in
+# startup.log, and the NO-SUV removal runs while the world is paused (sim 0.001 s) instead of 2 s after the launch (sim
+# ~2.8-3.2 s in the speed study; the SUV starts 18 m from the ego, outside the 12 m LiDAR range, in both cases).
 # Usage: [EXTRA_LARGS=.. MODES=.. SAVE_CAMS=.. MIN_DRIVE_S=.. MAX_ATTEMPTS=.. POST_CHECK=..] paired_record.sh <root> <seed> [<seed> ...]
 ROOT=$1; shift
 HERE=$(dirname "$(readlink -f "$0")")
 TOPICS="/scan /tf /tf_static /odom_combined /odometry/filtered /wheel/odom /imu /pose /map /crossing_vehicle/odom /clock"
 mkdir -p "$ROOT"
+export START_PAUSED=${START_PAUSED:-1}
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader >> "$ROOT/driver.txt"
 ts() { date +%H:%M:%S; }
 
 validate() {  # <dir> <mode>; prints the reason and returns 1 if the drive is unusable
   local D=$1 M=$2
   grep -q "Segmentation fault" "$D/launch.log" && { echo "gz segfault"; return 1; }
+  if [ "$START_PAUSED" = 1 ]; then
+    grep -q "UNPAUSED" "$D/startup.log" 2>/dev/null && ! grep -q "STARTUP FAILED" "$D/startup.log" || {
+      echo "paused start failed: $(tail -1 "$D/startup.log" 2>/dev/null)"; return 1; }
+  fi
   grep -q "stopped for" "$D/band_check.log" 2>/dev/null || grep -q "ego stopped" "$D/band_check.log" 2>/dev/null || {
     echo "no ego stop in band_check.log"; return 1; }
   python3 - "$D" "${MIN_DRIVE_S:-40}" <<'EOF' || return 1
@@ -60,7 +69,7 @@ for S in "$@"; do
   for M in ${MODES:-suv nosuv}; do
     D="$ROOT/s${S}_$M"
     for attempt in $(seq 1 ${MAX_ATTEMPTS:-3}); do
-      if [ "$M" = nosuv ]; then export PROBE="bash $HERE/stage2_place_suv.sh remove" PROBE_AT=2; else unset PROBE PROBE_AT; fi
+      if [ "$M" = nosuv ]; then export PROBE="bash $HERE/stage2_place_suv.sh remove" PROBE_AT=2 PROBE_PAUSED=$START_PAUSED; else unset PROBE PROBE_AT PROBE_PAUSED; fi
       if [ -n "${SAVE_CAMS:-}" ]; then export EXTRA="python3 $HERE/paired_frame_saver.py $D $SAVE_CAMS"; else unset EXTRA; fi
       echo "$(ts) seed $S $M attempt $attempt"
       bash "$HERE/stage1_run.sh" "$D" --until-stop "rviz:=false slam:=true seed:=$S ${EXTRA_LARGS:-}" $TOPICS > "$D.console.txt" 2>&1

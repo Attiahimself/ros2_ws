@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 import rclpy
 from rclpy.executors import ExternalShutdownException
+from rclpy._rclpy_pybind11 import RCLError
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -98,6 +99,9 @@ def main():
             rclpy.spin_once(n, timeout_sec=0.1)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except RCLError:  # SIGINT between two spin_once calls: the context is already shut down (2026-11-05 test drive)
+        if rclpy.ok():
+            raise
     n.close()
     n.destroy_node()
     rclpy.try_shutdown()
