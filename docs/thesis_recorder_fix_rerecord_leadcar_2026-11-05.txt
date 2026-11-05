@@ -1,0 +1,91 @@
+Recorder start-up fix, re-recording of the 19 gap-failed drives, lead car n = 20 with YOLO-2x120 (2026-11-05 / 06)
+====================================================================================================================
+Raw evidence. Owner request 2026-11-05 (decisions 1-3 after docs/thesis_samedir_mechanism_tfcheck_2026-11-05.txt).
+Data: /home/attiahimself/thesis_data/recorder_fix_2026-11-05/ (section 1). VERIFIED = measured here; NOT VERIFIED = not
+established by this data.
+
+1. Recorder start-up: cause and fix
+-----------------------------------
+1.1 Where the samples go (scripts/tf_late_check.py on the 19 failing drives; diagnosis/failing_19.txt)
+
+Per drive: odom->base_link on /tf (count, first stamp, largest gap), LATE = transforms received by the recorder > 0.05 s
+after their stamp (bag receive time is sim time), /odometry/filtered largest gap in 0-5 s, ego / SUV first motion.
+
+speed/run/S1/s16_suv | odom->base_link 1988, first 0.015 s, max gap 0.255 s at 0.38 s, late 1 (received 0.64..0.64 s) | /odometry/filtered max gap in 0-5 s 0.255 s | ego starts 0.96 s, SUV 0.95 s
+speed/run/S1/s19_suv | odom->base_link 1922, first 0.015 s, max gap 1.380 s at 0.60 s, late 7 (received 2.00..2.00 s) | /odometry/filtered max gap in 0-5 s 0.025 s | ego starts 0.94 s, SUV 0.95 s
+speed/run/S2/s10_suv | odom->base_link 1927, first 0.015 s, max gap 1.325 s at 0.60 s, late 5 (received 2.01..2.01 s) | /odometry/filtered max gap in 0-5 s 0.040 s | ego starts 0.94 s, SUV 0.95 s
+speed/run/S2/s11_suv | odom->base_link 2037, first 0.015 s, max gap 0.335 s at 0.26 s, late 0 | /odometry/filtered max gap in 0-5 s 0.335 s | ego starts 1.82 s, SUV 0.92 s
+speed/run/S2/s19_suv | odom->base_link 1992, first 0.015 s, max gap 0.165 s at 0.42 s, late 8 (received 0.58..0.58 s) | /odometry/filtered max gap in 0-5 s 0.165 s | ego starts 0.92 s, SUV 0.92 s
+speed/run/S2/s1_suv | odom->base_link 2004, first 0.015 s, max gap 0.210 s at 0.26 s, late 1 (received 0.30..0.30 s) | /odometry/filtered max gap in 0-5 s 0.210 s | ego starts 0.78 s, SUV 0.78 s
+speed/run/S3/s13_suv | odom->base_link 3627, first 0.015 s, max gap 0.210 s at 0.40 s, late 4 (received 0.42..0.42 s) | /odometry/filtered max gap in 0-5 s 0.210 s | ego starts 0.94 s, SUV 0.95 s
+speed/run/S3/s15_suv | odom->base_link 3626, first 0.015 s, max gap 0.245 s at 0.39 s, late 2 (received 0.63..0.64 s) | /odometry/filtered max gap in 0-5 s 0.245 s | ego starts 0.94 s, SUV 0.95 s
+speed/run/S3/s19_suv | odom->base_link 3619, first 0.015 s, max gap 0.170 s at 0.35 s, late 6 (received 0.50..0.50 s) | /odometry/filtered max gap in 0-5 s 0.170 s | ego starts 0.84 s, SUV 0.85 s
+speed/run/S3/s7_suv | odom->base_link 3633, first 0.015 s, max gap 0.215 s at 0.42 s, late 2 (received 0.42..0.42 s) | /odometry/filtered max gap in 0-5 s 0.215 s | ego starts 0.96 s, SUV 0.95 s
+speed/run/S4/s10_suv | odom->base_link 3623, first 0.015 s, max gap 0.335 s at 0.24 s, late 0 | /odometry/filtered max gap in 0-5 s 0.335 s | ego starts 0.92 s, SUV 0.92 s
+speed/run/S4/s13_suv | odom->base_link 3630, first 0.015 s, max gap 0.185 s at 0.45 s, late 3 (received 0.63..0.63 s) | /odometry/filtered max gap in 0-5 s 0.185 s | ego starts 0.96 s, SUV 0.95 s
+speed/run/S4/s17_suv | odom->base_link 3547, first 0.015 s, max gap 1.705 s at 0.56 s, late 7 (received 2.34..2.34 s) | /odometry/filtered max gap in 0-5 s 0.040 s | ego starts 1.06 s, SUV 0.92 s
+speed/run/S4/s8_suv | odom->base_link 3616, first 0.015 s, max gap 0.285 s at 0.24 s, late 2 (received 0.51..0.52 s) | /odometry/filtered max gap in 0-5 s 0.285 s | ego starts 0.84 s, SUV 0.85 s
+speed/run/nosuv_e03/s4_nosuv | odom->base_link 3634, first 0.015 s, max gap 0.155 s at 0.48 s, late 7 (received 0.63..0.63 s) | /odometry/filtered max gap in 0-5 s 0.155 s | ego starts 0.96 s, SUV 0.95 s
+speed/run/nosuv_e08/s13_nosuv | odom->base_link 1988, first 0.015 s, max gap 0.210 s at 0.43 s, late 3 (received 0.63..0.64 s) | /odometry/filtered max gap in 0-5 s 0.210 s | ego starts 0.96 s, SUV 0.95 s
+speed/run/nosuv_e08/s9_nosuv | odom->base_link 1926, first 0.015 s, max gap 1.300 s at 0.61 s, late 5 (received 2.01..2.01 s) | /odometry/filtered max gap in 0-5 s 0.040 s | ego starts 0.96 s, SUV 0.95 s
+cam2x120/run/s2_suv | odom->base_link 2494, first 0.015 s, max gap 1.440 s at 0.50 s, late 10 (received 0.30..2.02 s) | /odometry/filtered max gap in 0-5 s 0.030 s | ego starts 1.70 s, SUV 0.82 s
+cam2x120/run/s7_suv | odom->base_link 2497, first 0.015 s, max gap 0.130 s at 0.35 s, late 6 (received 0.47..0.47 s) | /odometry/filtered max gap in 0-5 s 0.130 s | ego starts 0.80 s, SUV 0.82 s
+
+Findings (VERIFIED, from these lines):
+- Every gap starts 0.24-0.61 s after the first sample, i.e. within ~0.6 s of the moment the recorder subscribed. The
+  recorder subscribes only when sim time is non-zero (bag_record.log: "use_sim_time set, waiting for /clock" ->
+  "Sim time /clock found" -> "Subscribed to topic '/tf'" within 3 ms; same in all 175 non-failed-attempt drives), so its
+  subscriptions and their DDS matching start while every node is already publishing.
+- In 17 of 19 the stretch ends with samples delivered LATE with their old stamps (1-10 per drive, in one burst at
+  0.30-2.34 s): the EKF published them on time and the recorder got them late or never.
+- Two patterns: 14 drives have a short gap (0.13-0.34 s) that is ALSO in /odometry/filtered (same stretch: the recorder lost
+  both topics of the EKF process); 5 drives (S1 s19, S2 s10, S4 s17, nosuv_e08 s9, REF s2) have a long gap (1.30-1.71 s) on
+  /tf only, with /odometry/filtered complete (max gap 0.025-0.040 s). Correction to my first reading tonight (from S1 s19
+  alone: "only /tf"): that holds for the long-gap pattern only.
+- 29 passing drives (diagnosis/passing_sample.txt: S1-S4 seeds 1-6 minus S2 s1, REF s1/3/4, pilot s1-3): 0 late deliveries,
+  /odometry/filtered max gap 0.025-0.035 s.
+- Start-up timings (launch.log, bag_record.log) do not separate failing from passing drives: recorder subscription
+  0.003 s after "/clock found" in all; SLAM started -0.008..+0.003 s from the subscription in both groups; drivers started
+  1.31-1.34 s (failing) vs 1.02-1.50 s (passing) after it. The race is not a fixed ordering bug.
+- The drivers start AFTER the gap begins (ego first motion 0.78-1.82 s vs gap start 0.24-0.61 s), so gating the drivers
+  alone would not remove it. Which DDS event loses the samples (reader-writer handshake of the new subscription, the
+  participants of SLAM / drivers / path node joining discovery at the same time, or both) is NOT VERIFIED.
+
+1.2 Fix ("or equivalent" to the owner's driver gating): nothing subscribes or joins while sim data flows
+- package 8c7907b (bringup): launch argument paused:=true (gz without -r) and drivers_start_at:=<sim s> (both drivers
+  command nothing before that sim time; their 20 Hz timers stay on wall time as before). Defaults unchanged.
+- ~/ros2_ws 446314b (scripts):
+  stage1_run.sh START_PAUSED=1: launch with paused:=true drivers_start_at:=0.6; once /world/demo/control exists, ONE physics
+    step (pause: true multi_step: 1 -> sim 0.001 s; the recorder ignores /clock 0, first test attempt below); wait until the
+    recorder logged "All requested topics are subscribed", SLAM Toolbox started (+ solver loaded), path_and_steering and
+    both drivers started (max 90 s), plus 3 s; unpause; confirm the reply and that sim time advanced. startup.log records
+    each step; "STARTUP FAILED" if not ready or not advancing. The stop check (band_check) and the frame saver start before
+    the wait.
+  paired_record.sh: START_PAUSED=1 by default; validity requires UNPAUSED and no STARTUP FAILED; the NO-SUV removal runs
+    while paused (sim 0.001 s) instead of ~2.8-3.2 s sim (speed study probe.log). The SUV is 18 m from the ego then, outside
+    the 12 m LiDAR range, in both cases.
+  paired_frame_saver.py: SIGINT between two spin_once calls raised RCLError ("context is not valid") and lost frames.csv
+    (test attempt 2); now treated as shutdown.
+  tf_late_check.py: the diagnosis above, for any drive.
+- Driver gate value: 0.75 s in the test drives gave first ego motion at 0.98 s (all 3); the earlier drives' first motion was
+  0.26-1.80 s, median 0.82 s (passing sample). Lowered to 0.6 s (expected ~0.83 s) after the test drives; measured on the
+  batch drives below.
+
+1.3 Test drives (recorder_fix_2026-11-05/test, test_drives.sh, test_drives.log; 3 configurations, not part of any study)
+- attempt 1 (attempt1_recorder_not_subscribed/): all 3 "STARTUP FAILED: not ready after 90 s": with the world at sim 0 the
+  recorder kept "waiting for /clock" (SLAM's supervisor did start); it subscribed only at the unpause. -> one physics step.
+- attempt 2 (attempt2_nosuv_late_removal_saver_race/): S1 s16 SUV and lead-car s1 SUV passed (max gap 0.040 s); NO-SUV s9
+  failed: frames.csv missing (saver RCLError at SIGINT), and its removal came at sim 5.78 s (gz CLI start-up after the
+  unpause). -> saver fix, removal while paused.
+- attempt 3 (test/, final code except the gate value 0.75):
+recorder_fix_2026-11-05/test/S1/s16_suv | odom->base_link 2007, first 0.015 s, max gap 0.040 s at 20.09 s, late 0 | /odometry/filtered max gap in 0-5 s 0.030 s | ego starts 0.98 s, SUV 0.99 s
+recorder_fix_2026-11-05/test/nosuv_e08/s9_nosuv | odom->base_link 1990, first 0.015 s, max gap 0.040 s at 19.59 s, late 0 | /odometry/filtered max gap in 0-5 s 0.030 s | ego starts 0.98 s, SUV nan s
+recorder_fix_2026-11-05/test/leadcar/s1_suv | odom->base_link 2406, first 0.015 s, max gap 0.040 s at 18.95 s, late 0 | /odometry/filtered max gap in 0-5 s 0.035 s | ego starts 0.98 s, SUV 0.99 s
+  All 3: paired_record validity ok (counts, tf_gap_check max gap 0.040 s, frames 398/394/478 of 398/394/478 scans seen by
+  the saver, 0 unpaired), SUV presence ok (NO-SUV: removal confirmed, 0 SUV odom messages), startup.log READY -> UNPAUSED
+  (pause 5-6 s wall), no leftover process.
+  Pairing still holds: test S1 s16 SUV vs the speed study's nosuv_e08 s16 NO-SUV (recorded with the old start):
+  seed_imu_check 61 leading bit-identical IMU samples (pass mark >= 1; old S1 s16 SUV vs the same NO-SUV: 21).
+- VERIFIED on 3 drives: max odom->base_link gap 0.040 s from the first sample (0.015 s), 0 late deliveries. Three drives
+  cannot show the 10 % failure rate is gone (P(3 passes | unfixed) ~ 0.73); every drive recorded below is gap-checked and
+  late-checked, which is the larger test (section 2.1, 3.1).
