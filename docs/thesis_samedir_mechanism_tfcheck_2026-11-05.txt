@@ -95,16 +95,6 @@ State at start: no sim / ROS process running (the 2026-11-03 asset session's sim
     speed/run/nosuv_e08/s9_nosuv | odom->base_link on /tf: 1926 transforms, 0.02..40.03 s, max gap 1.300 s at 0.61 s (limit 0.1 s): FAIL
     cam2x120/run/s2_suv | odom->base_link on /tf: 2494 transforms, 0.02..51.44 s, max gap 1.440 s at 0.50 s (limit 0.1 s): FAIL
     cam2x120/run/s7_suv | odom->base_link on /tf: 2497 transforms, 0.02..50.13 s, max gap 0.130 s at 0.35 s (limit 0.1 s): FAIL
-    odom->base_link on /tf: 0 transforms: FAIL
-    odom->base_link on /tf: 0 transforms: FAIL
-    odom->base_link on /tf: 0 transforms: FAIL
-    odom->base_link on /tf: 0 transforms: FAIL
-    odom->base_link on /tf: 0 transforms: FAIL
-    odom->base_link on /tf: 0 transforms: FAIL
-    odom->base_link on /tf: 0 transforms: FAIL
-    odom->base_link on /tf: 0 transforms: FAIL
-    odom->base_link on /tf: 0 transforms: FAIL
-    odom->base_link on /tf: 0 transforms: FAIL
   Expected fails (attempts already failed or set aside): speed S1/s8_suv_failed1 (3.400 s), cam2x120 s12_suv_failed_tf
   (2.500 s), pilot s5_suv_tfgap (1.420 s), 10 pilot NO-SUV attempts with empty bags (crashed launch, 0 transforms).
   Effect on the speed-study results:
