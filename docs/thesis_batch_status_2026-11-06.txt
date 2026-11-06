@@ -42,3 +42,10 @@ Exact next steps to resume (in this order; check nvidia-smi 595.99.02 and that n
       then SCENARIOS=run speed_detector_eval.py (20 seeds), leadcar_detector_check.py, GHOST_LANE="-1.1 -0.5"
       leadcar_analyze.py, leadcar_report.py.
    Run recordings and replays strictly one after another (same ROS domain).
+
+UPDATE 2026-11-06 ~07:40: RESUMED AND COMPLETED (details: docs/thesis_recorder_fix_rerecord_leadcar_2026-11-05.txt, section 4)
+   - All 32 drives complete at the stop re-checked: valid. s7_nosuv re-recorded from scratch; the INCOMPLETE folder is unused.
+   - Lead car: 40 / 40 drives valid, 80 / 80 replays; report docs/thesis_leadcar_n20_report_2026-11-06.md.
+   - 19 re-recorded drives: offline done (51 / 51 replays), speed report updated (docs/thesis_speed_scenarios_report_2026-11-02.md).
+   - One offline failure on the way (REF labels, workspace not sourced; one empty replay) was caught, quarantined and redone.
+   Nothing left to resume. No sim / ROS process running.

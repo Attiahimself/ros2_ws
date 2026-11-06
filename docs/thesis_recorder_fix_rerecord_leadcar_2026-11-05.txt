@@ -192,3 +192,86 @@ the default SUV spawn, removed while paused).
 - Offline: only the detect phase of seeds 1-3; no replays of any lead-car drive yet. Section 2's offline pass (replays and the
   speed-report update for the 19 re-recorded drives) not started.
 Resume: docs/thesis_batch_status_2026-11-06.txt.
+
+4. Resumption after the PC restart (2026-11-06) and completion
+--------------------------------------------------------------
+4.1 Re-check of everything counted complete at the stop (recorder_fix_2026-11-05/revalidate_2026-11-06.sh, .txt)
+- New: paired_record.sh VALIDATE_ONLY=1 (d47e3b7) runs the validity check and the batch POST_CHECK on existing drives without
+  recording. Applied to the 19 re-recorded drives (POST_CHECK speed_drive_check.py / suv_presence_check.py) and the 13 lead-car
+  drives (leadcar_post_check.sh), then tf_late_check.py: 32 / 32 VALID, 0 late deliveries. Seeds 1-3 detection outputs intact
+  (masked returns 3793 / 3720 / 3775 as before the stop). Driver 595.99.02, no process left from before the restart.
+- cam_autolabel.py regression (SUV_SPAWN unset), pending at the stop: speed S2 s5_suv relabelled into a scratch folder,
+  meta.csv and every label / image file of both cameras byte-identical to the existing labels (diff -rq empty). VERIFIED.
+- INCOMPLETE drive: lead-car s7_nosuv_INCOMPLETE_stopped kept, not used; s7_nosuv recorded again from scratch.
+
+4.2 Lead-car seeds 7-20 (run/batch_s7-20.log, 03:05-03:43): s7_suv skipped (recorded, re-checked), 27 drives recorded, 0 failed
+  attempts, 0 late deliveries. In total 40 / 40 lead-car drives valid (late_check.txt: 40 lines, all "late 0").
+
+4.3 Offline chain (offline_chain_2026-11-06.sh; offline_chain_run1.log, offline_chain.log)
+- Run 1 (03:43-~05:00): speed part complete (speed_offline.sh for seeds 1 4 7 8 9 10 11 13 15 16 17 19; old labels and
+  pairing files moved aside first). REF part FAILED: rerecord_offline.sh had not sourced the workspace, so cam_autolabel.py
+  could not find robotverseny_description (PackageNotFoundError, labels_eval/autolabel.log); without labels no YOLO masks;
+  paired_layout_offline.sh then fell back to rs_layout_masks.py (KeyError 'yolo_2x120'), and "replayed" REF s2 yolo_2x120 from a
+  missing derived bag: replay.npz with 0 scans, 0 SLAM warnings, i.e. a silent empty replay. Seen from the traceback; chain
+  stopped (process groups killed, pgrep: only the idle ros2 CLI daemon). Quarantined, not used
+  (recorder_fix_2026-11-05/incomplete_offline_2026-11-06/): REF s2 replay_yolo_2x120_mu1 (+ console, layout_masks.log), and REF s7
+  extract/, derived/ and logs (its offline pass had just started when the chain was stopped). REF s2 RAW and ORACLE-B replays
+  had completed normally and were kept.
+- Fix (not in a repository: recorder_fix_2026-11-05/rerecord_offline.sh): source install/setup.bash; the move-aside steps run
+  once only (a rerun would otherwise have moved the NEW labels and pairing files over the old ones).
+- Run 2 (04:59-06:53): speed part all skipped (done); REF s2 labels, YOLO masks (share 70.85 %), YOLO-2x120 replay; REF s7 from
+  scratch; then the lead car (detect seeds 4-20, 80 replays).
+- Replay check (every replay of every re-recorded drive and every lead-car drive): scans received = /scan in the bag and SLAM
+  log warnings/errors 0: 51 / 51 (re-recorded drives), 80 / 80 (lead car). VERIFIED. The empty-replay failure mode above is
+  caught by this check, which is now part of the evidence for every batch.
+
+2.2 (re-recorded drives) Pairing and old vs new (recorder_fix_2026-11-05/speed_old_vs_new.txt, compare_speed.py)
+- Pairing (s<seed>_seed_imu.txt, rewritten by paired_offline.sh): leading bit-identical IMU samples 21-121 for the 20 speed
+  pairs with a re-recorded drive, 40 / 40 for REF s2 / s7. The 6 pairs that mix a batch SUV drive with a re-recorded NO-SUV
+  drive (S1 / S2 s9, s13; S3 / S4 s4): 22, 22, 22, 21, 61, 81. VERIFIED: equal per-run biases across the old and new start.
+- Re-scored with the unchanged scripts (reanalyze_speed.sh: speed_analyze.py, speed_detector_eval.py, speed_unmasked_sectors.py);
+  pre-update analysis kept as speed/analysis_before_rerecord_2026-11-05/. 54 of 400 per-run rows changed (the 14 re-recorded
+  SUV drives x 3 conditions, REF s2 / s7 x 3, and the NO-SUV condition of S1 / S2 s9, s13 and S3 / S4 s4).
+- SLAM RMS, mean difference [95 % CI], seeds A higher / A lower, Wilcoxon p, OLD -> NEW:
+    S1 RAW - NO-SUV: +0.0466 [+0.0353, +0.0578] 19/1 p 3.8e-06  ->  +0.0486 [+0.0374, +0.0598] 19/1 p 3.8e-06
+    S1 YOLO-2x120 - RAW: -0.0451 [-0.0553, -0.0349] 1/19 p 3.8e-06  ->  -0.0464 [-0.0569, -0.0359] 1/19 p 3.8e-06
+    S1 YOLO-2x120 - ORACLE-B: +0.0072 [+0.0044, +0.0101] 19/1 p 5.7e-06  ->  +0.0067 [+0.0038, +0.0097] 19/1 p 9.5e-06
+    S1 ORACLE-B - NO-SUV: -0.0058 [-0.0153, +0.0038] 8/12 p 0.22  ->  -0.0046 [-0.0150, +0.0059] 8/12 p 0.33
+    S2 RAW - NO-SUV: +0.0619 [+0.0540, +0.0697] 20/0 p 1.9e-06  ->  +0.0583 [+0.0495, +0.0671] 20/0 p 1.9e-06
+    S2 YOLO-2x120 - RAW: -0.0528 [-0.0579, -0.0477] 0/20 p 1.9e-06  ->  -0.0494 [-0.0552, -0.0435] 0/20 p 1.9e-06
+    S2 YOLO-2x120 - ORACLE-B: +0.0114 [+0.0069, +0.0160] 19/1 p 3.6e-05  ->  +0.0109 [+0.0063, +0.0154] 19/1 p 3.6e-05
+    S2 ORACLE-B - NO-SUV: -0.0024 [-0.0112, +0.0065] 10/10 p 0.57  ->  -0.0020 [-0.0115, +0.0076] 9/11 p 0.65
+    S3 RAW - NO-SUV: +0.0514 [+0.0402, +0.0625] 20/0 p 1.9e-06  ->  +0.0500 [+0.0388, +0.0612] 20/0 p 1.9e-06
+    S3 YOLO-2x120 - RAW: -0.0525 [-0.0618, -0.0431] 0/20 p 1.9e-06  ->  -0.0506 [-0.0606, -0.0405] 0/20 p 1.9e-06
+    S3 YOLO-2x120 - ORACLE-B: +0.0023 [-0.0020, +0.0066] 14/6 p 0.26  ->  +0.0026 [-0.0016, +0.0069] 14/6 p 0.18
+    S3 ORACLE-B - NO-SUV: -0.0034 [-0.0150, +0.0082] 9/11 p 0.5  ->  -0.0032 [-0.0140, +0.0076] 9/11 p 0.39
+    S4 RAW - NO-SUV: +0.0044 [-0.0076, +0.0164] 11/9 p 0.57  ->  +0.0068 [-0.0043, +0.0180] 13/7 p 0.23
+    S4 YOLO-2x120 - RAW: -0.0058 [-0.0134, +0.0018] 10/10 p 0.29  ->  -0.0074 [-0.0144, -0.0004] 9/11 p 0.097
+    S4 YOLO-2x120 - ORACLE-B: -0.0010 [-0.0055, +0.0035] 9/9 p 0.8  ->  +0.0005 [-0.0034, +0.0045] 11/7 p 0.67
+    S4 ORACLE-B - NO-SUV: -0.0004 [-0.0129, +0.0121] 11/9 p 0.96  ->  -0.0011 [-0.0133, +0.0111] 11/9 p 0.96
+    REF RAW - NO-SUV: +0.0334 [+0.0120, +0.0549] 16/4 p 0.0094  ->  +0.0345 [+0.0130, +0.0560] 16/4 p 0.0094
+    REF YOLO-2x120 - RAW: -0.0330 [-0.0504, -0.0156] 4/16 p 0.0027  ->  -0.0357 [-0.0528, -0.0185] 3/17 p 0.002
+    REF YOLO-2x120 - ORACLE-B: -0.0005 [-0.0073, +0.0064] 12/8 p 0.93  ->  -0.0004 [-0.0072, +0.0064] 12/8 p 0.87
+    REF ORACLE-B - NO-SUV: +0.0009 [-0.0081, +0.0100] 10/10 p 0.96  ->  -0.0008 [-0.0097, +0.0082] 9/11 p 0.73
+    S1 recovery kept: 0.862 [0.816, 0.903]  ->  0.873 [0.824, 0.916]
+    S2 recovery kept: 0.822 [0.763, 0.883]  ->  0.820 [0.761, 0.882]
+    S3 recovery kept: 0.958 [0.901, 1.039]  ->  0.950 [0.893, 1.031]
+    REF recovery kept: 1.014 [0.880, 1.540]  ->  1.011 [0.886, 1.429]
+  
+  (final, along-track final and moving ghost-seconds: same file.)
+- Conclusions of the speed report (VERIFIED, all unchanged): harm in S1, S2, S3 and REF (19/20, 20/20, 20/20, 16/20), not in
+  S4 (+0.0068 m, p 0.23); YOLO-2x120 = ORACLE-B at ego 0.3 / 0.5 (S3 p 0.18, S4 p 0.67, REF p 0.87), worse at ego 0.8 on 19/20
+  (S1 +0.0067, S2 +0.0109 m); recovery kept S1 0.873, S2 0.820, S3 0.950, REF 1.011; ORACLE-B = NO-SUV everywhere. Largest change
+  of a main RMS statistic 0.0036 m (S2 harm). One borderline shift: S4 YOLO - RAW -0.0074 m, t-interval [-0.0144, -0.0004]
+  now excludes 0 (before [-0.0134, +0.0018]), Wilcoxon p 0.097 (before 0.29): stated in F5 as not counted. Detector: 20 608 /
+  20 608 hits, 0 FP on 45 895 negatives. Report updated in place (f2b4235, script 2da06f2): numbers, the run log, F13 (REF
+  seeds 2 / 7 no longer the A5 values) and the limitations; the pre-update text is in git history (83deea8).
+
+3.3 Lead car n = 20: results (full report docs/thesis_leadcar_n20_report_2026-11-06.md, ea92710; scripts 82a965c, 26c6f9c,
+    1638fc4)
+- RAW - NO-SUV SLAM RMS +0.321 m [+0.239, +0.403], 20/20 (p 1.9e-6); RAW 0.384 vs NO-SUV 0.063 m; along-track final RAW
+  -0.555 m (SLAM behind on 20/20). YOLO-2x120 = ORACLE-B on every seed and metric (recovery kept 1.000); YOLO - NO-SUV -0.0015 m,
+  p 0.57. Detector front 9457 / 9457, rear 0 FP; 2858 duplicate boxes inside the SUV's own box; masks 98.45 % / 99.82 %.
+- Why YOLO = ORACLE-B exactly (VERIFIED, leadcar/analysis/yolo_vs_oracle_masks.txt): different input bags (md5), but identical
+  masks on all 2250 processed scans; the 128 scans where they differ (first scan, last 5-6 scans after the frame saver stops)
+  are never processed by SLAM.
