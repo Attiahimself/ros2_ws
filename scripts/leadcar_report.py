@@ -141,7 +141,7 @@ w(table(['phase', 'SUV returns', 'unmasked (% of SUV returns)', 'out of view', '
 # ---------- section 7
 w('## 7. Detector\n')
 w('Seed A, threshold 0.458, FP32, imgsz 1280, every scan-paired frame the masking used. Hit = IoU ≥ 0.5 with the vertex label. Frames excluded from the label set count neither way. The front camera sees the SUV from BEHIND at 1–2 m for the whole drive, a view not in the training set; the rear camera never sees it (negatives only).\n')
-w(open(dchk).read().rstrip() + '\n')
+w('Output of `scripts/leadcar_detector_check.py` (verbatim):\n\n```text\n' + open(dchk).read().rstrip() + '\n```\n')
 
 # ---------- section 8
 SURF, INK, MUTE, GRID = '#fcfcfb', '#0b0b0b', '#52514e', '#e6e5e0'
@@ -206,7 +206,7 @@ ax.set_title(f'Trail (ghost) cells per map, mean of {len(seeds)} seeds (car cell
 fig.tight_layout(); fig.savefig(os.path.join(plots, 'trail_cells_over_time.png'), dpi=300); plt.close(fig)
 pd_ = os.path.relpath(plots, os.path.dirname(os.path.abspath(rep)))
 w('## 8. Plots\n')
-w(f'PNG, 300 dpi. Representative seed = the seed whose harm (RAW − NO-SUV RMS) is nearest the median: seed {rep_seed}. Dotted lines: median SUV brake time and ego stop time.\n')
+w(f'PNG, 300 dpi. Representative seed = the seed whose harm (RAW − NO-SUV RMS) is nearest the median: seed {rep_seed}. Dotted lines: median SUV brake time and ego stop time. Where YOLO-2x120 equals ORACLE-B exactly (section 5), its line lies under the ORACLE-B line.\n')
 w(f'![SLAM RMS per seed and condition]({pd_}/rms_per_seed.png)\n')
 w(f'![Signed along-track error over time]({pd_}/along_track_over_time.png)\n')
 w(f'![SLAM position error over time, representative seed]({pd_}/error_over_time_seed.png)\n')
