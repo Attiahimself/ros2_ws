@@ -16,13 +16,15 @@
 # recorder and every node are up (see stage1_run.sh); the drive must then have "UNPAUSED" and no "STARTUP FAILED" in
 # startup.log, and the NO-SUV removal runs while the world is paused (sim 0.001 s) instead of 2 s after the launch (sim
 # ~2.8-3.2 s in the speed study; the SUV starts 18 m from the ego, outside the 12 m LiDAR range, in both cases).
+# VALIDATE_ONLY=1 (2026-11-06): records nothing; runs the validity check and POST_CHECK on the existing <root>/s<seed>_<mode>
+# drives (e.g. after a restart) and prints one line per drive; exit 1 if any fails.
 # Usage: [EXTRA_LARGS=.. MODES=.. SAVE_CAMS=.. MIN_DRIVE_S=.. MAX_ATTEMPTS=.. POST_CHECK=..] paired_record.sh <root> <seed> [<seed> ...]
 ROOT=$1; shift
 HERE=$(dirname "$(readlink -f "$0")")
 TOPICS="/scan /tf /tf_static /odom_combined /odometry/filtered /wheel/odom /imu /pose /map /crossing_vehicle/odom /clock"
 mkdir -p "$ROOT"
 export START_PAUSED=${START_PAUSED:-1}
-nvidia-smi --query-gpu=name,driver_version --format=csv,noheader >> "$ROOT/driver.txt"
+[ "${VALIDATE_ONLY:-0}" = 1 ] || nvidia-smi --query-gpu=name,driver_version --format=csv,noheader >> "$ROOT/driver.txt"
 ts() { date +%H:%M:%S; }
 
 validate() {  # <dir> <mode>; prints the reason and returns 1 if the drive is unusable
@@ -65,6 +67,19 @@ EOF2
   return 0
 }
 
+if [ "${VALIDATE_ONLY:-0}" = 1 ]; then
+  BAD=0
+  for S in "$@"; do
+    for M in ${MODES:-suv nosuv}; do
+      D="$ROOT/s${S}_$M"
+      R=$(validate "$D" "$M" 2>&1); OK=$?
+      if [ $OK -eq 0 ] && [ -n "${POST_CHECK:-}" ]; then R="$R | $($POST_CHECK "$D" "$M" 2>&1)"; OK=$?; fi
+      echo "$D: $([ $OK -eq 0 ] && echo VALID || echo INVALID) | $(echo "$R" | grep -v rosbag2_storage | tr '\n' ' ')"
+      [ $OK -eq 0 ] || BAD=1
+    done
+  done
+  exit $BAD
+fi
 for S in "$@"; do
   for M in ${MODES:-suv nosuv}; do
     D="$ROOT/s${S}_$M"
