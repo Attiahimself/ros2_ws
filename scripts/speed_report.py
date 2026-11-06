@@ -111,7 +111,7 @@ SUM = [('rms', 'SLAM RMS m', 4), ('final', 'final m', 4), ('max', 'max m', 4), (
 w('## 4. Per-scenario summary tables\n')
 w(f'Mean, sd (ddof 1), median, min, max over the {len(seeds)} seeds.\n')
 for st in ALL:
-    w(f'### {LAB[st]}\n' if st != 'REF' else '### REF (0.5, 0.5): A5 replays, re-scored with this report\'s metrics\n')
+    w(f'### {LAB[st]}\n' if st != 'REF' else '### REF (0.5, 0.5): A5 drives (seeds 2 and 7 re-recorded 2026-11-05), scored with this report\'s metrics\n')
     rows = []
     for m, lab, dp in SUM:
         for c in COND:
@@ -145,7 +145,7 @@ for st in ALL:
     a, l, h, dr_ = recovery(st); g = col(st, 'RAW', 'rms').mean() - col(st, 'ORACLE-B', 'rms').mean()
     rows.append([st, f'{g:+.4f}', f'{a:.3f}', f'[{l:.3f}, {h:.3f}]', dr_])
 w(table(['setting', 'RAW - ORACLE-B m', 'share kept', '95 % range', 'resamples dropped'], rows))
-w('Share = (RAW - YOLO-2x120) / (RAW - ORACLE-B) of the means. A resample is dropped when its RAW - ORACLE-B is <= 0. Where that denominator is close to zero (S4: +0.005 m, not separable from 0) the share is unstable and its range is not informative.\n')
+w(f"Share = (RAW - YOLO-2x120) / (RAW - ORACLE-B) of the means. A resample is dropped when its RAW - ORACLE-B is <= 0. Where that denominator is close to zero (S4: {col('S4', 'RAW', 'rms').mean() - col('S4', 'ORACLE-B', 'rms').mean():+.4f} m, not separable from 0) the share is unstable and its range is not informative.\n")
 w('### Per-seed differences, SLAM RMS (m)\n')
 for st in SC:
     w(f'**{LAB[st]}**\n')
