@@ -30,3 +30,87 @@ Consequences for the live node (to copy exactly):
 - Images: rgb8 → BGR (channel flip) before YOLO, as the PNGs were written.
 - The step 2 feeder must publish the PNG frames at their recorded `img_stamp` (bags have no images) and a camera_info with
   fx 369.50416564941406, cx 640, cy 480, D = 0 (the values the offline pipeline used; not in the bags).
+
+Owner decisions on the two open points of step 0 (2026-11-07): the node **waits for the nearest frame** (a scan is held until
+every camera has a frame stamped at or after it, so the nearest is final, or until a wall-clock timeout), and **max_frame_age
+defaults to 0.05 s** (the frame saver's slop), not 0.1 s.
+
+## Step 1 — the node (`~/ros2_ws/src/cross_modal_scan_filter`, own git repository, commit f0e458f; no remote)
+
+- `scripts/scan_filter_node.py`: flat script; the only functions are the rclpy callbacks (`on_info`, `on_image`, `on_scan`,
+  `on_tick`, `on_stats`). `config/scan_filter.yaml`, `launch/scan_filter.launch.py`.
+- Runs in the YOLO venv (`~/venvs/yolo_eval`: ultralytics 8.4.160, torch 2.14.0+cu130, numpy 2.2.6) with ROS 2 Humble
+  sourced; rclpy, sensor_msgs, tf2_ros and ultralytics import there (checked). The launch file starts the script with that python.
+  No cv_bridge (built against numpy 1.21): images are read with `np.frombuffer`.
+- Subscriptions with sensor-data QoS (as specified): /scan, /camera_{front,rear}/image_raw, /camera_{front,rear}/camera_info
+  (names from `cameras_front_rear_120_bridge.yaml`). Publishes /scan_filtered (reliable, depth 10) and /scan_filter/stats
+  (std_msgs/String, JSON) every 1 s; one CSV row per scan (stamp; per camera paired frame stamp, offset, stale flag, boxes;
+  wait ms; YOLO ms; total ms scan received → published; masked returns; pending scans; every box x1, x2, conf).
+- Pairing as decided above; frame buffer 10 frames per camera (0.33 s at 30 Hz; "~5" in the request — 10 because a scan waits
+  for later frames and the single-threaded executor holds frames while YOLO runs). max_wait 0.2 s wall.
+- YOLO: one batched `predict` call on the paired frames (rgb8 → BGR as the saved PNGs); seed A best.pt, conf 0.458, imgsz 1280,
+  device 0, FP32 (no `half` argument passed, as offline; ultralytics 8.4 warns on every call when `half=` is given).
+- Geometry from TF (`camera frame ← laser frame`, looked up once per camera) and camera_info (fx, cx). Parameter
+  `camera_frame_convention`: `body` (gz link frames: x forward, y left; u = cx − fx·y/x, as offline) or `optical` (z forward,
+  x right; u = cx + fx·x/z). The optical path is NOT VERIFIED (no optical frame in the sim).
+- Distortion: plumb_bob / rational_polynomial / equidistant with nonzero D → the four box corners are undistorted
+  (cv2.undistortPoints / cv2.fisheye.undistortPoints, P = K) before x1, x2. Sim cameras have D = 0: this path is NOT VERIFIED.
+- Masked value `inf` (parameter: inf | nan | range_max); header, angles, intensities unchanged.
+- Read back from the node log in every run (VERIFIED): camera_info fx = fy = 369.50416564941406, cx 640, cy 480, plumb_bob,
+  D = 0; extrinsics camera_front_link ← laser t (−0.2000, 0, −0.0300) yaw 0°, camera_rear_link ← laser t (−0.1900, 0, −0.0300)
+  yaw −180° — the offline constants (front 0.37 − 0.17, rear −0.02 − 0.17; rear yaw from TF 3.14159265 vs offline math.pi,
+  3.6e-9 rad apart).
+- Smoke test (30 scans, lead car s1, 0.25×): 30 / 30 scans identical to the offline masks (VERIFIED).
+
+## Step 2 — equivalence with the offline masks (no SLAM, no Gazebo) — **FAIL by the agreed rule; stopped, nothing tuned**
+
+Tools (`~/ros2_ws/scripts/`): `live_node_feeder.py` (plays /clock, /tf, /tf_static, /scan from the bag at the recorded times and
+the saved PNG frames as rgb8 Images at their recorded img_stamp, with camera_info fx 369.504…, cx 640, cy 480, D = 0, frame
+<cam>_link; records /scan_filtered), `live_node_equiv_run.sh` (node in its own process group, feeder, SIGINT, leftover check),
+`live_node_compare.py` (return-by-return comparison and cause class of every differing scan; SLAM-processed = /pose stamps of the
+offline YOLO-2x120 replay). Raw: `~/thesis_data/live_node/equiv/<drive>_r<rate>/` (node.log, node_stats.csv, feeder.log,
+filtered.npz, compare.csv), batch log `~/thesis_data/live_node/equiv_batch.log`.
+
+Feeder fixes made during the smoke tests (feeder, not node): `array.array` for Image.data (the rosidl setter checked 3.7 M bytes
+one by one: 26 s for 44 frames); nothing queued past the last played scan; messages deserialised once before playing; frames decoded
+ahead of their publish time; one all-black warm-up frame per camera stamped −1000 s before the drive (the first large message on
+a new image topic arrived too late for scan 0 in the smoke test; a −1000 s frame can never be within 0.05 s of a scan).
+
+| drive | rate | scans | published | identical | % identical | differing (returns) | causes | differing scans SLAM processed |
+|---|---|---|---|---|---|---|---|---|
+| lead car s1 | 0.25 | 480 | 480 | 477 | **99.38** | 3 (25) | stale frame 3 | 0 / 127 |
+| lead car s1 | 1.0 | 480 | 478 | 465 | 96.88 | 15 (105) | stale frame 13, not published 2 | 4 / 127 |
+| lead car s12 | 0.25 | 481 | 481 | 473 | **98.34** | 8 (60) | stale frame 8 | 1 / 106 |
+| lead car s12 | 1.0 | 481 | 479 | 477 | 99.17 | 4 (14) | stale frame 2, not published 2 | 0 / 106 |
+| REF s1 | 0.25 | 506 | 505 | 505 | 99.80 | 1 (0) | not published 1 | 0 / 138 |
+| REF s1 | 1.0 | 506 | 504 | 502 | 99.21 | 4 (8) | stale frame 2, not published 2 | 0 / 138 |
+| REF s5 | 0.25 | 502 | 502 | 501 | 99.80 | 1 (1) | stale frame 1 | 0 / 98 |
+| REF s5 | 1.0 | 502 | 500 | 499 | 99.40 | 3 (3) | stale frame 1, not published 2 | 0 / 98 |
+| speed S2 s5 | 0.25 | 401 | 401 | 401 | 100.00 | 0 | — | 0 / 118 |
+| speed S2 s5 | 1.0 | 401 | 399 | 397 | 99.00 | 4 (5) | stale frame 2, not published 2 | 0 / 118 |
+
+Result by the rule (≥ 99.5 % identical at 0.25×, every difference explained): REF s1, REF s5, speed S2 s5 pass; **lead car s1
+(99.38 %) and s12 (98.34 %) fail**. Every difference is explained; **no difference of class projection/gate or YOLO in any of
+the 10 runs** (4 740 scans; for REF the offline box file does not exist, so YOLO and projection/gate are one class there — it has
+0 members as well). VERIFIED.
+
+The two causes (VERIFIED):
+1. **stale frame = image lost in transport.** In every mid-drive stale scan the node's buffer had the previous frame (0.1 s
+   earlier) but never the frame stamped at the scan, which the feeder had published (node_stats.csv: wait = the 0.2 s timeout at
+   0.25×, or until the next frame at 1×). Check without the node (`live_node_qos_count.py`, `~/thesis_data/live_node/qos_check/`):
+   one process subscribing to both image topics twice while the feeder played 150 scans of lead car s12 at 0.25×: **reliable
+   subscription 152 / 152 frames per camera; sensor-data (best effort) subscription 7 (front) and 3 (rear)**; nothing missed by
+   the reliable one only. So 3.7 MB images on a best-effort subscription are lost on this machine's DDS (Fast DDS, default
+   transports); in the node's own runs the loss was 1–3 % of frames per camera (stale counts 3–16 front, 4–6 rear per drive,
+   end-of-drive scans without any saved frame included). Why the loss rate differs between the two processes is NOT VERIFIED.
+2. **not published = last scans of a run.** The node's timeout check runs on a timer created with the node clock, which is
+   sim time (use_sim_time): when the feeder stops /clock after the last scan, scans still waiting for a frame that never comes
+   are never released (1–2 per run, all at the very end; at 1× the feeder plays only 0.2 s of /clock after the last scan). In a
+   live sim /clock keeps running; the same freeze would happen during a pause.
+
+Limits of this test (NOT VERIFIED here): only the scan-paired PNG frames exist, so the node chose among them — frame choice
+among all 30 Hz frames is not tested; for REF (paired frames up to 16 ms after the scan) a scan whose paired frame is EARLIER
+waits for the next scan's frame (0.1 s sim), which makes the callback times of this test (REF p50 90–110 ms, lead car / speed
+26–28 ms; YOLO 15 ms p50 in all) not representative of live latency (step 3). Feeder publish lag vs schedule: p95 16–34 ms.
+
+Not started (stop rule): steps 3 and 4.
