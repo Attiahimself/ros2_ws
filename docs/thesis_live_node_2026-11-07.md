@@ -114,3 +114,57 @@ waits for the next scan's frame (0.1 s sim), which makes the callback times of t
 26–28 ms; YOLO 15 ms p50 in all) not representative of live latency (step 3). Feeder publish lag vs schedule: p95 16–34 ms.
 
 Not started (stop rule): steps 3 and 4.
+
+## 2026-11-10 — owner decisions after the failed step 2 (spec changes, not tuning)
+
+The 2026-11-07 results above stay as they are. Changes decided by the owner on 2026-11-10 and why:
+1. The node's wait-timeout timer runs on a steady clock (it was on sim time and froze with /clock: "not published" scans).
+2. The image subscription reliability is a parameter, `image_reliability` (reliable | best_effort, default reliable), because
+   frames were lost on the best-effort (sensor-data) subscription. /scan and camera_info keep sensor-data QoS.
+Nothing else changed: projection, gate, YOLO call, pairing rule, max_frame_age and thresholds are as on 2026-11-07.
+
+### 1. Steady-clock timeout (package commit b287fda)
+`node.create_timer(tick, on_tick, clock=Clock(clock_type=ClockType.STEADY_TIME))`; the waiting time itself was already measured
+with `time.perf_counter()` (monotonic); max_wait 0.2 s. Check (`~/thesis_data/live_node/2026-11-10/steady_clock_check/`, speed
+S2 s5 at 1×, images still best effort): **401 / 401 scans published** (2026-11-07: 399 / 401); the last scans after /clock stopped
+were released after 0.20 s with the stale flag (node_stats.csv: wait 201.6–204.2 ms), pending 0 at the end. VERIFIED.
+
+### 2. `image_reliability` parameter (package commit 50b3864; runner c73f36a: IMAGE_RELIABILITY passed to the node)
+Image QoS = sensor-data QoS (keep last, depth 5, volatile) with the chosen reliability. Logged at startup, written in every
+node_stats.csv row (column `image_reliability`) and in the stats JSON. Stale flag and counter unchanged. Check with
+`ros2 topic info -v` on the running node (`2026-11-10/qos_param_check/`): reliable → both image subscriptions RELIABLE;
+best_effort → both BEST_EFFORT; /scan and /camera_front/camera_info BEST_EFFORT in both. VERIFIED.
+
+### 3. Why frames were lost (no node; `scripts/live_node_qos_count.py` variants, `scripts/live_node_qos_variants.sh`)
+One subscriber process per variant while `live_node_feeder.py` played 150 scans of lead car s12 at 0.25× (152 frames per camera
+incl. the −1000 s warm-up frame). Raw: `~/thesis_data/live_node/2026-11-10/qos_variants/<variant>/` (counts.txt, udp_before/after,
+shm_before/during), `system.txt`.
+
+| variant | camera_front received | camera_rear received |
+|---|---|---|
+| a) best effort only | 142 / 152 | 149 / 152 |
+| b) reliable only | 152 / 152 | 152 / 152 |
+| c) both in one process (as 2026-11-07) | best effort 0, reliable 152 | best effort 29, reliable 152 |
+| 2026-11-07, c) | best effort 7, reliable 152 | best effort 3, reliable 152 |
+| node runs 2026-11-07 (best effort, no reliable reader) | loss ~1–3 % of frames | |
+
+System: net.core.rmem_max 212992, rmem_default 212992 (wmem the same); RMW unset = Humble default rmw_fastrtps_cpp; Fast DDS
+2.6.12; no FASTRTPS_DEFAULT_PROFILES_FILE (default transports: shared memory + UDPv4); ROS_LOCALHOST_ONLY 0.
+
+What is VERIFIED:
+- The images did **not** travel over UDP: per run the kernel counted ~940 UDP datagrams in (InDatagrams 2423 → 3361 → 4299 →
+  5258), while 302 images × 3.7 MB ≈ 1.1 GB were delivered (≥ 17 000 datagrams of ≤ 64 KB over UDP); RcvbufErrors and InErrors 0
+  throughout. Fast DDS shared-memory files were present during every run (`/dev/shm/fastrtps_*`: participant segments of
+  549 408 bytes, port queues `fastrtps_port7411/7413/7415`). So these images are carried by Fast DDS's shared-memory transport,
+  and the kernel's UDP receive buffer (rmem) is not where they are lost.
+- Best effort alone loses frames (front 10 of 152 here, the node 1–3 %); reliable alone loses none; a best-effort reader next
+  to a reliable reader of the same topic in the same process loses most frames (0–29 of 152 received).
+- Each shared-memory segment is 549 408 bytes (Fast DDS default ~512 KB); one image is 3 686 400 bytes of data, about 7 × the
+  segment, so every image crosses shared memory in fragments.
+What is NOT VERIFIED:
+- The mechanism inside Fast DDS. Consistent with the data: a best-effort sample is dropped when any of its fragments does not get
+  through the 512 KB segment / port queue in time (reliable readers get the missing fragments re-sent); in variant c) the
+  reliable reader's repair traffic shares the same participant's shared-memory port, which would explain why the best-effort
+  reader then loses far more than alone (95–100 % vs 1–7 %). No Fast DDS internals were logged.
+- Whether raising rmem_max would change anything: by the UDP counters it should not (no image datagrams, no receive-buffer
+  errors); not tested (owner's decision pending).
