@@ -168,3 +168,67 @@ What is NOT VERIFIED:
   reader then loses far more than alone (95–100 % vs 1–7 %). No Fast DDS internals were logged.
 - Whether raising rmem_max would change anything: by the UDP counters it should not (no image datagrams, no receive-buffer
   errors); not tested (owner's decision pending).
+
+Owner decision on rmem (2026-11-10): no sysctl change (the UDP counters show the images do not use UDP); variants a) and c) not
+repeated with a larger rmem_max.
+
+### 4. Step 2 repeated, steady-clock timeout, both image QoS values (2026-11-10 23:58 – 2026-11-11 00:46)
+Same 5 drives, rates, feeder (`live_node_feeder.py`), compare script and pass rule. Batch `~/thesis_data/live_node/2026-11-10/
+equiv_batch.sh`, log `equiv_batch.log`; runs in `2026-11-10/equiv_reliable/` and `2026-11-10/equiv_best_effort/` (the 2026-11-07
+runs untouched). Stale = node stale flags per camera (front / rear); "of them with an offline frame" = stale scans where frames.csv
+has a saved frame (every drive has 5 scans per camera with no saved frame offline: the first scan and the last scans after the
+frame saver stopped — offline those scans got no box either, so they are not differences).
+
+**image_reliability = reliable — PASS**
+
+| drive | rate | scans | published | identical | % | differing (returns) | causes | stale F / R | of them with an offline frame F / R |
+|---|---|---|---|---|---|---|---|---|---|
+| lead car s1 | 0.25 | 480 | 480 | 480 | 100.00 | 0 | — | 5 / 5 | 0 / 0 |
+| lead car s1 | 1.0 | 480 | 480 | 480 | 100.00 | 0 | — | 5 / 5 | 0 / 0 |
+| lead car s12 | 0.25 | 481 | 481 | 481 | 100.00 | 0 | — | 5 / 5 | 0 / 0 |
+| lead car s12 | 1.0 | 481 | 481 | 481 | 100.00 | 0 | — | 5 / 5 | 0 / 0 |
+| REF s1 | 0.25 | 506 | 506 | 506 | 100.00 | 0 | — | 5 / 5 | 0 / 0 |
+| REF s1 | 1.0 | 506 | 506 | 506 | 100.00 | 0 | — | 5 / 5 | 0 / 0 |
+| REF s5 | 0.25 | 502 | 502 | 502 | 100.00 | 0 | — | 5 / 6 | 0 / 1 |
+| REF s5 | 1.0 | 502 | 502 | 502 | 100.00 | 0 | — | 5 / 5 | 0 / 0 |
+| speed S2 s5 | 0.25 | 401 | 401 | 401 | 100.00 | 0 | — | 5 / 5 | 0 / 0 |
+| speed S2 s5 | 1.0 | 401 | 401 | 401 | 100.00 | 0 | — | 5 / 5 | 0 / 0 |
+
+All 10 runs: every scan published (4 740 / 4 740), every mask identical to offline, return by return. VERIFIED.
+The one extra stale flag (REF s5, 0.25×, rear camera, scan 6.400): the rear frame 6.402 reached the node after the 0.2 s wait
+because the FEEDER published it 275 ms late (feeder.log: frame lag max 274.7 ms); the scan was processed without the rear frame,
+which had no box, so the mask is identical. A late feeder publish, not a lost frame. VERIFIED.
+
+**image_reliability = best_effort — FAIL (lead car s1, s12 and REF s5 below 99.5 % at 0.25×)**
+
+| drive | rate | scans | published | identical | % | differing (returns) | causes | stale F / R | of them with an offline frame F / R | differing scans SLAM processed |
+|---|---|---|---|---|---|---|---|---|---|---|
+| lead car s1 | 0.25 | 480 | 480 | 476 | **99.17** | 4 (32) | stale frame 4 | 9 / 5 | 4 / 0 | 1 / 127 |
+| lead car s1 | 1.0 | 480 | 480 | 480 | 100.00 | 0 | — | 5 / 7 | 0 / 2 | 0 |
+| lead car s12 | 0.25 | 481 | 481 | 476 | **98.96** | 5 (39) | stale frame 5 | 10 / 5 | 5 / 0 | 2 / 106 |
+| lead car s12 | 1.0 | 481 | 481 | 480 | 99.79 | 1 (7) | stale frame 1 | 6 / 8 | 1 / 3 | 1 / 106 |
+| REF s1 | 0.25 | 506 | 506 | 505 | 99.80 | 1 (2) | stale frame 1 | 5 / 10 | 0 / 5 | 0 |
+| REF s1 | 1.0 | 506 | 506 | 506 | 100.00 | 0 | — | 5 / 6 | 0 / 1 | 0 |
+| REF s5 | 0.25 | 502 | 502 | 499 | **99.40** | 3 (11) | stale frame 3 | 12 / 8 | 7 / 3 | 1 / 98 |
+| REF s5 | 1.0 | 502 | 502 | 499 | 99.40 | 3 (10) | stale frame 3 | 16 / 6 | 11 / 1 | 0 |
+| speed S2 s5 | 0.25 | 401 | 401 | 400 | 99.75 | 1 (1) | stale frame 1 | 7 / 5 | 2 / 0 | 0 |
+| speed S2 s5 | 1.0 | 401 | 401 | 401 | 100.00 | 0 | — | 12 / 6 | 7 / 1 | 0 |
+
+Every best-effort difference is a stale frame (a frame published by the feeder but not received: section 3); no
+projection/gate or YOLO difference; with the steady-clock timeout every scan is published (no "not published" any more).
+VERIFIED. A lost frame changes the mask only when that camera sees the SUV, hence fewer differing scans than lost frames.
+
+### 5. Offered QoS of the gz bridge (live sim, check only; `2026-11-10/bridge_qos/topic_info.txt`)
+Sim started alone (`roboworks.launch.py rviz:=false slam:=false seed:=1 cameras:=front_rear_120`, no node, no recorder), read with
+`ros2 topic info -v`, stopped by process group, no leftovers. Publisher `ros_gz_bridge` on /camera_front/image_raw,
+/camera_rear/image_raw, /camera_front/camera_info, /camera_rear/camera_info and /scan: **Reliability RELIABLE, Durability VOLATILE**
+(History reported UNKNOWN by the rmw). A reliable (or best-effort), volatile subscription is compatible with this offer; the node's
+image subscription (reliable, volatile, keep last 5) matches. VERIFIED.
+Found on the way: since package commit 8c7907b (2026-11-05) the PLAIN launch crashed ("launch configuration 'paused' does not
+exist") when `paused:=` was not given; all recorded drives passed `paused:=true`, so no batch was affected. Fixed with a default
+(package commit cac481c), the same fix as for `suv_pose` on 2026-11-03.
+
+### Status
+Step 2 (repeated) PASSES with image_reliability = reliable (all scans identical, 0.25× and 1×). Per the owner's rule: stopped here;
+step 3 (latency and load in the live sim) waits for the owner's go. Reliable image delivery may add latency or block on a real
+robot; that is what step 3 measures (NOT VERIFIED yet).
