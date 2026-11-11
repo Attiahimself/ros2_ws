@@ -14,7 +14,8 @@
 #        path_and_steering have started, plus SETTLE_S (default 3) s, so that no subscription and no participant is created
 #        while sim data flows (the recorder lost odom -> base_link on /tf for 0.13-1.7 s at 0.24-0.61 s sim in 19 drives).
 #        Not ready within 90 s, or the clock not advancing after the unpause: the run is marked "STARTUP FAILED" in
-#        startup.log. PROBE_AT then counts from the unpause; with PROBE_PAUSED=1 the probe instead runs to its end after the
+#        startup.log. EXTRA_READY (a grep pattern, 2026-11-07) also waits for that line in extra.log (e.g. the live scan filter
+#        node's "warmed up"). PROBE_AT then counts from the unpause; with PROBE_PAUSED=1 the probe instead runs to its end after the
 #        settle time, before the unpause (timeout 120 s).
 set -m
 source /opt/ros/humble/setup.bash
@@ -44,7 +45,8 @@ if [ "${START_PAUSED:-0}" = 1 ]; then
     grep -q "SLAM Toolbox started" "$D/launch.log" && grep -q "Using solver plugin" "$D/launch.log" &&
     grep -q "Node started: path_steering" "$D/launch.log" &&
     { [[ "$LARGS" == *ego_move:=false* ]] || grep -q "Ego vehicle driver started" "$D/launch.log"; } &&
-    { [[ "$LARGS" == *suv_move:=false* ]] || grep -q "Crossing vehicle driver started" "$D/launch.log"; }
+    { [[ "$LARGS" == *suv_move:=false* ]] || grep -q "Crossing vehicle driver started" "$D/launch.log"; } &&
+    { [ -z "${EXTRA_READY:-}" ] || grep -q "$EXTRA_READY" "$D/extra.log"; }
   }
   # the recorder waits for a NON-ZERO sim time before it subscribes (rclcpp wait_until_started; /clock 0 of the paused world
   # is not enough, test drives 2026-11-05): one physics step (0.001 s) once the world's control service is up
