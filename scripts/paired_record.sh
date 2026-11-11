@@ -18,6 +18,8 @@
 # ~2.8-3.2 s in the speed study; the SUV starts 18 m from the ego, outside the 12 m LiDAR range, in both cases).
 # VALIDATE_ONLY=1 (2026-11-06): records nothing; runs the validity check and POST_CHECK on the existing <root>/s<seed>_<mode>
 # drives (e.g. after a restart) and prints one line per drive; exit 1 if any fails.
+# EXTRA_ADD (a command; @D@ is replaced by the drive folder) runs for the whole drive next to the frame saver, in the same
+# process group (stage1_run.sh EXTRA; with EXTRA_READY the paused start waits for it); EXTRA_TOPICS are recorded in addition.
 # Usage: [EXTRA_LARGS=.. MODES=.. SAVE_CAMS=.. MIN_DRIVE_S=.. MAX_ATTEMPTS=.. POST_CHECK=..] paired_record.sh <root> <seed> [<seed> ...]
 ROOT=$1; shift
 HERE=$(dirname "$(readlink -f "$0")")
@@ -85,9 +87,12 @@ for S in "$@"; do
     D="$ROOT/s${S}_$M"
     for attempt in $(seq 1 ${MAX_ATTEMPTS:-3}); do
       if [ "$M" = nosuv ]; then export PROBE="bash $HERE/stage2_place_suv.sh remove" PROBE_AT=2 PROBE_PAUSED=$START_PAUSED; else unset PROBE PROBE_AT PROBE_PAUSED; fi
-      if [ -n "${SAVE_CAMS:-}" ]; then export EXTRA="python3 $HERE/paired_frame_saver.py $D $SAVE_CAMS"; else unset EXTRA; fi
+      X=""; [ -n "${SAVE_CAMS:-}" ] && X="python3 $HERE/paired_frame_saver.py $D $SAVE_CAMS"
+      # EXTRA_ADD (2026-11-11): one more process for the whole drive (e.g. the live scan filter node), @D@ = the drive folder
+      [ -n "${EXTRA_ADD:-}" ] && X="${X:+$X & }${EXTRA_ADD//@D@/$D}"
+      if [ -n "$X" ]; then export EXTRA="$X"; else unset EXTRA; fi
       echo "$(ts) seed $S $M attempt $attempt"
-      bash "$HERE/stage1_run.sh" "$D" --until-stop "rviz:=false slam:=true seed:=$S ${EXTRA_LARGS:-}" $TOPICS > "$D.console.txt" 2>&1
+      bash "$HERE/stage1_run.sh" "$D" --until-stop "rviz:=false slam:=true seed:=$S ${EXTRA_LARGS:-}" $TOPICS ${EXTRA_TOPICS:-} > "$D.console.txt" 2>&1
       tail -2 "$D.console.txt"
       R=$(validate "$D" "$M"); OK=$?
       if [ $OK -eq 0 ] && [ -n "${POST_CHECK:-}" ]; then R="$R | $($POST_CHECK "$D" "$M" 2>&1)"; OK=$?; fi
