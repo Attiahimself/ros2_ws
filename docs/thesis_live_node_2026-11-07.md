@@ -232,3 +232,113 @@ exist") when `paused:=` was not given; all recorded drives passed `paused:=true`
 Step 2 (repeated) PASSES with image_reliability = reliable (all scans identical, 0.25× and 1×). Per the owner's rule: stopped here;
 step 3 (latency and load in the live sim) waits for the owner's go. Reliable image delivery may add latency or block on a real
 robot; that is what step 3 measures (NOT VERIFIED yet).
+
+## 2026-11-11 — steps 3 and 4 (unattended run, owner asleep)
+
+Everything below ran unattended under the owner's rules of 2026-11-11 (no change of method; conservative choice on anything
+not covered; status in `docs/thesis_live_node_status_2026-11-11.txt`). Node configuration: image_reliability reliable, all
+other parameters as in step 2 (seed A, conf 0.458, imgsz 1280, FP32, gate 0.6 m, max_frame_age 0.05 s, max_wait 0.2 s, mask inf).
+Driver 595.99.02 before every drive.
+
+### Part A — step 3: latency and load in the live sim — **PASS**
+
+Runs (`~/thesis_data/live_node/2026-11-11/partA/<run>/`, runner `partA.sh`, report `partA/report.txt`): REF 0.5/0.5 seed 1 and
+lead car seed 1, each with the node and without it (same seed), plus REF seed 1 with the node AND the frame saver. Each drive:
+paired_record.sh (paused start; the node is started with the launch file as EXTRA_ADD and the world is unpaused only after its
+"warmed up" line; /scan_filtered recorded), validity checks, tf_late_check.py; load sampler (`live_node_sampler.py`, 1 s) and
+`gz topic -e -t /stats` in the background. Figures from `live_node_latency_report.py`. All 5 drives valid (counts, odom->base_link
+max gap 0.035–0.050 s, 0 late deliveries).
+
+| run | callback ms p50 / p95 / max | YOLO ms p50 / p95 / max | image delay ms (sim) front p50 / p95 / max | rear | mid-drive stale | dropped scans in the node window | CPU total % mean | node CPU % (1 core = 100) | gz server CPU % | GPU % mean | GPU MiB max | RTF /stats median | Δsim/Δreal |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| REF s1, node | 32.5 / 34.4 / 50.4 | 18.8 / 19.9 / 31.6 | 5 / 14 / 39 | 9 / 20 / 39 | 0 | 0 of 504 | 51.1 | 99.0 | 134.5 | 26.7 | 1392 | 1.000 | 0.949 |
+| REF s1, no node | — | — | — | — | — | — | 43.0 | — | 140.1 | 36.1 | 1099 | 1.000 | 0.974 |
+| lead car s1, node | 32.4 / 34.1 / 55.3 | 18.5 / 19.6 / 28.6 | 5 / 14 / 41 | 9 / 18 / 41 | 0 | 0 of 477 | 50.9 | 97.9 | 131.9 | 28.0 | 1383 | 1.000 | 0.949 |
+| lead car s1, no node | — | — | — | — | — | — | 41.5 | — | 132.9 | 28.4 | 1051 | 1.000 | 0.978 |
+| REF s1, node + frame saver | 31.2 / 39.3 / 50.4 | 17.2 / 18.7 / 33.2 | 6 / 16 / 41 | 10 / 34 / 41 | 0 | 0 of 504 | 52.0 | 96.8 | 131.0 | 18.0 | 1242 | 1.000 | 0.960 |
+
+- Pass rule (p95 callback < 100 ms, 0 dropped scans, 0 mid-drive stale frames): met in both scenarios. VERIFIED.
+- Image delivery: both cameras' frames arrive 5–10 ms (p50) after their stamp, ≤ 41 ms max; no gap in the frame stamps larger
+  than 1.5 frame periods (1 513–1 514 frames per camera in 50 s, 30 Hz). The node never waited for a frame (wait p50 / p95 0 ms;
+  the matching frame was already there when the scan arrived). VERIFIED.
+- Dropped scans: inside the node's working window (first to last /scan_filtered) none. The bag has 11 more /scan than
+  /scan_filtered in the REF runs and 10 in the lead-car run: the scan at sim 0.001 s of the paused start's single physics step
+  (REF runs; the node subscribes after it), and the 10 scans recorded after the node was stopped (stage1_run.sh stops the EXTRA
+  processes 1 s before the recorder). VERIFIED (stamps listed in report.txt).
+- Load: the node keeps one CPU core busy (97–99 %; single-threaded executor receiving 2 × 30 frames/s of 3.7 MB plus YOLO);
+  machine CPU +8–9 points; GPU memory +290–330 MiB; GPU utilisation is not higher with the node (26.7 vs 36.1 % REF, 28.0 vs
+  28.4 % lead car: the gz rendering load dominates and varies). Real-time factor: gz /stats median 1.000 in all runs;
+  Δsim/Δreal over the drive 0.949 with the node vs 0.974 / 0.978 without (−2.5 to −3 %). One drive per condition: NOT VERIFIED
+  as a general effect size.
+- Frame saver ON (REF): no stale frame, no drop; callback p95 39.3 vs 34.4 ms, rear image delay p95 34 vs 20 ms (both cameras
+  are also written to disk by the saver). Within the pass rule.
+
+### Part B — step 4: closed loop, SLAM Toolbox live on /scan_filtered — functional check passed
+
+SLAM Toolbox with `paired/slam_params_mu1.yaml` except `scan_topic: /scan_filtered` (`partB/slam_params_mu1_scan_filtered.yaml`),
+fed live by the node; lead car seeds 1–5 and REF seeds 1–5, frame saver off, paused-start recorder, all validity checks
+(`partB.sh`, logs `partB.log`, `partB_run2.log`). During lead car s1, `ros2 topic info -v /scan_filtered` showed publisher
+scan_filter (RELIABLE) and subscribers slam_toolbox (BEST_EFFORT) and rosbag2_recorder (`partB/scan_filtered_topic_info.txt`):
+SLAM really used the filtered scans. VERIFIED.
+Validity (VERIFIED): 10 / 10 drives pass paired_record.sh (counts, odom->base_link gap 0.040–0.045 s, paused start), the post-checks
+(lead car: no contact, both at rest; REF: SUV present) and tf_late_check (0 late); live SLAM log warnings / errors 0 in all 10;
+node: 0 dropped scans in its window, 0 mid-drive stale frames, callback p95 31.4–37.5 ms (`partB/node_checks.txt`); the 10 offline
+replays of the recorded /scan_filtered received every scan, 0 SLAM warnings; no leftover process.
+Scores (`live_node_closed_loop_report.py`, `partB/report.md`; loc_score.py as in the reports). **n = 5 per scenario: a
+functional check, not a statistical result.**
+
+| scenario | LIVE (closed loop) | REPLAY of the recorded /scan_filtered | offline YOLO-2x120 replay, original drive | RAW (original) | NO-SUV (original) |
+|---|---|---|---|---|---|
+| lead car, mean SLAM RMS m (s1–s5) | 0.0647 | 0.0647 | 0.0546 | 0.4110 | 0.0559 |
+| lead car, mean along-track final m | −0.0362 | −0.0362 | −0.0246 | −0.6017 | −0.0164 |
+| REF, mean SLAM RMS m | 0.0639 | 0.0639 | 0.0744 | 0.1067 | 0.0705 |
+| REF, mean along-track final m | +0.0275 | +0.0275 | −0.0076 | +0.1136 | −0.0142 |
+
+Per seed (SLAM RMS m, LIVE / YOLO-OFF / NO-SUV): lead car 0.071 / 0.022 / 0.031, 0.036 / 0.027 / 0.028, 0.148 / 0.155 / 0.145,
+0.039 / 0.027 / 0.052, 0.030 / 0.042 / 0.024; REF 0.037 / 0.035 / 0.057, 0.053 / 0.022 / 0.021, 0.141 / 0.206 / 0.204,
+0.054 / 0.061 / 0.044, 0.035 / 0.048 / 0.028.
+- (a) LIVE − offline YOLO-2x120 of the original drive: lead car +0.010 m [−0.020, +0.040] (3 higher / 2 lower, Wilcoxon p 0.63);
+  REF −0.011 m [−0.054, +0.033] (2 / 3, p 0.63). Within the spread of the seed-to-seed differences; a closed-loop drive is a new
+  drive (new noise draws relative to the motion), so per seed it is not expected to equal the original.
+- (b) LIVE − offline replay of the same drive's recorded /scan_filtered: **0.000000 on all 10 drives** (RMS and along-track): the
+  live closed loop and its replay agree exactly. So the node's output, not a live-vs-replay SLAM difference, determines the result.
+  VERIFIED.
+- Against the expectation (not a pass rule): lead car LIVE 0.065 m vs NO-SUV 0.056 m (within ~0.01 m; RAW 0.41 m); REF 0.064 m
+  (expected near 0.07). LIVE − NO-SUV: lead car +0.009 m [−0.016, +0.033], REF −0.007 m [−0.052, +0.039]. NOT a statistical result.
+
+### DDS / QoS findings (for the thesis implementation chapter)
+On this machine (ROS 2 Humble, Fast DDS 2.6.12, default transports) the 1280 × 960 rgb8 frames (3.7 MB) between processes on one
+host travel over Fast DDS shared memory (VERIFIED: ~940 UDP datagrams per 150-scan run for ~1.1 GB of images, 0 UDP receive-buffer
+errors; shared-memory segments of 549 408 bytes in /dev/shm). A **best-effort** subscription lost 1–7 % of these frames (the node in
+the 2026-11-07 / 2026-11-10 replays: stale frames 3–16 per camera per drive; a counting subscriber: 10 of 152 front, 3 of 152 rear);
+a **reliable** subscription lost none (152 / 152; equivalence 100 % on 4 740 scans; 0 mid-drive stale frames in 13 live drives with the node). A best-effort
+reader next to a reliable reader of the same topic in one process lost **95–100 %** (0–29 of 152). The gz bridge offers RELIABLE /
+VOLATILE, so a reliable subscription is compatible. The mechanism inside Fast DDS (a fragment of a 3.7 MB sample not passing the
+~512 KB shared-memory segment / port queue in time, and the reliable reader's repair traffic competing for it) is **NOT VERIFIED**.
+Consequence: the node subscribes to images with reliable QoS (parameter image_reliability); on a real robot with real cameras the
+transport, image size and delivery have to be measured again.
+
+### Decisions made unattended (2026-11-11)
+1. Diagnostics added to the node (package commit cffdce7): an image arrival log (`image_log_csv`) and a `scan_recv_wall` column,
+   needed for the image delivery delay and the stale-frame causes. No change to projection, gate, pairing, thresholds or QoS.
+2. "Dropped scans" counted inside the node's working window (first to last /scan_filtered stamp); the 1 + 10 scans outside it are
+   listed and explained (pause step before the node subscribed; recorded after the node was stopped). Conservative alternative
+   (counting them as drops) would have failed a rule on a harness artefact, not on the node.
+3. The load sampler did not stop on SIGINT (Part A runner); the leftover samplers were stopped with SIGTERM after each drive and
+   the load figures use only the samples between the unpause and the first stop line of the drive. No effect on the drives.
+4. Part B: at 01:23 the pre-drive leftover check matched a process (most likely my concurrent smoke test of a part C script) and
+   skipped lead car s5 and REF s1–s5 without starting them; they were run afterwards (not counted as attempts). The check now
+   names the matching process.
+5. The real-time factor is given two ways (gz /stats median and Δsim/Δreal over the drive); they differ (1.000 vs 0.95–0.98).
+
+### Launch command (copy-paste)
+```
+source /opt/ros/humble/setup.bash && source ~/ros2_ws/install/setup.bash
+# node (YOLO venv python is set by the launch file); stats CSV optional
+ros2 launch cross_modal_scan_filter scan_filter.launch.py stats_csv:=/tmp/scan_filter_stats.csv
+# simulation with SLAM on the filtered scans (in a second terminal)
+ros2 launch robotverseny_bringup roboworks.launch.py cameras:=front_rear_120 slam:=true \
+  slam_params_file:=$HOME/thesis_data/live_node/2026-11-11/partB/slam_params_mu1_scan_filtered.yaml
+```
+For recorded runs as above use paired_record.sh with `EXTRA_ADD="ros2 launch cross_modal_scan_filter scan_filter.launch.py
+stats_csv:=@D@/node_stats.csv" EXTRA_READY="warmed up" EXTRA_TOPICS=/scan_filtered` (the world is unpaused only after the node is ready).
