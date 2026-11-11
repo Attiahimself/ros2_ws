@@ -1,0 +1,85 @@
+Live node steps 3-4 + diagnosis C/D/E - UNATTENDED RUN STATUS (read this first)
+==================================================================================
+Started 2026-11-11 01:06 Berlin. Rule: no new part started after 10:00 Berlin. Nothing pushed.
+Start checks: disk 47 GB free (>= 20 GB), driver 595.99.02, no sim / ROS process running.
+
+STATUS: FINISHED 2026-11-11 06:55 Berlin (all parts A-E run, none skipped; time limit not reached). Nothing pushed; no process left running (pgrep empty); driver 595.99.02 throughout.
+SUMMARY
+ 1. Part A (step 3, latency/load): PASS - callback p95 34.4 / 34.1 ms (REF / lead car), 0 dropped scans in the node window, 0 mid-drive stale frames;
+    delivery p95 14-20 ms; node ~1 CPU core, GPU mem +290-330 MiB; RTF 0.949 with node vs 0.974-0.978 without; frame saver ON p95 39.3 ms, 0 stale.
+    (The 3 "LEFTOVERS after the drive" lines were the load sampler, which ignores SIGINT; killed with TERM, drives valid.)
+ 2. Part B (step 4, closed loop): 10 / 10 drives valid; live = offline replay of the recorded /scan_filtered on 10 / 10 (diff 0.000000);
+    live - offline YOLO-2x120: lead car +0.010 m, REF -0.011 m (n = 5, functional check only). Report: docs/thesis_live_node_2026-11-07.md.
+ 3. Part C (corridor, 120 replays valid): posts cut the lead-car harm +0.321 -> +0.031 m RMS (-90 %, 20/20); removing along-track returns
+    raises it to +3.613 m (20/20) -> SUPPORTED. C1 counts: end walls in range, SUV never the strongest along-track feature -> NOT SUPPORTED.
+ 4. Part D (side gap, 40 replays valid): YOLO+gap = ORACLE-B at ego 0.8 (recovery 1.010 / 0.979 vs YOLO 0.873 / 0.820) -> SUPPORTED;
+    more gap exposure at ego 0.8 -> INCONCLUSIVE (11.9 % vs 11.0 % / 8.9 %).
+ 5. Part E (SLAM rate, 80 replays valid): E2 halves the S2 harm (+0.058 -> +0.029 m, still 20/20); E1 collapses SLAM without the SUV
+    (NO-SUV 0.715 m) -> INCONCLUSIVE. Diagnosis variant only, not the thesis configuration.
+ Reports: docs/thesis_live_node_2026-11-07.md (section 2026-11-11), docs/thesis_diagnosis_2026-11-11.md (decisions made unattended listed in both).
+COMMITS ~/ros2_ws: de0e8d5 f06266e d939219 288b400 8ddc0c9 6a16773 ce2c88d 7c89743 f84bc3e (+ this status file)
+COMMITS cross_modal_scan_filter: cffdce7
+DONE: A, B, C (C1, C2, C3), D, E
+FAILED: - (0 drives / replays failed; 0 quarantined in C-E)
+SKIPPED: - (6 Part B drives first skipped by a false leftover match were re-run and are valid)
+LAST ERROR: -
+
+Progress log (appended by the runners and by me):
+01:09:37 part A ref_node: recorded (rc 0); max gap 0.040 s at 40.35 s, late 0
+01:09:40 ref_node: LEFTOVERS after the drive
+01:11:02 part A ref_nonode: recorded (rc 0); max gap 0.040 s at 28.45 s, late 0
+01:11:05 ref_nonode: LEFTOVERS after the drive
+01:12:28 part A lead_node: recorded (rc 0); max gap 0.040 s at 33.85 s, late 0
+01:13:49 part A lead_nonode: recorded (rc 0); max gap 0.035 s at 2.15 s, late 0
+01:16:35 part A ref_node_saver: recorded (rc 0); max gap 0.050 s at 38.14 s, late 0
+01:16:38 ref_node_saver: LEFTOVERS after the drive
+01:17 Part A finished: 5 / 5 drives valid; PASS (report ~/thesis_data/live_node/2026-11-11/partA/report.txt); commits cffdce7 (pkg), de0e8d5, f06266e, d939219
+01:19:11 part B leadcar s1: recorded (rc 0); max gap 0.040 s at 44.85 s, late 0
+01:20:36 part B leadcar s2: recorded (rc 0); max gap 0.045 s at 9.14 s, late 0
+01:22:01 part B leadcar s3: recorded (rc 0); max gap 0.045 s at 9.64 s, late 0
+01:23:26 part B leadcar s4: recorded (rc 0); max gap 0.045 s at 3.34 s, late 0
+01:23:29 B leadcar s5: leftover process before the drive, skipped
+01:23:29 B ref s1: leftover process before the drive, skipped
+01:23:29 B ref s2: leftover process before the drive, skipped
+01:23:29 B ref s3: leftover process before the drive, skipped
+01:23:29 B ref s4: leftover process before the drive, skipped
+01:23:29 B ref s5: leftover process before the drive, skipped
+01:23:29 part B drives done
+01:24:45 part B replay leadcar s1: ok (scans 472 / 472, 0 warnings)
+01:26:01 part B replay leadcar s2: ok (scans 471 / 471, 0 warnings)
+01:27:17 part B replay leadcar s3: ok (scans 471 / 471, 0 warnings)
+01:28:33 part B replay leadcar s4: ok (scans 468 / 468, 0 warnings)
+01:28:33 part B replays done
+01:28 part B: 6 drives (leadcar s5, ref s1-s5) skipped at 01:23:29 by the pre-drive leftover check (most likely matched my concurrent smoke-test command line); not failed attempts - rerunning them
+01:30:15 part B leadcar s5: recorded (rc 0); max gap 0.045 s at 6.75 s, late 0
+01:31:44 part B ref s1: recorded (rc 0); max gap 0.040 s at 0.66 s, late 0
+01:33:12 part B ref s2: recorded (rc 0); max gap 0.040 s at 18.55 s, late 0
+01:34:40 part B ref s3: recorded (rc 0); max gap 0.040 s at 3.06 s, late 0
+01:36:10 part B ref s4: recorded (rc 0); max gap 0.040 s at 6.46 s, late 0
+01:37:38 part B ref s5: recorded (rc 0); max gap 0.040 s at 19.75 s, late 0
+01:37:41 part B drives done
+01:38:58 part B replay leadcar s5: ok (scans 474 / 474, 0 warnings)
+01:40:17 part B replay ref s1: ok (scans 502 / 502, 0 warnings)
+01:41:38 part B replay ref s2: ok (scans 502 / 502, 0 warnings)
+01:42:59 part B replay ref s3: ok (scans 500 / 500, 0 warnings)
+01:44:19 part B replay ref s4: ok (scans 502 / 502, 0 warnings)
+01:45:39 part B replay ref s5: ok (scans 501 / 501, 0 warnings)
+01:45:39 part B replays done
+01:48 Part B finished: 10 / 10 drives valid (gap, late, counts, 0 SLAM warnings live and in the 10 replays, no leftovers); report ~/thesis_data/live_node/2026-11-11/partB/report.md; commit 288b400
+01:48:00 part C started
+01:48:20 C1 descriptive done (exit 0)
+03:31:31 C2 batch end: ok 80, failed 0, already done 0
+03:32:17 C2 analysed (diag_analyze.py c2): LEAD harm RMS +0.321 -> +0.031 m with posts (-90 %, 20/20 lower, W p 1.9e-06); REF +0.035 -> +0.034; table ~/thesis_data/diagnosis_2026-11-11/C2_table.md. C3 running.
+04:21:44 C3 batch end: ok 40, failed 0, already done 0
+04:21:44 part C finished
+04:21:44 part D started
+04:22:49 C3 analysed (diag_analyze.py c3): LEAD harm RMS +0.321 -> +3.613 m without along-track returns (20/20 higher, W p 1.9e-06); NO-SUV alone 0.063 -> 0.443 m; table ~/thesis_data/diagnosis_2026-11-11/C3_table.md. D running.
+05:06:19 D batch end: ok 40, failed 0, already done 0
+05:06:19 part D finished
+05:06:19 part E started
+05:07:31 D analysed (diag_analyze.py d): recovery kept YOLO 0.873 / 0.820 -> YOLO+gap 1.010 / 0.979 (S1 / S2); YOLO+gap - ORACLE-B -0.0005 / +0.0012 m (W p 0.43 / 0.25); table ~/thesis_data/diagnosis_2026-11-11/D_table.md. E running.
+06:44:02 E batch end: ok 80, failed 0, already done 0
+06:44:02 part E finished
+06:44:02 parts C-E done
+
+06:55 FINISHED: all parts done, reports written and committed.
